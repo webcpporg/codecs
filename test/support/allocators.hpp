@@ -18,7 +18,10 @@
 //   (support/bookkeeping.hpp), which holds no byte of a value, is not counted.
 //
 // A move of throwing_allocator or wipe_checking_allocator is a copy: the source keeps the shared
-// count and stays equal to what it was, as the allocator requirements ask.
+// count and stays equal to what it was, as the allocator requirements ask. Both give out blocks
+// that read zero, so that a byte that does not read zero when its block is given back was written
+// and not wiped, on every target: an allocator that reuses memory (Emscripten's dlmalloc) would
+// otherwise hand out bytes nobody wrote, past the elements a container holds.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_ALLOCATORS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_ALLOCATORS_HPP
@@ -29,6 +32,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <type_traits>
@@ -40,6 +44,17 @@ inline bool reads_zero(void const* block, std::size_t count) noexcept {
     auto const* const first_byte = static_cast<unsigned char const*>(block);
     return std::all_of(first_byte, first_byte + count,
                        [](unsigned char byte_value) { return byte_value == 0; });
+}
+
+/**
+ A block of `count` elements from `std::allocator<T>`, every byte zero, raw storage in which no
+ element is constructed yet.
+*/
+template <class T>
+[[nodiscard]] T* allocate_zeroed(std::size_t count) {
+    T* const block = std::allocator<T>{}.allocate(count);
+    std::memset(static_cast<void*>(block), 0, count * sizeof(T));
+    return block;
 }
 
 #ifndef WEBCPP_CODECS_NO_EXCEPTIONS
@@ -96,7 +111,7 @@ public:
     // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     throwing_allocator(throwing_allocator<Other> const& other) noexcept : state_(other.state()) {}
 
-    /** Allocates `count` elements, or throws on the allocation that is to fail. */
+    /** Allocates `count` elements, every byte zero, or throws on the allocation that is to fail. */
     [[nodiscard]] T* allocate(std::size_t count) {
         // A standard container's own block (the MSVC STL's debug proxy) is neither counted nor
         // failed: it is allocated in noexcept constructors, where a throw ends the program.
@@ -106,7 +121,7 @@ public:
                 throw std::bad_alloc();
             }
         }
-        return std::allocator<T>{}.allocate(count);
+        return allocate_zeroed<T>(count);
     }
 
     /** Counts the block, and whether a byte of it was not zero, and returns it. */
@@ -240,12 +255,12 @@ public:
     wipe_checking_allocator(wipe_checking_allocator<Other> const& other) noexcept
         : state_(other.state()) {}
 
-    /** Allocates `count` elements. */
+    /** Allocates `count` elements, every byte zero. */
     [[nodiscard]] T* allocate(std::size_t count) {
         if (!is_bookkeeping(count * sizeof(T), alignof(T))) {
             ++state_->allocations;
         }
-        return std::allocator<T>{}.allocate(count);
+        return allocate_zeroed<T>(count);
     }
 
     /** Counts the block, whether it is all zero, and returns it. */

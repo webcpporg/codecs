@@ -775,6 +775,74 @@ void check_each_and_buffered() {
     BOOST_TEST(verdict);
 }
 
+/**
+ A secret stream allocates nothing either (D21): its guard and its wipes are in place. A secret
+ encoder and decoder of letters, sent, received into short spans, drained, moved, reset and
+ destroyed; a pipe of two secret encoders and over's secret stream; each and buffered in place
+ over a secret encoder.
+*/
+void check_secret_streams() {
+    std::array<std::uint8_t, 6> const bytes{0x01, 0x23, 0x45, 0x67, 0x89, 0xab};
+    std::array<char, 24> text{};
+    std::array<std::uint8_t, 6> decoded{};
+    bool volatile verdict = false;
+    expect_no_allocation("encoder(letters, secret_operation) and its decoder", [&] {
+        auto encoder = codecs::encoder(test::letters, codecs::secret_operation);
+        bool streamed = encoder.send(bytes).has_value() &&
+                        encoder.receive(std::span{text}.first(3)).has_value();
+        auto moved{std::move(encoder)};
+        std::size_t written = 3;
+        auto sink = [&](std::span<char const> piece) noexcept {
+            std::ranges::copy(piece, text.begin() + static_cast<std::ptrdiff_t>(written));
+            written += piece.size();
+        };
+        streamed = streamed && moved.flush().has_value() &&
+                   codecs::drain(moved, sink, codecs::capacity<5>).has_value() && written == 12;
+        moved.reset();
+        auto decoder = codecs::decoder(test::letters, codecs::secret_operation);
+        streamed = streamed && decoder.send(std::span<char const>{text}.first(12)).has_value() &&
+                   decoder.flush().has_value() && decoder.receive(decoded).has_value();
+        auto moved_decoder{std::move(decoder)};
+        moved_decoder.reset();
+        verdict = streamed && decoded == bytes;
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("pipe of two secret encoders, and over's secret stream", [&] {
+        auto piped = codecs::pipe(codecs::encoder(test::letters, codecs::secret_operation),
+                                  codecs::encoder(test::letters, codecs::secret_operation));
+        bool streamed = piped.send(bytes).has_value() && piped.flush().has_value();
+        auto const received = piped.receive(text);
+        auto moved{std::move(piped)};
+        moved.reset();
+        auto chain =
+            codecs::encoder(codecs::over{test::letters, test::letters}, codecs::secret_operation);
+        std::array<char, 24> chain_text{};
+        streamed = streamed && received.has_value() && received->count == text.size() &&
+                   chain.send(bytes).has_value() && chain.flush().has_value() &&
+                   chain.receive(chain_text).has_value();
+        chain.reset();
+        verdict = streamed && chain_text == text;
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("each and buffered in place over a secret encoder", [&] {
+        auto each = codecs::each(codecs::encoder(test::letters, codecs::secret_operation),
+                                 codecs::capacity<2>);
+        bool streamed = each.send(bytes).has_value() &&
+                        each.receive(std::span{text}.first(1)).has_value() &&
+                        each.receive(std::span{text}.subspan(1, 1)).has_value();
+        auto moved_each{std::move(each)};
+        moved_each.reset();
+        auto buffered = codecs::buffered(codecs::encoder(test::letters, codecs::secret_operation),
+                                         codecs::capacity<6>);
+        streamed = streamed && buffered.send(bytes).has_value() && buffered.flush().has_value() &&
+                   buffered.receive(text).has_value();
+        auto moved_buffered{std::move(buffered)};
+        moved_buffered.reset();
+        verdict = streamed && text[0] == 'a' && text[11] == 'l';
+    });
+    BOOST_TEST(verdict);
+}
+
 /** A pipe of packets_to_frames into each(frame_to_image, capacity<1>) allocates nothing (D21). */
 void check_pipe_of_packets_into_each() {
     std::array<test::image, 8> images{};
@@ -855,6 +923,7 @@ int main() {
     check_pipe_and_drain();
     check_format_transformers();
     check_each_and_buffered();
+    check_secret_streams();
     check_pipe_of_packets_into_each();
     check_saturating_refusals();
     return boost::report_errors();

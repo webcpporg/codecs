@@ -578,6 +578,14 @@ template <bool Secret, class V, class F, class View>
 }
 
 /**
+ Whether the elements a secret transformer holds in its own storage are wiped by
+ `secure::erase_secret`, which writes them as bytes: trivially copyable ones (D21). A public
+ transformer wipes nothing, and holds elements of any type.
+*/
+template <bool Secret, class Element>
+inline constexpr bool wipeable_elements_v = !Secret || std::is_trivially_copyable_v<Element>;
+
+/**
  Wipes `wiped` by `secure::erase_secret` when it goes, when `Engaged`: the scope guard of a secret
  operation's temporary, which wipes it also when the operation returns early or an allocation
  throws (owner decision 24).

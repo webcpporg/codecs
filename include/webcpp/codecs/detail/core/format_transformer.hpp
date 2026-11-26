@@ -21,6 +21,7 @@
 #include <webcpp/codecs/detail/core/secrecy.hpp>
 #include <webcpp/codecs/detail/core/sizes.hpp>
 #include <webcpp/codecs/detail/core/transformer.hpp>
+#include <webcpp/secure/timing_guard.hpp>
 
 #include <concepts>
 #include <cstddef>
@@ -75,6 +76,12 @@ struct stream_options {
  one-shot form reports for the same whole input; that call writes nothing, the verdict running
  over everything still borrowed before the tail is written; after an error every call returns it
  until `reset`. A moved-from encoder or decoder is in the state `reset` leaves.
+
+ With `Options.secret` (D21) the stream codec's encoder and decoder wipe their own pending state
+ (the carries, the error mask, a hold) by `secure::erase_secret` on `reset`, on destruction and in
+ the moved-from object on a move, and need not be copyable; the core's class holds the engaged
+ `secure::timing_guard` around each of their calls, is move-only, and runs the format's secret
+ arithmetic in its one-shot form (ruling R7).
 
  A decoder that holds its input until its verdict (bech32's) declares
  `static constexpr bool holds = true` and holds `Options.capacity` elements, or its default when it
@@ -234,7 +241,13 @@ constexpr void refuse_hold() noexcept {
  after, also after `reset`, giving the stream encoder nothing (B23). A move copies the format and
  moves the stream state, whose own move leaves the moved-from state as `reset` does, so that the
  moved-from encoder converts a new input from the start (Review Focus 5). It is copyable when the
- stream state is.
+ stream state is and the encoder is public.
+
+ With `Options.secret`, made by `codecs::encoder(format, codecs::secret_operation)`, it is secret
+ (`codecs::is_secret_v`, D21): it is move-only, each of its calls, `transform`, `output_size` and
+ the four stream calls, holds an engaged `secure::timing_guard`, which nests with the guards of a
+ composition that holds it, and the stream encoder wipes its own pending state on `reset`, on
+ destruction and in the moved-from encoder.
 
  It is constant time when `codec<Format>` is, and `noexcept` in every call but the ones that
  allocate (`over`'s encode with a heap intermediate, owner decision 24).
@@ -269,6 +282,9 @@ class format_encoder {
     static constexpr bool nothrow_move_assignment =
         std::is_nothrow_copy_assignable_v<Format> && std::is_nothrow_move_assignable_v<stream_type>;
 
+    /** Whether the transformer is secret (D21). */
+    static constexpr bool secret = Options.secret;
+
 public:
     /** The bytes the encoder reads. */
     using input_type = std::uint8_t;
@@ -291,19 +307,25 @@ public:
           stream_(format_) {}
 
     /**
-     Copies `other`'s format and stream state, when the stream state is copyable.
+     Copies `other`'s format and stream state, when the stream state is copyable; a secret encoder
+     is not copyable (D21).
 
      @param other The encoder copied.
     */
-    format_encoder(format_encoder const& other) = default;
+    format_encoder(format_encoder const& other)
+        requires(!secret)
+    = default;
 
     /**
-     Copies `other`'s format and stream state, when the stream state is copyable.
+     Copies `other`'s format and stream state, when the stream state is copyable; a secret encoder
+     is not copyable (D21).
 
      @param other The encoder copied.
      @return This encoder.
     */
-    format_encoder& operator=(format_encoder const& other) = default;
+    format_encoder& operator=(format_encoder const& other)
+        requires(!secret)
+    = default;
 
     /**
      Copies `other`'s format and takes its stream state, which leaves `other` as `reset` does.
@@ -358,6 +380,7 @@ public:
     [[nodiscard]] std::size_t output_size(std::span<std::uint8_t const> input) const
         noexcept(detail::codec_encoded_size_is_noexcept<Options.secret, Format,
                                                         std::span<std::uint8_t const>>()) {
+        secure::timing_guard const timing_scope{secret};
         if (configuration_fault_ || detail::input_size_fault(format_, input.size())) {
             return 0;
         }
@@ -375,6 +398,7 @@ public:
                                                 std::span<char> output) const
         noexcept(detail::encode_calls_are_noexcept<Format, std::span<std::uint8_t const>,
                                                    Options.secret>()) {
+        secure::timing_guard const timing_scope{secret};
         return detail::encode_into_buffer<Options.secret>(format_, input, output);
     }
 
@@ -388,6 +412,7 @@ public:
     [[nodiscard]] result<step> send(std::span<std::uint8_t const> input) noexcept(nothrow_stream)
         requires streams
     {
+        secure::timing_guard const timing_scope{secret};
         if (configuration_fault_) {
             return *configuration_fault_;
         }
@@ -403,6 +428,7 @@ public:
     [[nodiscard]] result<step> receive(std::span<char> output) noexcept(nothrow_stream)
         requires streams
     {
+        secure::timing_guard const timing_scope{secret};
         if (configuration_fault_) {
             return *configuration_fault_;
         }
@@ -418,6 +444,7 @@ public:
     [[nodiscard]] result<flow> flush() noexcept(nothrow_stream)
         requires streams
     {
+        secure::timing_guard const timing_scope{secret};
         if (configuration_fault_) {
             return *configuration_fault_;
         }
@@ -431,6 +458,7 @@ public:
     void reset() noexcept
         requires streams
     {
+        secure::timing_guard const timing_scope{secret};
         stream_.reset();
     }
 
@@ -464,7 +492,14 @@ private:
  `transform` returns it, `output_size` is 0, and the stream calls return it from the first, whatever
  it is, and from every call after, also after `reset`, giving the stream decoder nothing (B23). A
  move copies the format and moves the stream state, so that the moved-from decoder converts a new
- input from the start (Review Focus 5). It is copyable when the stream state is.
+ input from the start (Review Focus 5). It is copyable when the stream state is and the decoder is
+ public.
+
+ With `Options.secret`, made by `codecs::decoder(format, codecs::secret_operation)`, it is secret
+ (`codecs::is_secret_v`, D21): it is move-only, each of its calls, `transform`, `output_size` and
+ the four stream calls, holds an engaged `secure::timing_guard`, which nests with the guards of a
+ composition that holds it, and the stream decoder wipes its own pending state (its carries, its
+ error mask, its hold) on `reset`, on destruction and in the moved-from decoder.
 
  It is constant time when `codec<Format>` is, and `noexcept` in every call but the ones that
  allocate (`over`'s decode with a heap intermediate, owner decision 24).
@@ -499,6 +534,9 @@ class format_decoder {
     static constexpr bool nothrow_move_assignment =
         std::is_nothrow_copy_assignable_v<Format> && std::is_nothrow_move_assignable_v<stream_type>;
 
+    /** Whether the transformer is secret (D21). */
+    static constexpr bool secret = Options.secret;
+
 public:
     /** The characters the decoder reads. */
     using input_type = char;
@@ -521,19 +559,25 @@ public:
           stream_(format_) {}
 
     /**
-     Copies `other`'s format and stream state, when the stream state is copyable.
+     Copies `other`'s format and stream state, when the stream state is copyable; a secret decoder
+     is not copyable (D21).
 
      @param other The decoder copied.
     */
-    format_decoder(format_decoder const& other) = default;
+    format_decoder(format_decoder const& other)
+        requires(!secret)
+    = default;
 
     /**
-     Copies `other`'s format and stream state, when the stream state is copyable.
+     Copies `other`'s format and stream state, when the stream state is copyable; a secret decoder
+     is not copyable (D21).
 
      @param other The decoder copied.
      @return This decoder.
     */
-    format_decoder& operator=(format_decoder const& other) = default;
+    format_decoder& operator=(format_decoder const& other)
+        requires(!secret)
+    = default;
 
     /**
      Copies `other`'s format and takes its stream state, which leaves `other` as `reset` does.
@@ -587,6 +631,7 @@ public:
     */
     [[nodiscard]] std::size_t output_size(std::span<char const> input) const noexcept(
         detail::codec_decoded_size_is_noexcept<Options.secret, Format, std::string_view>()) {
+        secure::timing_guard const timing_scope{secret};
         std::string_view const text_characters{input.data(), input.size()};
         if (configuration_fault_ || detail::text_size_fault(format_, text_characters.size())) {
             return 0;
@@ -606,6 +651,7 @@ public:
     [[nodiscard]] result<std::size_t> transform(std::span<char const> input,
                                                 std::span<std::uint8_t> output) const
         noexcept(detail::decode_calls_are_noexcept<Format, std::string_view, Options.secret>()) {
+        secure::timing_guard const timing_scope{secret};
         return detail::decode_into_buffer<Options.secret>(
             format_, std::string_view{input.data(), input.size()}, output);
     }
@@ -620,6 +666,7 @@ public:
     [[nodiscard]] result<step> send(std::span<char const> input) noexcept(nothrow_stream)
         requires streams
     {
+        secure::timing_guard const timing_scope{secret};
         if (configuration_fault_) {
             return *configuration_fault_;
         }
@@ -635,6 +682,7 @@ public:
     [[nodiscard]] result<step> receive(std::span<std::uint8_t> output) noexcept(nothrow_stream)
         requires streams
     {
+        secure::timing_guard const timing_scope{secret};
         if (configuration_fault_) {
             return *configuration_fault_;
         }
@@ -650,6 +698,7 @@ public:
     [[nodiscard]] result<flow> flush() noexcept(nothrow_stream)
         requires streams
     {
+        secure::timing_guard const timing_scope{secret};
         if (configuration_fault_) {
             return *configuration_fault_;
         }
@@ -663,6 +712,7 @@ public:
     void reset() noexcept
         requires streams
     {
+        secure::timing_guard const timing_scope{secret};
         stream_.reset();
     }
 
@@ -698,6 +748,24 @@ private:
     /** The stream decoder's state, made from the format. */
     stream_type stream_;
 };
+
+// The reference's check (tools/doc/doc_comments.py) keys the partial specializations of one
+// template by its name, so that every @tparam of them must name a parameter of the first: these
+// state their parameters in their text.
+
+/**
+ A format's encoder is secret when its options say so, `Options.secret`, as
+ `codecs::encoder(format, codecs::secret_operation)` makes it (D21).
+*/
+template <class Format, stream_options Options>
+struct is_secret<format_encoder<Format, Options>> : std::bool_constant<Options.secret> {};
+
+/**
+ A format's decoder is secret when its options say so, `Options.secret`, as
+ `codecs::decoder(format, codecs::secret_operation)` makes it (D21).
+*/
+template <class Format, stream_options Options>
+struct is_secret<format_decoder<Format, Options>> : std::bool_constant<Options.secret> {};
 
 /**
  The stream of `over<Outer, Inner, Allocator>` when both links stream natively: the encoder is a

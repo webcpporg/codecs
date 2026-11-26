@@ -100,6 +100,13 @@ codecs-run buffered : buffered_test.cpp ;
 # one-shot form; the protocol's error rules (D18, B23, B44); over's stream
 # through a pipe of its links; a moved-from transformer restarts.
 codecs-run format_transformer : format_transformer_test.cpp ;
+# Secret streams (D21): a transformer made with secret_operation, or of a secret
+# part (pipe, each, buffered), is move-only, enters a guard of codecs' in each
+# call, as secure's timing seam records it, with DIT set inside where the CPU has
+# it, and wipes its pending state on reset, on destruction and on a move, as
+# secure's wipe seam records it; a drain of one wipes its buffer.
+codecs-run secret_stream : secret_stream_test.cpp
+  : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
 # The default result of encode and decode without a token (D9).
 codecs-run default_result : default_result_test.cpp ;
 # The typed decode into fixed byte types, the heap and a value codec's value.

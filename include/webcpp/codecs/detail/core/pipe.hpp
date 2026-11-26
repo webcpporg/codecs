@@ -6,7 +6,8 @@
 
 /**
  The composition of stream transformers (D19): `pipe`, which joins two by their element types
- alone through an intermediate in place, and `drain`, which receives from one into a sink.
+ alone through an intermediate in place, and `drain`, which receives from one into a sink; a pipe
+ of a secret part is secret, and a drain of a secret transformer wipes its buffer (D21).
 */
 #ifndef WEBCPP_CODECS_DETAIL_CORE_PIPE_HPP
 #define WEBCPP_CODECS_DETAIL_CORE_PIPE_HPP
@@ -14,7 +15,10 @@
 #include <webcpp/codecs/config.hpp>
 
 #include <webcpp/codecs/detail/core/error.hpp>
+#include <webcpp/codecs/detail/core/secrecy.hpp>
 #include <webcpp/codecs/detail/core/transformer.hpp>
+#include <webcpp/secure/erase_secret.hpp>
+#include <webcpp/secure/timing_guard.hpp>
 
 #include <boost/assert.hpp>
 #include <boost/system/error_code.hpp>
@@ -120,6 +124,13 @@ inline constexpr bool nothrow_movable_v = (std::is_nothrow_move_constructible_v<
  from it: the pipe must not be moved in that window, unless the pipe has reported an error (it
  calls `Second` no more until `reset`).
 
+ The pipe is secret when either part is (`codecs::is_secret_v`, D21): then each of its calls,
+ `reset` included, holds an engaged `secure::timing_guard`, which nests with its parts' own, and
+ its intermediate, whose elements must then be trivially copyable, is wiped by
+ `secure::erase_secret` on `reset`, on destruction, in the moved-from pipe on a move (after the
+ check that `Second` does not borrow it) and in the pipe a move assigns to before it takes the
+ other's elements; each part wipes its own state.
+
  @tparam First The first transformer, whose input is the pipe's.
  @tparam Second The second transformer, whose output is the pipe's.
  @tparam Capacity The intermediate's elements, at least one.
@@ -139,6 +150,13 @@ class piped {
     using intermediate_type = First::output_type;
     /** The elements `Second` reads. */
     using second_input_type = Second::input_type;
+
+    /** Whether the pipe is secret: either part is. */
+    static constexpr bool secret = is_secret_v<First> || is_secret_v<Second>;
+
+    static_assert(detail::wipeable_elements_v<secret, intermediate_type>,
+                  "webcpp::codecs: a secret pipe wipes its intermediate with secure::erase_secret, "
+                  "so the first transformer's output_type is trivially copyable");
 
     /** Whether every call of both parts is `noexcept`. */
     static constexpr bool nothrow_calls =
@@ -203,13 +221,15 @@ public:
         if (this != &other) {
             first_ = std::move(other.first_);
             second_ = std::move(other.second_);
+            // The elements this pipe held go before it takes the other's.
+            wipe_intermediate();
             take_state(other);
         }
         return *this;
     }
 
-    /** Destroys both parts. */
-    ~piped() = default;
+    /** Destroys both parts, the intermediate wiped first when the pipe is secret. */
+    ~piped() { wipe_intermediate(); }
 
     /**
      Gives `input` to `First` in `flow::needs_input`; accepts nothing in another state.
@@ -218,6 +238,7 @@ public:
      @return The elements accepted and the state after, or the pipe's error.
     */
     [[nodiscard]] result<step> send(std::span<input_type const> input) noexcept(nothrow_calls) {
+        secure::timing_guard const timing_scope{secret};
         if (error_) {
             return error_;
         }
@@ -242,6 +263,7 @@ public:
      @return The elements written and the state after, or the pipe's error.
     */
     [[nodiscard]] result<step> receive(std::span<output_type> output) noexcept(nothrow_calls) {
+        secure::timing_guard const timing_scope{secret};
         if (error_) {
             return error_;
         }
@@ -269,6 +291,7 @@ public:
      pipe's error.
     */
     [[nodiscard]] result<flow> flush() noexcept(nothrow_calls) {
+        secure::timing_guard const timing_scope{secret};
         if (error_) {
             return error_;
         }
@@ -285,10 +308,15 @@ public:
         return state();
     }
 
-    /** Resets both parts and returns to `flow::needs_input`, with nothing pending and no error. */
+    /**
+     Resets both parts and returns to `flow::needs_input`, with nothing pending and no error; the
+     intermediate is wiped when the pipe is secret.
+    */
     void reset() noexcept {
+        secure::timing_guard const timing_scope{secret};
         first_.reset();
         second_.reset();
+        wipe_intermediate();
         first_flow_ = flow::needs_input;
         second_flow_ = flow::needs_input;
         sent_ = 0;
@@ -421,7 +449,8 @@ private:
     */
     void take_state(piped& other) noexcept(nothrow_moves) {
         // Second's borrow of the intermediate cannot follow it to another object; a pipe that has
-        // reported an error never calls Second again before reset, which ends the borrow.
+        // reported an error never calls Second again before reset, which ends the borrow. Checked
+        // before other.reset() wipes the intermediate a borrowing Second would still read.
         BOOST_ASSERT(!other.lent_ || other.error_);
         std::span<intermediate_type> const unsent_elements =
             std::span{other.intermediate_}.subspan(other.sent_, other.size_ - other.sent_);
@@ -433,6 +462,13 @@ private:
         lent_ = false;
         error_ = other.error_;
         other.reset();
+    }
+
+    /** Wipes the intermediate when the pipe is secret (D21); a public pipe's is left as it is. */
+    void wipe_intermediate() noexcept {
+        if constexpr (secret) {
+            secure::erase_secret(intermediate_);
+        }
     }
 
     /** The first transformer. */
@@ -454,6 +490,18 @@ private:
     /** The pipe's error, which every call returns until `reset`. */
     boost::system::error_code error_;
 };
+
+// The reference's check (tools/doc/doc_comments.py) keys the partial specializations of one
+// template by its name, so that every @tparam of them must name a parameter of the first: this one
+// states its parameters in its text.
+
+/**
+ A pipe is secret when either of its parts, `First` or `Second`, is (D21), whatever the capacity of
+ its intermediate.
+*/
+template <stream_transformer First, stream_transformer Second, std::size_t Capacity>
+struct is_secret<piped<First, Second, Capacity>>
+    : std::bool_constant<is_secret_v<First> || is_secret_v<Second>> {};
 
 /**
  A stream transformer of `first` and then `second`, with an intermediate in place of `N` elements
@@ -616,7 +664,9 @@ template <class T, class Sink>
 
  The sink is called directly, as a template parameter, and returns `void` or
  `codecs::result<void>`, whose error stops the drain. When output is pending and the transformer
- writes none of it into the buffer, the drain stops with `error::output_too_small`.
+ writes none of it into the buffer, the drain stops with `error::output_too_small`. Of a secret
+ transformer (`codecs::is_secret_v`, D21), the buffer is wiped by `secure::erase_secret` before the
+ drain returns, by every path.
 
  @tparam T The transformer's type.
  @tparam Sink The sink's type.
@@ -631,6 +681,7 @@ template <class T, class Sink>
     if constexpr (stream_transformer<T>) {
         using output_type = T::output_type;
         std::array<output_type, default_capacity_v<output_type>> buffer{};
+        detail::temporary_wipe<is_secret_v<T>, output_type> const buffer_wipe{std::span{buffer}};
         return detail::drain_through(transformer, sink, std::span{buffer});
     } else {
         static_assert(stream_transformer<T>,
@@ -643,7 +694,7 @@ template <class T, class Sink>
 
 /**
  Receives from `transformer` into `sink` as @ref drain does, through a buffer in place of `N`
- elements.
+ elements, wiped before the drain returns when the transformer is secret.
 
  @tparam T The transformer's type.
  @tparam Sink The sink's type.
@@ -657,6 +708,8 @@ template <class T, class Sink, std::size_t N>
     detail::nothrow_drain<T, Sink>()) {
     if constexpr (stream_transformer<T>) {
         std::array<typename T::output_type, N> buffer{};
+        detail::temporary_wipe<is_secret_v<T>, typename T::output_type> const buffer_wipe{
+            std::span{buffer}};
         return detail::drain_through(transformer, sink, std::span{buffer});
     } else {
         static_assert(stream_transformer<T>,
@@ -670,6 +723,9 @@ template <class T, class Sink, std::size_t N>
 /**
  Receives from `transformer` into `sink` as @ref drain does, through the caller's `buffer`: each
  piece is a view of its first elements.
+
+ The buffer stays the caller's, who wipes it as the caller's own secret buffers are wiped: the
+ drain does not, also of a secret transformer.
 
  @tparam T The transformer's type.
  @tparam Sink The sink's type.

@@ -11,15 +11,19 @@
 // configuration_fault gives as `invalid_prefix` and nothing else checks: the core reports it first
 // in every form (B23). Its stream codec (D20) keeps the protocol's error rules (D18, B44): the
 // encoder holds the one letter its output had no room for, the decoder one letter of a pair and the
-// lowest data error seen. whole_letters is letters' codec under another name, with no stream codec
-// and no configuration, so that its transformers are one-shot alone. holding_letters is
-// whole_letters' codec with letters' streams, its decoder declaring that it holds its input and
-// giving what it read, as bech32's and the armor's do.
+// lowest data error seen; with Options.secret (D21) each is move-only and wipes its pending state
+// (the encoder's waiting letter, the decoder's held letter and its error mask) by
+// secure::erase_secret on reset, on destruction and in the moved-from object, one byte a wipe.
+// whole_letters is letters' codec under another name, with no stream codec and no configuration, so
+// that its transformers are one-shot alone. holding_letters is whole_letters' codec with letters'
+// streams, its decoder declaring that it holds its input and giving what it read, as bech32's and
+// the armor's do.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_LETTERS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_LETTERS_HPP
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/secure/erase_secret.hpp>
 
 #include <boost/system/error_code.hpp>
 
@@ -234,10 +238,14 @@ struct stream_codec<test::letters_t> {
         /** An encoder in `needs_input`; letters' stream has nothing of the format to keep. */
         explicit encoder(test::letters_t const& /*format*/) noexcept {}
 
-        /** A copy of the state, borrowing what `other` borrows. */
-        encoder(encoder const&) noexcept = default;
-        /** A copy of the state, borrowing what `other` borrows. */
-        encoder& operator=(encoder const&) noexcept = default;
+        /** A copy of the state, borrowing what `other` borrows; a secret stream has none. */
+        encoder(encoder const&) noexcept
+            requires(!Options.secret)
+        = default;
+        /** A copy of the state, borrowing what `other` borrows; a secret stream has none. */
+        encoder& operator=(encoder const&) noexcept
+            requires(!Options.secret)
+        = default;
 
         /** Takes `other`'s state and leaves `other` as `reset` does. */
         encoder(encoder&& other) noexcept
@@ -264,7 +272,8 @@ struct stream_codec<test::letters_t> {
             return *this;
         }
 
-        ~encoder() = default;
+        /** Wipes the waiting letter of a secret stream. */
+        ~encoder() { wipe_pending(); }
 
         /** Borrows all of `input` in `needs_input`. */
         result<step> send(std::span<std::uint8_t const> input) noexcept {
@@ -316,8 +325,12 @@ struct stream_codec<test::letters_t> {
             return state();
         }
 
-        /** Back to `needs_input`, nothing borrowed or pending, the error forgotten. */
+        /**
+         Back to `needs_input`, nothing borrowed or pending, the error forgotten; the waiting
+         letter of a secret stream wiped.
+        */
         void reset() noexcept {
+            wipe_pending();
             borrowed_ = {};
             position_ = 0;
             pending_ = 0;
@@ -327,6 +340,13 @@ struct stream_codec<test::letters_t> {
         }
 
     private:
+        /** Wipes the waiting letter, a byte, when the stream is secret. */
+        void wipe_pending() noexcept {
+            if constexpr (Options.secret) {
+                secure::erase_secret(std::span<char, 1>{&pending_, 1});
+            }
+        }
+
         /** Whether a call reports an error, which stays until `reset`. */
         [[nodiscard]] bool failed() const noexcept { return static_cast<bool>(error_); }
 
@@ -371,10 +391,14 @@ struct stream_codec<test::letters_t> {
         /** A decoder in `needs_input`; letters' stream has nothing of the format to keep. */
         explicit decoder(test::letters_t const& /*format*/) noexcept {}
 
-        /** A copy of the state, borrowing what `other` borrows. */
-        decoder(decoder const&) noexcept = default;
-        /** A copy of the state, borrowing what `other` borrows. */
-        decoder& operator=(decoder const&) noexcept = default;
+        /** A copy of the state, borrowing what `other` borrows; a secret stream has none. */
+        decoder(decoder const&) noexcept
+            requires(!Options.secret)
+        = default;
+        /** A copy of the state, borrowing what `other` borrows; a secret stream has none. */
+        decoder& operator=(decoder const&) noexcept
+            requires(!Options.secret)
+        = default;
 
         /** Takes `other`'s state and leaves `other` as `reset` does. */
         decoder(decoder&& other) noexcept
@@ -405,7 +429,8 @@ struct stream_codec<test::letters_t> {
             return *this;
         }
 
-        ~decoder() = default;
+        /** Wipes the held letter and the error mask of a secret stream. */
+        ~decoder() { wipe_held(); }
 
         /** Borrows all of `input` in `needs_input`; a lone letter is held at once. */
         result<step> send(std::span<char const> input) noexcept {
@@ -473,8 +498,12 @@ struct stream_codec<test::letters_t> {
             return state();
         }
 
-        /** Back to `needs_input`, nothing borrowed or held, the verdict and the error forgotten. */
+        /**
+         Back to `needs_input`, nothing borrowed or held, the verdict and the error forgotten; the
+         held letter and the error mask of a secret stream wiped.
+        */
         void reset() noexcept {
+            wipe_held();
             borrowed_ = {};
             position_ = 0;
             held_ = 0;
@@ -486,6 +515,14 @@ struct stream_codec<test::letters_t> {
         }
 
     private:
+        /** Wipes the held letter and the error mask, a byte each, when the stream is secret. */
+        void wipe_held() noexcept {
+            if constexpr (Options.secret) {
+                secure::erase_secret(std::span<char, 1>{&held_, 1});
+                secure::erase_secret(std::span<bool, 1>{&invalid_seen_, 1});
+            }
+        }
+
         /** Whether `letter` is one of `a` to `p`, read as an unsigned byte. */
         [[nodiscard]] static bool is_letter(char letter) noexcept {
             auto const letter_value = static_cast<std::uint8_t>(letter);

@@ -7,7 +7,8 @@
 /**
  A one-shot transformer as a stream (D19, D22): `each`, which converts each input element on its
  own, as a whole unit, and `buffered`, which accumulates the whole input and converts it at
- `flush`; each in place, with `codecs::capacity<N>`, or with an allocator.
+ `flush`; each in place, with `codecs::capacity<N>`, or with an allocator; each secret, guarded and
+ wiped, when its transformer is (D21).
 */
 #ifndef WEBCPP_CODECS_DETAIL_CORE_ADAPTERS_HPP
 #define WEBCPP_CODECS_DETAIL_CORE_ADAPTERS_HPP
@@ -15,8 +16,11 @@
 #include <webcpp/codecs/config.hpp>
 
 #include <webcpp/codecs/detail/core/error.hpp>
+#include <webcpp/codecs/detail/core/secrecy.hpp>
 #include <webcpp/codecs/detail/core/sizes.hpp>
 #include <webcpp/codecs/detail/core/transformer.hpp>
+#include <webcpp/secure/erase_secret.hpp>
+#include <webcpp/secure/timing_guard.hpp>
 
 #include <boost/system/error_code.hpp>
 
@@ -114,6 +118,9 @@ public:
     /** The output's elements. */
     [[nodiscard]] std::span<Element const> elements() const noexcept { return elements_; }
 
+    /** Wipes every element by `secure::erase_secret`: a secret stream's storage (D21). */
+    void wipe() noexcept { secure::erase_secret(elements_); }
+
 private:
     /** The elements. */
     std::array<Element, Size> elements_{};
@@ -123,9 +130,11 @@ private:
  An output from `Allocator`, rebound to `Element`, which grows for each conversion as D19 says: to
  the transformer's exact size when it states one, else to its static bound, else to the input's
  size, and then doubles while `transform` reports `output_too_small`. It never shrinks, so that a
- later conversion reuses its memory.
+ later conversion reuses its memory. When `Wiped`, a secret stream's (D21), its elements are wiped
+ by `secure::erase_secret` before it grows, so that the memory the allocator gets back holds none
+ of them.
 */
-template <class Element, class Allocator>
+template <class Element, class Allocator, bool Wiped = false>
 class heap_output {
     /** The allocator of the elements. */
     using element_allocator = std::allocator_traits<Allocator>::template rebind_alloc<Element>;
@@ -153,6 +162,10 @@ public:
                 if (wanted > largest) {
                     return error::input_too_long;
                 }
+                if constexpr (Wiped) {
+                    // The old memory goes back wiped; the elements it moves over are zero.
+                    secure::erase_secret(elements_);
+                }
                 elements_.resize(wanted);
             }
             auto const written = transformer.transform(input, std::span<Element>{elements_});
@@ -171,6 +184,12 @@ public:
 
     /** The output's elements, as many as it has grown to. */
     [[nodiscard]] std::span<Element const> elements() const noexcept { return elements_; }
+
+    /**
+     Wipes every element it has grown to by `secure::erase_secret`, keeping the memory; past them
+     the memory holds nothing written.
+    */
+    void wipe() noexcept { secure::erase_secret(elements_); }
 
     /** The allocator, as given. */
     [[nodiscard]] Allocator get_allocator() const noexcept {
@@ -218,6 +237,9 @@ public:
         size_ = 0;
         too_long_ = false;
     }
+
+    /** Wipes every element by `secure::erase_secret`: a secret stream's storage (D21). */
+    void wipe() noexcept { secure::erase_secret(elements_); }
 
 private:
     /** The elements. */
@@ -270,9 +292,11 @@ private:
 
 /**
  An input from `Allocator`, rebound to `Element`, grown geometrically as it is appended to; it
- records an input past what the allocator can hold. A failed append keeps what it held.
+ records an input past what the allocator can hold. A failed append keeps what it held. When
+ `Wiped`, a secret stream's (D21), it grows by copying its elements into new memory and wiping the
+ old by `secure::erase_secret` before the allocator gets it back.
 */
-template <class Element, class Allocator>
+template <class Element, class Allocator, bool Wiped = false>
 class heap_input {
     /** The allocator of the elements. */
     using element_allocator = std::allocator_traits<Allocator>::template rebind_alloc<Element>;
@@ -299,7 +323,18 @@ public:
             // times; reserve keeps the elements as they were when it throws.
             std::size_t const doubled =
                 std::min(saturating_multiply(elements_.capacity(), 2), elements_.max_size());
-            elements_.reserve(std::max(kept + input.size(), doubled));
+            std::size_t const grown_capacity = std::max(kept + input.size(), doubled);
+            if constexpr (Wiped) {
+                // The elements are copied into the new memory, and the old memory goes back
+                // wiped; when the allocation throws, the elements are as they were.
+                std::vector<Element, element_allocator> grown(elements_.get_allocator());
+                grown.reserve(grown_capacity);
+                grown.insert(grown.end(), elements_.begin(), elements_.end());
+                secure::erase_secret(elements_);
+                elements_.swap(grown);
+            } else {
+                elements_.reserve(grown_capacity);
+            }
         }
         truncation_guard<std::vector<Element, element_allocator>> guard{elements_, kept};
         elements_.insert(elements_.end(), input.begin(), input.end());
@@ -318,6 +353,12 @@ public:
         too_long_ = false;
     }
 
+    /**
+     Wipes the elements appended by `secure::erase_secret`, keeping them and the memory; past them
+     the memory holds nothing appended since it was last wiped.
+    */
+    void wipe() noexcept { secure::erase_secret(elements_); }
+
     /** The allocator, as given. */
     [[nodiscard]] Allocator get_allocator() const noexcept {
         return Allocator(elements_.get_allocator());
@@ -333,8 +374,8 @@ private:
 /** The item storage of `each<T, Storage>`: one item's output from the allocator `Storage`. */
 template <class T, class Storage>
 struct each_storage {
-    /** The output of one item. */
-    using output = heap_output<typename T::output_type, Storage>;
+    /** The output of one item, wiped as it grows when `T` is secret. */
+    using output = heap_output<typename T::output_type, Storage, is_secret_v<T>>;
 };
 
 /** The item storage of `each<T, capacity_t<N>>`: one item's output, `N` elements in place. */
@@ -354,10 +395,10 @@ struct each_storage<T, capacity_t<N>> {
 /** The storage of `buffered<T, Storage>`: the input and the output from the allocator `Storage`. */
 template <class T, class Storage>
 struct buffered_storage {
-    /** The input accumulated. */
-    using input = heap_input<typename T::input_type, Storage>;
-    /** The output of the whole input. */
-    using output = heap_output<typename T::output_type, Storage>;
+    /** The input accumulated, wiped as it grows when `T` is secret. */
+    using input = heap_input<typename T::input_type, Storage, is_secret_v<T>>;
+    /** The output of the whole input, wiped as it grows when `T` is secret. */
+    using output = heap_output<typename T::output_type, Storage, is_secret_v<T>>;
 };
 
 /**
@@ -417,6 +458,12 @@ struct buffered_storage<T, capacity_t<N>> {
  stream still calls its `T`, which the move left as `T`'s own move leaves it, so it converts anew
  only when a moved-from `T` still transforms (a requirement of @ref one_shot_transformer).
 
+ It is secret when `T` is (`codecs::is_secret_v`, D21): then it is move-only, each of its calls,
+ `reset` included, holds an engaged `secure::timing_guard`, which nests with `T`'s own, and its item
+ storage, whose elements must then be trivially copyable, is wiped by `secure::erase_secret` on
+ `reset`, on destruction, in the moved-from stream on a move, in the stream a move assigns to
+ before it takes the other's, and, from an allocator, before the memory it outgrows goes back.
+
  @tparam T The one-shot transformer.
  @tparam Storage `codecs::capacity_t<N>`, the storage in place, or an allocator.
 */
@@ -427,6 +474,14 @@ class each {
 
     /** One item's output. */
     using output_storage = detail::each_storage<T, Storage>::output;
+
+    /** Whether the stream is secret: `T` is. */
+    static constexpr bool secret = is_secret_v<T>;
+
+    // After the alias, as each_storage's check.
+    static_assert(detail::wipeable_elements_v<secret, typename T::output_type>,
+                  "webcpp::codecs: a secret each wipes its item storage with secure::erase_secret, "
+                  "so T's output_type is trivially copyable");
 
     /** Whether making the storage from `Storage` cannot throw: an allocator is only copied. */
     static constexpr bool nothrow_construction =
@@ -466,19 +521,23 @@ public:
         : transformer_(std::move(transformer)), output_(storage) {}
 
     /**
-     A copy borrows the item `other` borrows.
+     A copy borrows the item `other` borrows; a secret stream is not copyable (D21).
 
      @param other The stream copied.
     */
-    each(each const& other) = default;
+    each(each const& other)
+        requires(!secret)
+    = default;
 
     /**
-     A copy borrows the item `other` borrows.
+     A copy borrows the item `other` borrows; a secret stream is not copyable (D21).
 
      @param other The stream copied.
      @return This stream.
     */
-    each& operator=(each const& other) = default;
+    each& operator=(each const& other)
+        requires(!secret)
+    = default;
 
     /**
      Takes `other`'s transformer, item, output and state, and leaves `other` as `reset` does.
@@ -508,6 +567,8 @@ public:
     each& operator=(each&& other) noexcept(std::is_nothrow_move_assignable_v<T> &&
                                            std::is_nothrow_move_assignable_v<output_storage>) {
         if (this != &other) {
+            // The output this stream held goes before it takes the other's.
+            wipe_storage();
             transformer_ = std::move(other.transformer_);
             output_ = std::move(other.output_);
             item_ = other.item_;
@@ -522,8 +583,8 @@ public:
         return *this;
     }
 
-    /** Destroys the transformer and the storage. */
-    ~each() = default;
+    /** Destroys the transformer and the storage, wiped first when the stream is secret. */
+    ~each() { wipe_storage(); }
 
     /**
      Accepts the first element of `input` as the item in `flow::needs_input`; accepts nothing in
@@ -533,6 +594,7 @@ public:
      @return `{1, flow::output_pending}`, `{0, state}`, or the stream's error.
     */
     [[nodiscard]] result<step> send(std::span<input_type const> input) noexcept {
+        secure::timing_guard const timing_scope{secret};
         if (error_) {
             return error_;
         }
@@ -552,6 +614,7 @@ public:
      that transforms the item reports, writing nothing.
     */
     [[nodiscard]] result<step> receive(std::span<output_type> output) noexcept(nothrow_receive) {
+        secure::timing_guard const timing_scope{secret};
         if (error_) {
             return error_;
         }
@@ -597,6 +660,7 @@ public:
      stream's error.
     */
     [[nodiscard]] result<flow> flush() noexcept {
+        secure::timing_guard const timing_scope{secret};
         if (error_) {
             return error_;
         }
@@ -606,9 +670,11 @@ public:
 
     /**
      Returns to `flow::needs_input` with no item, no error and a count of zero; the allocated
-     storage is kept for the next stream.
+     storage is kept for the next stream, wiped when the stream is secret.
     */
     void reset() noexcept {
+        secure::timing_guard const timing_scope{secret};
+        wipe_storage();
         item_ = {};
         stored_ = 0;
         delivered_ = 0;
@@ -643,6 +709,13 @@ private:
             return flow::output_pending;
         }
         return flushed_ ? flow::finished : flow::needs_input;
+    }
+
+    /** Wipes the item storage when the stream is secret (D21). */
+    void wipe_storage() noexcept {
+        if constexpr (secret) {
+            output_.wipe();
+        }
     }
 
     /** The item is delivered: the caller's input is free, and the count grows. */
@@ -702,6 +775,14 @@ each(T, capacity_t<N>) -> each<T, capacity_t<N>>;
 template <class T, class Allocator>
 each(T, Allocator) -> each<T, Allocator>;
 
+// The reference's check (tools/doc/doc_comments.py) keys the partial specializations of one
+// template by its name, so that every @tparam of them must name a parameter of the first: these
+// state their parameters in their text.
+
+/** `each` is secret when its transformer `T` is (D21), whatever its storage. */
+template <one_shot_transformer T, class Storage>
+struct is_secret<each<T, Storage>> : std::bool_constant<is_secret_v<T>> {};
+
 /**
  A stream transformer that accumulates its whole input and converts it at `flush` through the
  one-shot transformer `T` (D19): a conversion that cannot stream, as base58's, has the whole input
@@ -737,6 +818,14 @@ each(T, Allocator) -> each<T, Allocator>;
  provided that a moved-from `T` still transforms (a requirement of @ref one_shot_transformer), since
  it keeps calling the `T` the move left it.
 
+ It is secret when `T` is (`codecs::is_secret_v`, D21): then it is move-only, each of its calls,
+ `reset` included, holds an engaged `secure::timing_guard`, which nests with `T`'s own, and its
+ storage, the input and the output, whose elements must then be trivially copyable, is wiped by
+ `secure::erase_secret` on `reset`, on destruction, in the moved-from stream on a move, in the
+ stream a move assigns to before it takes the other's, and, from an allocator, before the memory
+ it outgrows goes back. Over a secret format's encoder, its `flush` runs the format's secret
+ arithmetic (base58's, ruling R7).
+
  @tparam T The one-shot transformer.
  @tparam Storage `codecs::capacity_t<N>`, the storage in place, or an allocator.
 */
@@ -749,6 +838,15 @@ class buffered {
     using input_storage = detail::buffered_storage<T, Storage>::input;
     /** The output of the whole input. */
     using output_storage = detail::buffered_storage<T, Storage>::output;
+
+    /** Whether the stream is secret: `T` is. */
+    static constexpr bool secret = is_secret_v<T>;
+
+    // After the aliases, as buffered_storage's check.
+    static_assert(detail::wipeable_elements_v<secret, typename T::input_type> &&
+                      detail::wipeable_elements_v<secret, typename T::output_type>,
+                  "webcpp::codecs: a secret buffered wipes its storage with secure::erase_secret, "
+                  "so T's input_type and output_type are trivially copyable");
 
     /** Whether making the storage from `Storage` cannot throw: an allocator is only copied. */
     static constexpr bool nothrow_construction =
@@ -795,19 +893,23 @@ public:
         : transformer_(std::move(transformer)), input_(storage), output_(storage) {}
 
     /**
-     A copy holds what `other` holds.
+     A copy holds what `other` holds; a secret stream is not copyable (D21).
 
      @param other The stream copied.
     */
-    buffered(buffered const& other) = default;
+    buffered(buffered const& other)
+        requires(!secret)
+    = default;
 
     /**
-     A copy holds what `other` holds.
+     A copy holds what `other` holds; a secret stream is not copyable (D21).
 
      @param other The stream copied.
      @return This stream.
     */
-    buffered& operator=(buffered const& other) = default;
+    buffered& operator=(buffered const& other)
+        requires(!secret)
+    = default;
 
     /**
      Takes `other`'s transformer, input, output and state, and leaves `other` as `reset` does.
@@ -837,6 +939,8 @@ public:
         std::is_nothrow_move_assignable_v<T> && std::is_nothrow_move_assignable_v<input_storage> &&
         std::is_nothrow_move_assignable_v<output_storage>) {
         if (this != &other) {
+            // The storage this stream held goes before it takes the other's.
+            wipe_storage();
             transformer_ = std::move(other.transformer_);
             input_ = std::move(other.input_);
             output_ = std::move(other.output_);
@@ -849,8 +953,8 @@ public:
         return *this;
     }
 
-    /** Destroys the transformer and the storage. */
-    ~buffered() = default;
+    /** Destroys the transformer and the storage, wiped first when the stream is secret. */
+    ~buffered() { wipe_storage(); }
 
     /**
      Copies all of `input` into the storage in `flow::needs_input`, and accepts nothing in another
@@ -862,6 +966,7 @@ public:
      @return The elements accepted and `flow::needs_input`, `{0, state}`, or the stream's error.
     */
     [[nodiscard]] result<step> send(std::span<input_type const> input) noexcept(nothrow_send) {
+        secure::timing_guard const timing_scope{secret};
         if (error_) {
             return error_;
         }
@@ -879,6 +984,7 @@ public:
      @return The elements written and the state after, or the stream's error.
     */
     [[nodiscard]] result<step> receive(std::span<output_type> output) noexcept(nothrow_receive) {
+        secure::timing_guard const timing_scope{secret};
         if (error_) {
             return error_;
         }
@@ -900,6 +1006,7 @@ public:
      stream's error: `T`'s, or `error::input_too_long` for an input past the storage's capacity.
     */
     [[nodiscard]] result<flow> flush() noexcept(nothrow_flush) {
+        secure::timing_guard const timing_scope{secret};
         if (error_) {
             return error_;
         }
@@ -923,9 +1030,11 @@ public:
 
     /**
      Returns to `flow::needs_input` with nothing held, pending or in error; the allocated storage is
-     kept for the next stream.
+     kept for the next stream, wiped when the stream is secret.
     */
     void reset() noexcept {
+        secure::timing_guard const timing_scope{secret};
+        wipe_storage();
         input_.clear();
         stored_ = 0;
         delivered_ = 0;
@@ -951,6 +1060,14 @@ private:
             return flow::needs_input;
         }
         return delivered_ < stored_ ? flow::output_pending : flow::finished;
+    }
+
+    /** Wipes the input and the output when the stream is secret (D21). */
+    void wipe_storage() noexcept {
+        if constexpr (secret) {
+            input_.wipe();
+            output_.wipe();
+        }
     }
 
     /** The one-shot transformer. */
@@ -996,6 +1113,10 @@ buffered(T, capacity_t<N>) -> buffered<T, capacity_t<N>>;
 */
 template <class T, class Allocator>
 buffered(T, Allocator) -> buffered<T, Allocator>;
+
+/** `buffered` is secret when its transformer `T` is (D21), whatever its storage. */
+template <one_shot_transformer T, class Storage>
+struct is_secret<buffered<T, Storage>> : std::bool_constant<is_secret_v<T>> {};
 
 }  // namespace webcpp::codecs
 
