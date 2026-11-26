@@ -381,6 +381,42 @@ constexpr void refuse() noexcept {
 }
 
 /**
+ The requirement of a token's refusal: false for every pair, so that its static assertion, which
+ names it, prints the token's type and the format's type.
+*/
+template <class Token, class Format>
+inline constexpr bool token_accepted = false;
+
+/**
+ Stops the build: `Token` does not receive the result of the operation that calls this, which is
+ an encode of bytes (a token of text is needed) or a decode (a token of bytes).
+*/
+template <class Token, class Format>
+constexpr void refuse_token() noexcept {
+    // Qualified, so that the compiler's message names the requirement as the core's.
+    static_assert(webcpp::codecs::detail::token_accepted<Token, Format>,
+                  "webcpp::codecs: this token does not take the result of this operation; give "
+                  "encode a token whose prepare returns a char*, decode a token whose prepare "
+                  "returns a pointer to a one-byte element, or a tag of webcpp::codecs::tokens");
+}
+
+/** The requirement of an allocator's refusal: false for every pair. */
+template <class Value, class Allocator>
+inline constexpr bool allocator_accepted = false;
+
+/**
+ Stops the build: `Value` is no string or vector of bytes that `Allocator` constructs, the only
+ results that take an allocator.
+*/
+template <class Value, class Allocator>
+constexpr void refuse_allocator() noexcept {
+    // Qualified, so that the compiler's message names the requirement as the core's.
+    static_assert(webcpp::codecs::detail::allocator_accepted<Value, Allocator>,
+                  "webcpp::codecs: only a std::basic_string<char> or a std::vector<std::uint8_t> "
+                  "takes an allocator, and the allocator must construct it");
+}
+
+/**
  The characters of a text input; an array of `char` is read up to its first zero and never past
  its end, as a string literal is read as a `std::string_view` (B5), and another range of `char`
  whole.

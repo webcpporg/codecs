@@ -48,6 +48,12 @@ struct hex_number {
     bool operator==(hex_number const&) const = default;
 };
 
+/** A value of be16 whose encoding fails after its size is known: checksum_mismatch. */
+struct failing_number {
+    /** The bits. */
+    std::uint16_t value;
+};
+
 }  // namespace webcpp::codecs::test
 
 namespace webcpp::codecs {
@@ -86,6 +92,28 @@ struct value_codec<test::be16_t, test::number> {
         }
         unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
         return test::number{static_cast<std::uint16_t>(bits)};
+    }
+};
+
+/** The value codec of be16 for a `failing_number`: two bytes, written, then a failure. */
+template <>
+struct value_codec<test::be16_t, test::failing_number> {
+    /** Bytes. */
+    static constexpr output_kind output = output_kind::bytes;
+
+    /** Two bytes. */
+    static std::size_t encoded_size(test::be16_t const& /*format*/,
+                                    test::failing_number const& /*held_value*/) noexcept {
+        return 2;
+    }
+
+    /** Writes the two bytes of its own, then reports checksum_mismatch. */
+    static result<std::size_t> encode(test::be16_t const& /*format*/,
+                                      test::failing_number const& held_value,
+                                      std::span<std::uint8_t> output_bytes) noexcept {
+        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
+        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
+        return error::checksum_mismatch;
     }
 };
 

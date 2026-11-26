@@ -7,8 +7,11 @@
 // The allocator rows of codecs (owner decision 23): every allocation of a form that takes an
 // allocator, or whose token holds a container with one, goes through that allocator, and the
 // global operator new, counted by support/counting.hpp, sees none. A recording memory resource is
-// the arena; the allocators of the tests' own are checked against the standard's rules, too. Later
-// tasks add their rows.
+// the arena; the allocators of the tests' own are checked against the standard's rules, too. A
+// standard container's own block, which the MSVC STL's debug containers allocate through their
+// allocator, is no allocation of an operation: the arena leaves it out (support/bookkeeping.hpp),
+// as document's and trystero's tests do, and it reaches the global operator new never. Later tasks
+// add their rows.
 
 #include "support/counting.hpp"
 
@@ -20,9 +23,11 @@
 
 #include <boost/core/lightweight_test.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <memory_resource>
 #include <string>
 #include <string_view>
@@ -36,14 +41,6 @@ namespace codecs = webcpp::codecs;
 namespace test = webcpp::codecs::test;
 namespace tokens = webcpp::codecs::tokens;
 
-// Debug builds of the MSVC library allocate a proxy per container through the global operator
-// new, whatever the container's allocator: the global counter is not asked there.
-#if defined(_MSC_VER) && defined(_ITERATOR_DEBUG_LEVEL) && _ITERATOR_DEBUG_LEVEL != 0
-constexpr bool global_counter_is_asked = false;
-#else
-constexpr bool global_counter_is_asked = true;
-#endif
-
 /** The allocations of the whole program so far: operator new's and the C library's. */
 std::size_t global_allocations() {
     return test::counted_new.load() + test::counted_c.load();
@@ -55,12 +52,10 @@ void expect_no_global_allocation(char const* what, Body body) {
     std::size_t const before = global_allocations();
     body();
     std::size_t const after = global_allocations();
-    if (global_counter_is_asked) {
-        if (after != before) {
-            std::printf("allocated globally: %s\n", what);
-        }
-        BOOST_TEST_EQ(after - before, 0U);
+    if (after != before) {
+        std::printf("allocated globally: %s\n", what);
     }
+    BOOST_TEST_EQ(after - before, 0U);
 }
 
 /** 32 bytes, and the text the format letters gives for them. */

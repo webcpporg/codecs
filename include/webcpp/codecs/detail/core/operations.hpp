@@ -303,7 +303,10 @@ template <class Pointer>
 /**
  Encodes into `token_object`, a concrete token (B6): the checks of the input, then the token's
  `capacity` against the exact size, then one `prepare` with that size, the format's `encode` into
- what it returned, and one `result`. A token is untouched when a check fails.
+ what it returned, and one `result`. A token is untouched when a check fails. When the conversion
+ itself fails after `prepare` (a value codec's own error), a token of codecs' that appends is put
+ back as it was; an assigning token has lost its old content and a token of a program's own is
+ left as `prepare` made it. A token of codecs' is cut to the count the format wrote.
 */
 template <class Token, class F, class Input>
 [[nodiscard]] result<typename Token::result_type> encode_to(
@@ -348,7 +351,13 @@ template <class Token, class F, class Input>
             codec<F>::encode(format_value, input_view, std::span<char>{prepared, output_size});
     }
     if (!written_size) {
+        if constexpr (abandonable_token<Token>) {
+            token_object.abandon();
+        }
         return written_size.error();
+    }
+    if constexpr (shrinkable_token<Token>) {
+        token_object.shrink_to(written_size.unsafe_value());
     }
     return token_object.result();
 }
@@ -383,7 +392,13 @@ template <class Token, class F, class Text>
         codec<F>::decode(format_value, text_characters,
                          std::span<std::uint8_t>{as_byte_pointer(prepared), byte_count});
     if (!written_count) {
+        if constexpr (abandonable_token<Token>) {
+            token_object.abandon();
+        }
         return written_count.error();
+    }
+    if constexpr (shrinkable_token<Token>) {
+        token_object.shrink_to(written_count.unsafe_value());
     }
     return token_object.result();
 }
@@ -547,8 +562,11 @@ template <format F, detail::text_input Text>
  the buffer form's: every check of the input (an input whose encoding does not fit in
  `std::size_t` is @ref error::input_too_long), then the token's `capacity` against the exact size
  (@ref error::output_too_small), then one `prepare` with the exact size, the conversion, one
- `result`. A token is untouched when a check fails. The forms that allocate are not `noexcept`
- (an allocator's exception propagates, owner decision 24); `fixed<N>` is. A pair that is not
+ `result`. A token is untouched when a check fails (an error of a value codec's own, found after
+ `prepare`, puts an `append_to` token back as it was; an `assign_to` token and a token of a
+ program's own are left as `prepare` made them). A token of codecs' holds what the format wrote. The
+ forms that allocate are not `noexcept` (an allocator's exception propagates, owner decision 24);
+ `fixed<N>` is. A pair that is not
  @ref encodable stops the build with a message that the format does not convert this type, and a
  token that does not take the pair's encoding (`append_to` of a vector, which is for decode)
  with one that names the token's type.
@@ -575,7 +593,7 @@ template <format F, class Input, class Token>
             auto&& concrete_token = detail::concrete_token<to_bytes>(token);
             return detail::encode_to(format_value, input_value, concrete_token);
         } else {
-            detail::refuse<std::remove_cvref_t<Token>, F>();
+            detail::refuse_token<std::remove_cvref_t<Token>, F>();
             return result<std::string>{std::string{}};
         }
     } else {
@@ -596,8 +614,9 @@ template <format F, class Input, class Token>
  form's: a text whose bytes do not fit in `std::size_t` is @ref error::input_too_long, the whole
  text is checked and its data error with the lowest value of @ref error returned, then the token's
  `capacity` against the exact size (@ref error::output_too_small), then one `prepare` with the
- exact size, the conversion, one `result`. A token is untouched when a check fails. The forms that
- allocate are not `noexcept`; `fixed<N>` is. A format with no `codec` specialization stops the
+ exact size, the conversion, one `result`. A token is untouched when a check fails (a conversion
+ that fails after `prepare` puts an `append_to` token back; see `encode`). The forms that allocate
+ are not `noexcept`; `fixed<N>` is. A format with no `codec` specialization stops the
  build with a message that the format does not convert bytes (named
  `webcpp::codecs::detail::decoded_bytes`), and a token that is not a byte token with one that
  names the token's type.
@@ -624,7 +643,7 @@ template <format F, detail::text_input Text, class Token>
         auto&& concrete_token = detail::concrete_token<true>(token);
         return detail::decode_to(format_value, text_value, concrete_token);
     } else {
-        detail::refuse<std::remove_cvref_t<Token>, F>();
+        detail::refuse_token<std::remove_cvref_t<Token>, F>();
         return result<std::vector<std::uint8_t>>{std::vector<std::uint8_t>{}};
     }
 }
@@ -687,9 +706,10 @@ template <class Value, class F, class Input>
 
  The order and the errors are those of the typed decode without an allocator. It allocates, and
  is not `noexcept`: the allocator's exception propagates (owner decision 24). A `Value` that is
- not a heap result of a format with a `codec`, or that `allocator_value` does not construct,
- stops the build with a message that the format does not convert this type, and an input that is
- not a text with one that names the input's type.
+ not a string or a vector of bytes, or that `allocator_value` does not construct, stops the build
+ with a message that only those take an allocator that constructs them, a format with no `codec`
+ with one that the format does not convert bytes, and an input that is not a text with one that
+ names the input's type.
 
  @tparam Value The string or vector to decode into.
  @tparam F The format's type.
@@ -703,8 +723,11 @@ template <class Value, class F, class Input>
 template <class Value, class F, class Input, class Allocator>
 [[nodiscard]] result<Value> decode(F const& format_value, Input const& input_value,
                                    Allocator const& allocator_value) {
-    if constexpr (detail::heap_result<Value> && detail::has_codec<F> &&
-                  std::constructible_from<Value, Allocator const&>) {
+    if constexpr (!detail::has_codec<F>) {
+        detail::refuse<detail::decoded_bytes, F>();
+        return make_error_code(error::invalid_length);
+    } else if constexpr (detail::heap_result<Value> &&
+                         std::constructible_from<Value, Allocator const&>) {
         if constexpr (detail::text_input<Input>) {
             return detail::decode_as<Value>(format_value, input_value, allocator_value);
         } else {
@@ -712,7 +735,7 @@ template <class Value, class F, class Input, class Allocator>
             return make_error_code(error::invalid_length);
         }
     } else {
-        detail::refuse<Value, F>();
+        detail::refuse_allocator<Value, Allocator>();
         return make_error_code(error::invalid_length);
     }
 }

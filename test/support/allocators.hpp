@@ -7,7 +7,8 @@
 // The allocators of the tests' own, as the standard library's rules see them (owner decision 23):
 //
 // - throwing_allocator<T> throws std::bad_alloc on its fail_at-th allocation, counted across
-//   every copy and rebinding of it (a shared counter), and succeeds on every other; it is not
+//   every copy and rebinding of it (a shared counter), and succeeds on every other; a standard
+//   container's own block (support/bookkeeping.hpp) is not counted; it is not
 //   declared when exceptions are off.
 // - non_propagating_allocator<T> never propagates (on copy assignment, move assignment and swap)
 //   and compares equal only to a copy of itself, so that a container's move between two of them
@@ -17,6 +18,8 @@
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_ALLOCATORS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_ALLOCATORS_HPP
+
+#include "bookkeeping.hpp"
 
 #include <webcpp/codecs/config.hpp>
 
@@ -57,9 +60,13 @@ public:
 
     /** Allocates `count` elements, or throws on the allocation that is to fail. */
     [[nodiscard]] T* allocate(std::size_t count) {
-        ++state_->allocations;
-        if (state_->allocations == state_->fail_at) {
-            throw std::bad_alloc();
+        // A standard container's own block (the MSVC STL's debug proxy) is neither counted nor
+        // failed: it is allocated in noexcept constructors, where a throw ends the program.
+        if (!is_bookkeeping(count * sizeof(T), alignof(T))) {
+            ++state_->allocations;
+            if (state_->allocations == state_->fail_at) {
+                throw std::bad_alloc();
+            }
         }
         return std::allocator<T>{}.allocate(count);
     }

@@ -7,7 +7,10 @@
 // An allocator that fails (owner decision 24): for every N, the Nth allocation of the operation
 // throws std::bad_alloc, which reaches the caller unchanged; the token's container still holds
 // what it held; and the first N that does not throw gives the right result. A program that needs
-// exceptions, built with them on in every lane (the Jamfile). Later tasks add their rows.
+// exceptions, built with them on in every lane (the Jamfile). A standard container's own block
+// (the MSVC STL's debug proxy, allocated in noexcept constructors) is neither counted nor failed by
+// throwing_allocator (support/bookkeeping.hpp, as document's tests leave it out). Later tasks add
+// their rows.
 
 #include "support/allocators.hpp"
 #include "support/letters.hpp"
@@ -16,6 +19,7 @@
 
 #include <boost/core/lightweight_test.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>

@@ -6,12 +6,13 @@
 
 // A program that encodes into a token that takes bytes but not text (a pointer to `unsigned char`
 // from `prepare`, as `append_to` of a vector gives) stops in the core's refusal, whose requirement
-// names the token's type and the format's type (ruling R2): the encoding of bytes is text.
+// names the token's type and the format's type (ruling R2) and whose message says what a token
+// must be: the encoding of bytes is text.
 
 // clang's -verify reads a directive from one comment line: wrapped, it checks nothing, so the
 // whole text stays on one line.
 // clang-format off
-// expected-error@webcpp/codecs/detail/core/contract.hpp:* {{static assertion failed due to requirement 'webcpp::codecs::detail::converts<bytes_only_token, webcpp::codecs::test::letters_t>': webcpp::codecs: this format does not convert this type; include the format's header, or specialize webcpp::codecs::value_codec for the format and the type}}
+// expected-error@webcpp/codecs/detail/core/contract.hpp:* {{static assertion failed due to requirement 'webcpp::codecs::detail::token_accepted<bytes_only_token, webcpp::codecs::test::letters_t>': webcpp::codecs: this token does not take the result of this operation; give encode a token whose prepare returns a char*, decode a token whose prepare returns a pointer to a one-byte element, or a tag of webcpp::codecs::tokens}}
 // clang-format on
 
 #include "../../support/letters.hpp"

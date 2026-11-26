@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -29,11 +30,12 @@ namespace codecs = webcpp::codecs;
 namespace test = webcpp::codecs::test;
 namespace url_token = boost::urls::string_token;
 
+using append_token_type = decltype(url_token::append_to(std::declval<std::string&>()));
+using assign_token_type = decltype(url_token::assign_to(std::declval<std::string&>()));
+
 static_assert(codecs::detail::text_token<url_token::return_string>);
-static_assert(codecs::detail::text_token<
-              url_token::implementation_defined::append_to_t<std::allocator<char>>>);
-static_assert(codecs::detail::byte_token<
-              url_token::implementation_defined::assign_to_t<std::allocator<char>>>);
+static_assert(codecs::detail::text_token<append_token_type>);
+static_assert(codecs::detail::byte_token<assign_token_type>);
 
 constexpr std::array<std::uint8_t, 2> two_bytes{0x01, 0xff};
 

@@ -61,11 +61,22 @@ concept byte_token = requires(T& token_object, std::size_t size) {
     { token_object.result() } -> std::convertible_to<typename T::result_type>;
 };
 
-/** Whether the token type states `static constexpr std::size_t capacity`. */
+/**
+ Whether the token type states `static constexpr std::size_t capacity`: a constant, not a data
+ member of an object.
+*/
 template <class T>
-concept has_token_capacity = requires {
-    { T::capacity } -> std::convertible_to<std::size_t>;
-};
+concept has_token_capacity =
+    requires { typename std::integral_constant<std::size_t, T::capacity>; };
+
+/** Whether the token can cut what `prepare` gave it back to the `written` elements written. */
+template <class T>
+concept shrinkable_token =
+    requires(T& token_object, std::size_t written) { token_object.shrink_to(written); };
+
+/** Whether the token can undo what `prepare` did, as if it had not been called. */
+template <class T>
+concept abandonable_token = requires(T& token_object) { token_object.abandon(); };
 
 }  // namespace detail
 
@@ -133,16 +144,23 @@ public:
 
     /** Grows the container by `size` elements and returns a pointer to the new ones. */
     [[nodiscard]] auto* prepare(std::size_t size) {
-        std::size_t const old_size = target_->size();
-        target_->resize(saturating_add(old_size, size));
-        return target_->data() + old_size;
+        old_size_ = target_->size();
+        target_->resize(saturating_add(old_size_, size));
+        return target_->data() + old_size_;
     }
+
+    /** Cuts the container to the `written` elements appended. */
+    void shrink_to(std::size_t written) noexcept { target_->resize(old_size_ + written); }
+
+    /** Puts the container back as it was before `prepare`. */
+    void abandon() noexcept { target_->resize(old_size_); }
 
     /** The container. */
     [[nodiscard]] result_type result() noexcept { return *target_; }
 
 private:
     Container* target_;
+    std::size_t old_size_ = 0;
 };
 
 /** A token that replaces the content of a string or a vector with the result. */
@@ -160,6 +178,9 @@ public:
         target_->resize(size);
         return target_->data();
     }
+
+    /** Cuts the container to the `written` elements. */
+    void shrink_to(std::size_t written) noexcept { target_->resize(written); }
 
     /** The container. */
     [[nodiscard]] result_type result() noexcept { return *target_; }
@@ -185,6 +206,9 @@ public:
         return value_.data();
     }
 
+    /** Cuts the string to the `written` characters. */
+    void shrink_to(std::size_t written) noexcept { value_.resize(written); }
+
     /** The string, moved out. */
     [[nodiscard]] result_type result() noexcept { return std::move(value_); }
 
@@ -207,6 +231,9 @@ public:
         fixed_access::resize(value_, size);
         return fixed_access::writable(value_).data();
     }
+
+    /** Sets the size to the `written` elements. */
+    void shrink_to(std::size_t written) noexcept { fixed_access::resize(value_, written); }
 
     /** The fixed result. */
     [[nodiscard]] result_type result() noexcept { return value_; }

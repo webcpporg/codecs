@@ -9,10 +9,15 @@
 // over it, which refuses what does not fit), and the resource counts and records each allocation's
 // size and pointer, so that a test sees which allocations went through the allocator it gave. The
 // records are in place: the resource allocates nothing through the global operator new once built,
-// which a test that counts the global allocations relies on.
+// which a test that counts the global allocations relies on. A standard container's own block
+// (support/bookkeeping.hpp, which the MSVC STL's debug containers allocate through their
+// allocator) is not counted, recorded or owned-checked as one of an operation: it is no state of
+// what a test measures; all_allocation_count() counts every block.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_ARENA_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_ARENA_HPP
+
+#include "bookkeeping.hpp"
 
 #include <array>
 #include <cstddef>
@@ -43,9 +48,14 @@ public:
     */
     recording_resource()
         : buffer_(buffer_size),
-          upstream_(buffer_.data(), buffer_.size(), std::pmr::null_memory_resource()) {}
+          upstream_(buffer_.data(), buffer_.size(), std::pmr::null_memory_resource()) {
+        static_cast<void>(bookkeeping());  // measured here, not inside a test's window
+    }
 
-    /** The allocations made through this resource so far. */
+    /** Every allocation made through this resource, a container's own block included. */
+    [[nodiscard]] std::size_t all_allocation_count() const noexcept { return all_count_; }
+
+    /** The allocations made through this resource so far, a container's own block left out. */
     [[nodiscard]] std::size_t allocation_count() const noexcept { return allocation_count_; }
 
     /** The deallocations made through this resource so far. */
@@ -66,6 +76,10 @@ public:
 private:
     void* do_allocate(std::size_t size, std::size_t alignment) override {
         void* const pointer = upstream_.allocate(size, alignment);
+        ++all_count_;
+        if (is_bookkeeping(size, alignment)) {
+            return pointer;
+        }
         if (allocation_count_ < most_records) {
             records_[allocation_count_] = record{.size = size, .pointer = pointer};
         }
@@ -74,7 +88,9 @@ private:
     }
 
     void do_deallocate(void* pointer, std::size_t size, std::size_t alignment) override {
-        ++deallocation_count_;
+        if (!is_bookkeeping(size, alignment)) {
+            ++deallocation_count_;
+        }
         upstream_.deallocate(pointer, size, alignment);
     }
 
@@ -85,6 +101,7 @@ private:
     std::vector<std::byte> buffer_;
     std::pmr::monotonic_buffer_resource upstream_;
     std::array<record, most_records> records_{};
+    std::size_t all_count_ = 0;
     std::size_t allocation_count_ = 0;
     std::size_t deallocation_count_ = 0;
 };

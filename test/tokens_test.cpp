@@ -11,6 +11,7 @@
 #include "support/be16.hpp"
 #include "support/letters.hpp"
 #include "support/saturating.hpp"
+#include "support/shrinking.hpp"
 
 #include <webcpp/codecs.hpp>
 
@@ -113,6 +114,17 @@ static_assert(!codecs::detail::text_token<byte_vector_token>);
 static_assert(codecs::detail::byte_token<std_byte_token>);
 static_assert(!codecs::detail::byte_token<std::string>);
 static_assert(!codecs::detail::byte_token<std::span<char>>);
+
+// A capacity is a constant; a data member of that name is none.
+struct member_capacity_token : counting_token {
+    /** Not a constant: a member of each object. */
+    std::size_t capacity = 3;
+};
+
+static_assert(codecs::detail::has_token_capacity<capped_token>);
+static_assert(codecs::detail::has_token_capacity<codecs::tokens::fixed<4>>);
+static_assert(!codecs::detail::has_token_capacity<member_capacity_token>);
+static_assert(!codecs::detail::has_token_capacity<counting_token>);
 
 constexpr std::array<std::uint8_t, 2> two_bytes{0x01, 0xff};
 
@@ -295,6 +307,21 @@ void a_capacity_is_compared_before_prepare() {
     BOOST_TEST(too_small.error() == codecs::error::output_too_small);
     BOOST_TEST_EQ(capped.prepare_calls, 0);
     BOOST_TEST_EQ(capped.result_calls, 0);
+    // The same over a static size, which the spec's scenario names: 54 is short of 80.
+    capped_token capped_static;
+    auto const static_too_small =
+        codecs::encode(test::letters, std::array<std::uint8_t, 40>{}, capped_static);
+    BOOST_TEST(static_too_small.error() == codecs::error::output_too_small);
+    BOOST_TEST_EQ(capped_static.prepare_calls, 0);
+    auto const fixed_too_small =
+        codecs::encode(test::letters, std::array<std::uint8_t, 40>{}, tokens::fixed<54>{});
+    BOOST_TEST(!fixed_too_small.has_value());
+    BOOST_TEST(fixed_too_small.error() == codecs::error::output_too_small);
+    auto const fixed_heap_too_small = codecs::encode(test::letters, forty, tokens::fixed<54>{});
+    BOOST_TEST(fixed_heap_too_small.error() == codecs::error::output_too_small);
+    // A data member called capacity is no capacity: the token is used and not compared.
+    member_capacity_token member_token;
+    BOOST_TEST(codecs::encode(test::letters, forty, member_token).has_value());
     // 27 bytes are 54 characters: they fit exactly.
     std::vector<std::uint8_t> const twenty_seven(27);
     auto const exact = codecs::encode(test::letters, twenty_seven, capped);
@@ -366,6 +393,53 @@ void a_typed_decode_uses_the_default_resource() {
     BOOST_TEST_EQ(text_decoded.value().size(), 2U);
 }
 
+void a_failure_after_prepare_puts_an_appending_token_back() {
+    // The value codec writes its bytes and then fails: nothing of it stays in an appended string.
+    std::string kept = "kept";
+    auto const failed =
+        codecs::encode(test::be16, test::failing_number{0x1234}, tokens::append_to(kept));
+    BOOST_TEST(!failed.has_value());
+    BOOST_TEST(failed.error() == codecs::error::checksum_mismatch);
+    BOOST_TEST(kept == "kept");
+    std::vector<std::uint8_t> bytes_kept{9};
+    BOOST_TEST(!codecs::encode(test::be16, test::failing_number{1}, tokens::append_to(bytes_kept))
+                    .has_value());
+    BOOST_TEST_EQ(bytes_kept.size(), 1U);
+    // A token of the program's own is left as prepare made it, which the page says.
+    byte_vector_token foreign;
+    BOOST_TEST(!codecs::encode(test::be16, test::failing_number{1}, foreign).has_value());
+    BOOST_TEST_EQ(foreign.prepare_calls, 1);
+    // No error: the result is the bytes.
+    BOOST_TEST(codecs::encode(test::be16, test::number{0x1234}, tokens::append_to(bytes_kept))
+                   .has_value());
+    BOOST_TEST_EQ(bytes_kept.size(), 3U);
+}
+
+void a_result_holds_what_the_format_wrote() {
+    // shrinking asks for one element more than it writes: the tokens of codecs' hold the written
+    // count, as the heap results do.
+    std::vector<std::uint8_t> const held_bytes{0x01, 0xff};
+    auto const returned = codecs::encode(test::shrinking, held_bytes, tokens::return_string);
+    BOOST_TEST(returned.has_value());
+    BOOST_TEST(returned.value() == "abpp");
+    std::string kept = "kept";
+    BOOST_TEST(codecs::encode(test::shrinking, held_bytes, tokens::append_to(kept)).has_value());
+    BOOST_TEST(kept == "keptabpp");
+    std::string assigned = "kept, replaced";
+    BOOST_TEST(
+        codecs::encode(test::shrinking, held_bytes, tokens::assign_to(assigned)).has_value());
+    BOOST_TEST(assigned == "abpp");
+    auto const fixed_text = codecs::encode(test::shrinking, held_bytes, tokens::fixed<8>{});
+    BOOST_TEST_EQ(fixed_text.value().size(), 4U);
+    auto const decoded = codecs::decode(test::shrinking, "abpp", tokens::return_string);
+    BOOST_TEST_EQ(decoded.value().size(), 2U);
+    std::vector<std::uint8_t> appended{9};
+    BOOST_TEST(codecs::decode(test::shrinking, "abpp", tokens::append_to(appended)).has_value());
+    BOOST_TEST_EQ(appended.size(), 3U);
+    auto const fixed_bytes = codecs::decode(test::shrinking, "abpp", tokens::fixed<8>{});
+    BOOST_TEST_EQ(fixed_bytes.value().size(), 2U);
+}
+
 }  // namespace
 
 int main() {
@@ -381,5 +455,7 @@ int main() {
     a_byte_token_receives_the_bytes();
     a_value_codec_goes_through_a_token();
     a_typed_decode_uses_the_default_resource();
+    a_failure_after_prepare_puts_an_appending_token_back();
+    a_result_holds_what_the_format_wrote();
     return boost::report_errors();
 }
