@@ -261,16 +261,30 @@ static_assert(noexcept(std::declval<doubled&>().flush()));
 static_assert(noexcept(std::declval<doubled&>().reset()));
 
 /** A doubler whose send and receive may throw, as an allocating transformer's may. */
-struct throwing_doubler : test::doubler {
+class throwing_doubler {
+public:
+    /** The characters read. */
+    using input_type = char;
+    /** The characters written. */
+    using output_type = char;
+
     /** Sends as a doubler does, not noexcept. */
-    codecs::result<codecs::step> send(std::span<char const> input) {
-        return test::doubler::send(input);
-    }
+    codecs::result<codecs::step> send(std::span<char const> input) { return doubler_.send(input); }
 
     /** Receives as a doubler does, not noexcept. */
     codecs::result<codecs::step> receive(std::span<char> output) {
-        return test::doubler::receive(output);
+        return doubler_.receive(output);
     }
+
+    /** Flushes as a doubler does. */
+    codecs::result<codecs::flow> flush() noexcept { return doubler_.flush(); }
+
+    /** Resets as a doubler does. */
+    void reset() noexcept { doubler_.reset(); }
+
+private:
+    /** The doubler that does the work. */
+    test::doubler doubler_;
 };
 
 static_assert(codecs::stream_transformer<throwing_doubler>);

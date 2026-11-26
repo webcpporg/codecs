@@ -128,9 +128,9 @@ class piped {
     static_assert(Capacity > 0, "webcpp::codecs: a pipe's intermediate holds at least one element");
 
     /** The elements between the parts. */
-    using intermediate_type = typename First::output_type;
+    using intermediate_type = First::output_type;
     /** The elements `Second` reads. */
-    using second_input_type = typename Second::input_type;
+    using second_input_type = Second::input_type;
 
     /** Whether every call of both parts is `noexcept`. */
     static constexpr bool nothrow_calls =
@@ -144,9 +144,9 @@ class piped {
 
 public:
     /** The elements the pipe reads: `First`'s. */
-    using input_type = typename First::input_type;
+    using input_type = First::input_type;
     /** The elements the pipe writes: `Second`'s. */
-    using output_type = typename Second::output_type;
+    using output_type = Second::output_type;
 
     /** The pipe runs in a time that does not depend on its data when both parts do. */
     static constexpr bool constant_time = is_constant_time_v<First> && is_constant_time_v<Second>;
@@ -221,8 +221,9 @@ public:
             error_ = sent.error();
             return error_;
         }
-        first_flow_ = sent->flow;
-        return step{.count = sent->count, .flow = state()};
+        step const accepted = sent.unsafe_value();
+        first_flow_ = accepted.flow;
+        return step{.count = accepted.count, .flow = state()};
     }
 
     /**
@@ -243,8 +244,8 @@ public:
             if (!advanced) {
                 return fail(advanced.error(), written);
             }
-            written += advanced->written;
-            progressed = advanced->progressed;
+            written += advanced.unsafe_value().written;
+            progressed = advanced.unsafe_value().progressed;
         }
         if (auto const flushed = flush_second_when_due(); !flushed) {
             return fail(flushed.error(), written);
@@ -268,7 +269,7 @@ public:
             error_ = flushed.error();
             return error_;
         }
-        first_flow_ = *flushed;
+        first_flow_ = flushed.unsafe_value();
         if (auto const second_flushed = flush_second_when_due(); !second_flushed) {
             error_ = second_flushed.error();
             return error_;
@@ -333,10 +334,11 @@ private:
             if (!received) {
                 return received.error();
             }
-            bool const progressed = received->count > 0 || received->flow != second_flow_;
-            second_flow_ = received->flow;
+            step const taken = received.unsafe_value();
+            bool const progressed = taken.count > 0 || taken.flow != second_flow_;
+            second_flow_ = taken.flow;
             lent_ = lent_ && second_flow_ == flow::output_pending;
-            return advanced_step{.written = received->count, .progressed = progressed};
+            return advanced_step{.written = taken.count, .progressed = progressed};
         }
         if (second_flow_ == flow::finished) {
             return advanced_step{.written = 0, .progressed = false};
@@ -346,10 +348,11 @@ private:
             if (!sent) {
                 return sent.error();
             }
-            bool const progressed = sent->count > 0 || sent->flow != second_flow_;
-            sent_ += sent->count;
-            second_flow_ = sent->flow;
-            lent_ = second_flow_ == flow::output_pending && (lent_ || sent->count > 0);
+            step const accepted = sent.unsafe_value();
+            bool const progressed = accepted.count > 0 || accepted.flow != second_flow_;
+            sent_ += accepted.count;
+            second_flow_ = accepted.flow;
+            lent_ = second_flow_ == flow::output_pending && (lent_ || accepted.count > 0);
             return advanced_step{.written = 0, .progressed = progressed};
         }
         // Second has taken the whole intermediate and handed it back: it is free.
@@ -360,16 +363,17 @@ private:
             if (!received) {
                 return received.error();
             }
-            bool const progressed = received->count > 0 || received->flow != first_flow_;
-            size_ = received->count;
-            first_flow_ = received->flow;
+            step const taken = received.unsafe_value();
+            bool const progressed = taken.count > 0 || taken.flow != first_flow_;
+            size_ = taken.count;
+            first_flow_ = taken.flow;
             return advanced_step{.written = 0, .progressed = progressed};
         }
         auto const flushed = flush_second_when_due();
         if (!flushed) {
             return flushed.error();
         }
-        return advanced_step{.written = 0, .progressed = *flushed};
+        return advanced_step{.written = 0, .progressed = flushed.unsafe_value()};
     }
 
     /**
@@ -386,7 +390,7 @@ private:
         if (!flushed) {
             return flushed.error();
         }
-        second_flow_ = *flushed;
+        second_flow_ = flushed.unsafe_value();
         return true;
     }
 
@@ -547,7 +551,7 @@ namespace detail {
 template <class T, class Sink>
 constexpr bool nothrow_drain() noexcept {
     if constexpr (stream_transformer<T>) {
-        using output_type = typename T::output_type;
+        using output_type = T::output_type;
         return noexcept(std::declval<T&>().receive(std::declval<std::span<output_type>>())) &&
                std::is_nothrow_invocable_v<Sink&, std::span<output_type const>>;
     } else {
@@ -563,14 +567,15 @@ template <class T, class Sink>
 result<flow> drain_through(
     T& transformer, Sink& sink,
     std::span<typename T::output_type> buffer) noexcept(nothrow_drain<T, Sink>()) {
-    using output_type = typename T::output_type;
+    using output_type = T::output_type;
     for (;;) {
         auto const received = transformer.receive(buffer);
         if (!received) {
             return received.error();
         }
-        if (received->count > 0) {
-            std::span<output_type const> const piece = buffer.first(received->count);
+        step const taken = received.unsafe_value();
+        if (taken.count > 0) {
+            std::span<output_type const> const piece = buffer.first(taken.count);
             if constexpr (std::is_void_v<
                               std::invoke_result_t<Sink&, std::span<output_type const>>>) {
                 sink(piece);
@@ -578,10 +583,10 @@ result<flow> drain_through(
                 return sunk.error();
             }
         }
-        if (received->flow != flow::output_pending) {
-            return received->flow;
+        if (taken.flow != flow::output_pending) {
+            return taken.flow;
         }
-        if (received->count == 0) {
+        if (taken.count == 0) {
             // Output is pending and the buffer took none of it: another call would not either.
             return error::output_too_small;
         }
@@ -610,7 +615,7 @@ template <class T, class Sink>
 [[nodiscard]] result<flow> drain(T& transformer,
                                  Sink&& sink) noexcept(detail::nothrow_drain<T, Sink>()) {
     if constexpr (stream_transformer<T>) {
-        using output_type = typename T::output_type;
+        using output_type = T::output_type;
         std::array<output_type, default_capacity_v<output_type>> buffer{};
         return detail::drain_through(transformer, sink, std::span{buffer});
     } else {

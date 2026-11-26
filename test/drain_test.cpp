@@ -15,6 +15,7 @@
 #include <boost/core/lightweight_test.hpp>
 #include <boost/system/error_code.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <functional>
@@ -49,12 +50,9 @@ struct collector {
 
     /** Whether every piece holds at least one character and at most `most`. */
     [[nodiscard]] bool pieces_within(std::size_t most) const {
-        for (std::string const& piece : pieces) {
-            if (piece.empty() || piece.size() > most) {
-                return false;
-            }
-        }
-        return true;
+        return std::ranges::all_of(pieces, [most](std::string const& piece) {
+            return !piece.empty() && piece.size() <= most;
+        });
     }
 };
 
@@ -104,7 +102,7 @@ void span_pieces() {
     std::string joined;
     std::size_t pieces = 0;
     bool in_buffer = true;
-    auto sink = [&](std::span<char const> piece) noexcept {
+    auto sink = [&](std::span<char const> piece) {
         ++pieces;
         in_buffer = in_buffer && piece.data() == buffer.data() && piece.size() <= buffer.size() &&
                     !piece.empty();
