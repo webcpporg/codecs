@@ -704,11 +704,11 @@ private:
  The stream of `over<Outer, Inner, Allocator>` when both links stream natively: the encoder is a
  pipe of the inner link's encoder and then the outer link's, the decoder a pipe of the outer link's
  decoder and then the inner link's, each with an intermediate in place of the default capacity
- (D11, B43). A fault of a link's configuration, the outer link's first, is the chain's own (its
- codec's `configuration_fault`): the chain's transformer reports it from its first call and never
- calls the pipe, so that it comes before any data of either link.
+ (D11, B43).
 
- The pipe's rules are the stream's: the first error of either link is the chain's, a call that
+ A fault of a link's configuration, the outer link's first, is the chain's own (its codec's
+ `configuration_fault`): the chain's transformer reports it from its first call and never calls
+ the pipe, so that it comes before any data of either link. The pipe's rules are the stream's: the first error of either link is the chain's, a call that
  reports it writes nothing, and a move leaves the moved-from stream as `reset` does; the chain's
  stream must not be moved while the second link borrows the intermediate, between a `receive` that
  reports `flow::output_pending` and the next call that reports `flow::needs_input` or
