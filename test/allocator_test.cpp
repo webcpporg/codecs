@@ -181,6 +181,16 @@ void a_typed_decode_with_an_allocator() {
     BOOST_TEST_EQ(arena.allocation_count(), before);
 }
 
+/** Checks that every block the arena gave out reads zero in it now. */
+void expect_every_block_zero(test::recording_resource const& arena) {
+    for (std::size_t index = 0; index < arena.allocation_count(); ++index) {
+        auto const& block = arena.allocation(index);
+        auto const* const first_byte = static_cast<unsigned char const*>(block.pointer);
+        BOOST_TEST(std::all_of(first_byte, first_byte + block.size,
+                               [](unsigned char byte_value) { return byte_value == 0; }));
+    }
+}
+
 /** The secret heap types over the arena (Task 5): every buffer, the old ones of a growth too, comes
  from the arena and goes back to it wiped, and the global operator new sees none. */
 void secret_types_over_an_arena() {
@@ -210,12 +220,7 @@ void secret_types_over_an_arena() {
     BOOST_TEST_EQ(arena.allocation_count(), 2U);
     BOOST_TEST_EQ(arena.deallocation_count(), 2U);
     // A monotonic arena never reuses what it is given back: each buffer still reads zero in it.
-    for (std::size_t index = 0; index < arena.allocation_count(); ++index) {
-        auto const& block = arena.allocation(index);
-        auto const* const first_byte = static_cast<unsigned char const*>(block.pointer);
-        BOOST_TEST(std::all_of(first_byte, first_byte + block.size,
-                               [](unsigned char byte_value) { return byte_value == 0; }));
-    }
+    expect_every_block_zero(arena);
     std::string const characters(40, 's');
     expect_no_global_allocation("pmr::secret_string", [&] {
         codecs::pmr::secret_string secret{&arena};
@@ -230,6 +235,8 @@ void secret_types_over_an_arena() {
     });
     BOOST_TEST_EQ(arena.allocation_count(), 3U);
     BOOST_TEST_EQ(arena.deallocation_count(), 3U);
+    // The string's buffer, the third block, reads zero too.
+    expect_every_block_zero(arena);
     // With no allocator, the default memory resource, as std::pmr's containers.
     codecs::pmr::secret_byte_vector const defaulted;
     BOOST_TEST(defaulted.get_allocator().resource() == std::pmr::get_default_resource());

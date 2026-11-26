@@ -92,6 +92,66 @@ static_assert(std::is_same_v<decltype(std::declval<codecs::secret_string const&>
 static_assert(std::is_same_v<decltype(std::declval<codecs::secret_byte_vector const&>().view()),
                              std::span<std::uint8_t const>>);
 
+// The default constructor is not explicit (LWG 2193), as the standard containers': `return {};`
+// and a member initialized by `{}` make an empty one, and it is noexcept when the allocator's
+// default construction is.
+static_assert(std::is_nothrow_default_constructible_v<codecs::secret_string>);
+static_assert(std::is_nothrow_default_constructible_v<codecs::pmr::secret_byte_vector>);
+static_assert(!std::is_convertible_v<std::allocator<char>, codecs::secret_string>);
+static_assert(!std::is_convertible_v<std::allocator<std::uint8_t>, codecs::secret_byte_vector>);
+
+/** An aggregate whose members are made by `{}`, a copy-list-initialization. */
+struct secret_pair {
+    /** Characters. */
+    codecs::secret_string characters;
+    /** Bytes. */
+    codecs::pmr::secret_byte_vector held_bytes;
+};
+
+/** An empty string, by `return {};`. */
+codecs::secret_string empty_string() {
+    return {};
+}
+
+/** An allocator that propagates on swap, numbered so that a swap of two of them shows. */
+template <class T>
+class swapping_allocator {
+public:
+    /** The element type. */
+    using value_type = T;
+    /** The allocator goes with its buffer on a swap. */
+    using propagate_on_container_swap = std::true_type;
+
+    /** Constructs the allocator numbered `identity`. */
+    explicit swapping_allocator(int identity) noexcept : identity_(identity) {}
+
+    /** Constructs the allocator of another element type with this one's number. */
+    template <class Other>
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
+    swapping_allocator(swapping_allocator<Other> const& other) noexcept
+        : identity_(other.identity()) {}
+
+    /** Allocates `count` elements. */
+    [[nodiscard]] T* allocate(std::size_t count) { return std::allocator<T>{}.allocate(count); }
+
+    /** Returns the elements. */
+    void deallocate(T* pointer, std::size_t count) noexcept {
+        std::allocator<T>{}.deallocate(pointer, count);
+    }
+
+    /** The number. */
+    [[nodiscard]] int identity() const noexcept { return identity_; }
+
+    /** Any two give back each other's memory: std::allocator's. */
+    template <class Other>
+    [[nodiscard]] bool operator==(swapping_allocator<Other> const& /*other*/) const noexcept {
+        return true;
+    }
+
+private:
+    int identity_;
+};
+
 /** `count` bytes from `first_value` up, wrapping. */
 std::vector<std::uint8_t> byte_run(std::size_t count, unsigned first_value) {
     std::vector<std::uint8_t> run(count);
@@ -385,6 +445,93 @@ void clone_copies_with_the_allocator() {
     BOOST_TEST_EQ(allocator.state()->allocations - before, 1U);
 }
 
+void the_default_constructor_is_not_explicit() {
+    codecs::secret_string const made = empty_string();
+    BOOST_TEST(made.empty());
+    secret_pair const pair{};
+    BOOST_TEST(pair.characters.empty());
+    BOOST_TEST(pair.held_bytes.empty());
+    BOOST_TEST(pair.held_bytes.get_allocator().resource() == std::pmr::get_default_resource());
+}
+
+void swap_exchanges_the_buffers() {
+    // Equal allocators that do not propagate: the buffers change hands, nothing is copied.
+    test::wipe_checking_allocator<char> const allocator;
+    checked_string first_string{allocator};
+    first_string.append(letter_run(40, 'a'));
+    checked_string second_string{allocator};
+    second_string.append(letter_run(3, 'x'));
+    char const* const first_buffer = first_string.data();
+    char const* const second_buffer = second_string.data();
+    std::size_t const allocations = allocator.state()->allocations;
+    test::clear_wipes();
+    first_string.swap(second_string);
+    BOOST_TEST(first_string.view() == letter_run(3, 'x'));
+    BOOST_TEST(second_string.view() == letter_run(40, 'a'));
+    BOOST_TEST(first_string.data() == second_buffer);
+    BOOST_TEST(second_string.data() == first_buffer);
+    BOOST_TEST_EQ(allocator.state()->allocations, allocations);
+    BOOST_TEST_EQ(test::wipes.count, 0U);
+    // The free swap, found by argument-dependent lookup.
+    using std::swap;
+    swap(first_string, second_string);
+    BOOST_TEST(first_string.view() == letter_run(40, 'a'));
+    // An allocator that propagates on swap goes with its buffer.
+    using swapping_bytes = codecs::basic_secret_byte_vector<swapping_allocator<std::uint8_t>>;
+    swapping_bytes first_bytes{swapping_allocator<std::uint8_t>{1}};
+    first_bytes.append(byte_run(5, 1));
+    swapping_bytes second_bytes{swapping_allocator<std::uint8_t>{2}};
+    swap(first_bytes, second_bytes);
+    BOOST_TEST(first_bytes.empty());
+    BOOST_TEST(holds(second_bytes, byte_run(5, 1)));
+    BOOST_TEST_EQ(first_bytes.get_allocator().identity(), 2);
+    BOOST_TEST_EQ(second_bytes.get_allocator().identity(), 1);
+    // Equal non-propagating allocators keep their places.
+    separate_bytes kept_first{test::non_propagating_allocator<std::uint8_t>{7}};
+    kept_first.append(byte_run(2, 9));
+    separate_bytes kept_second{test::non_propagating_allocator<std::uint8_t>{7}};
+    kept_first.swap(kept_second);
+    BOOST_TEST(holds(kept_second, byte_run(2, 9)));
+    BOOST_TEST(kept_first.empty());
+    static_assert(noexcept(
+        std::declval<codecs::secret_string&>().swap(std::declval<codecs::secret_string&>())));
+    static_assert(noexcept(swap(std::declval<swapping_bytes&>(), std::declval<swapping_bytes&>())));
+    static_assert(
+        !noexcept(swap(std::declval<separate_bytes&>(), std::declval<separate_bytes&>())));
+}
+
+void a_moved_allocator_stays_equal() {
+    // The allocator requirements: a move leaves the source equal to what it was.
+    test::wipe_checking_allocator<char> const original;
+    test::wipe_checking_allocator<char> source{original};
+    test::wipe_checking_allocator<char> const moved{std::move(source)};
+    // NOLINTNEXTLINE(bugprone-use-after-move): the moved-from allocator is what is checked
+    BOOST_TEST(source == original);
+    BOOST_TEST(moved == original);
+    test::wipe_checking_allocator<char> assigned;
+    test::wipe_checking_allocator<char> assigned_source{original};
+    assigned = std::move(assigned_source);
+    BOOST_TEST(assigned == original);
+    // NOLINTNEXTLINE(bugprone-use-after-move): the moved-from allocator is what is checked
+    BOOST_TEST(assigned_source == original);
+    // A secret string moved with its allocator keeps a source that can still allocate.
+    checked_string string_source{original};
+    string_source.append("kept");
+    checked_string const string_target{std::move(string_source)};
+    // NOLINTNEXTLINE(bugprone-use-after-move): the moved-from string is reused
+    string_source.append("again");
+    BOOST_TEST(string_source.view() == "again");
+    BOOST_TEST(string_target.view() == "kept");
+#ifndef WEBCPP_CODECS_NO_EXCEPTIONS
+    test::throwing_allocator<std::uint8_t> const throwing{0};
+    test::throwing_allocator<std::uint8_t> throwing_source{throwing};
+    test::throwing_allocator<std::uint8_t> const throwing_moved{std::move(throwing_source)};
+    // NOLINTNEXTLINE(bugprone-use-after-move): the moved-from allocator is what is checked
+    BOOST_TEST(throwing_source == throwing);
+    BOOST_TEST(throwing_moved == throwing);
+#endif
+}
+
 void the_default_allocator() {
     codecs::secret_string secret;
     BOOST_TEST(secret.empty());
@@ -409,6 +556,9 @@ int main() {
     a_move_takes_the_buffer();
     a_move_between_unequal_allocators_copies_and_wipes_the_source();
     clone_copies_with_the_allocator();
+    the_default_constructor_is_not_explicit();
+    swap_exchanges_the_buffers();
+    a_moved_allocator_stays_equal();
     the_default_allocator();
     return boost::report_errors();
 }

@@ -16,6 +16,9 @@
 // - wipe_checking_allocator<T> counts allocations and deallocations and records whether every
 //   byte it was given back read zero at deallocate; a standard container's own block
 //   (support/bookkeeping.hpp), which holds no byte of a value, is not counted.
+//
+// A move of throwing_allocator or wipe_checking_allocator is a copy: the source keeps the shared
+// count and stays equal to what it was, as the allocator requirements ask.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_ALLOCATORS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_ALLOCATORS_HPP
@@ -65,6 +68,28 @@ public:
     */
     explicit throwing_allocator(std::size_t fail_at)
         : state_(std::make_shared<throwing_state>(throwing_state{.fail_at = fail_at})) {}
+
+    /** A copy shares the count. */
+    throwing_allocator(throwing_allocator const& other) noexcept = default;
+
+    /**
+     A move is a copy: the source keeps the shared count and stays equal to what it was, as the
+     allocator requirements ask; the implicit move would leave it with none.
+    */
+    // NOLINTNEXTLINE(performance-move-constructor-init): the copy is the intent, as above
+    throwing_allocator(throwing_allocator&& other) noexcept : state_(other.state_) {}
+
+    /** A copy shares the count. */
+    throwing_allocator& operator=(throwing_allocator const& other) noexcept = default;
+
+    /** A move is a copy, as the move constructor's. */
+    throwing_allocator& operator=(throwing_allocator&& other) noexcept {
+        state_ = other.state_;
+        return *this;
+    }
+
+    /** Leaves the count to the other copies. */
+    ~throwing_allocator() = default;
 
     /** Constructs the allocator of another element type that shares this one's count. */
     template <class Other>
@@ -186,6 +211,28 @@ public:
 
     /** Constructs an allocator with a count of its own. */
     wipe_checking_allocator() : state_(std::make_shared<wipe_state>()) {}
+
+    /** A copy shares the count. */
+    wipe_checking_allocator(wipe_checking_allocator const& other) noexcept = default;
+
+    /**
+     A move is a copy: the source keeps the shared count and stays equal to what it was, as the
+     allocator requirements ask; the implicit move would leave it with none.
+    */
+    // NOLINTNEXTLINE(performance-move-constructor-init): the copy is the intent, as above
+    wipe_checking_allocator(wipe_checking_allocator&& other) noexcept : state_(other.state_) {}
+
+    /** A copy shares the count. */
+    wipe_checking_allocator& operator=(wipe_checking_allocator const& other) noexcept = default;
+
+    /** A move is a copy, as the move constructor's. */
+    wipe_checking_allocator& operator=(wipe_checking_allocator&& other) noexcept {
+        state_ = other.state_;
+        return *this;
+    }
+
+    /** Leaves the count to the other copies. */
+    ~wipe_checking_allocator() = default;
 
     /** Constructs the allocator of another element type that shares this one's count. */
     template <class Other>

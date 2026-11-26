@@ -165,9 +165,14 @@ void a_move_assignment_wipes_the_target_then_the_source() {
 
     secret_bytes_32 byte_source = filled_bytes();
     secret_bytes_32 byte_target;
+    void const* const byte_source_storage = byte_source.data();
+    void const* const byte_target_storage = byte_target.data();
     test::clear_wipes();
     byte_target = std::move(byte_source);
     BOOST_TEST_EQ(test::wipes.count, 2U);
+    BOOST_TEST(test::wipes.entries[0].address == byte_target_storage);
+    BOOST_TEST(test::wipes.entries[1].address == byte_source_storage);
+    BOOST_TEST(test::wipes.entries[0].zero && test::wipes.entries[1].zero);
     BOOST_TEST(std::ranges::equal(byte_target.view(), secret_values()));
     // NOLINTNEXTLINE(bugprone-use-after-move): the moved-from state is what is checked
     BOOST_TEST_EQ(byte_source.size(), 0U);

@@ -21,6 +21,8 @@
 #include <webcpp/codecs/detail/core/sizes.hpp>
 #include <webcpp/secure/erase_secret.hpp>
 
+#include <boost/assert.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -330,6 +332,26 @@ public:
     /** Wipes the buffer and gives it back. */
     ~secret_buffer() { release(); }
 
+    /**
+     Exchanges the buffers of this and `other_buffer`, and their allocators when the allocator
+     propagates on swap; between allocators that do not, they must be equal, the standard
+     containers' precondition. Nothing is copied, allocated or wiped.
+    */
+    void swap(secret_buffer& other_buffer) noexcept(traits::propagate_on_container_swap::value ||
+                                                    traits::is_always_equal::value) {
+        if constexpr (traits::propagate_on_container_swap::value) {
+            using std::swap;
+            swap(allocator_, other_buffer.allocator_);
+        } else {
+            // The standard's precondition: unequal allocators that stay could not give back each
+            // other's buffer.
+            BOOST_ASSERT(shares_allocator(other_buffer));
+        }
+        std::swap(elements_, other_buffer.elements_);
+        std::swap(element_count_, other_buffer.element_count_);
+        std::swap(element_capacity_, other_buffer.element_capacity_);
+    }
+
     /** A buffer of the same elements, of the allocator the standard library gives a copy. */
     [[nodiscard]] secret_buffer clone() const {
         secret_buffer buffer_copy{traits::select_on_container_copy_construction(allocator_)};
@@ -513,12 +535,20 @@ public:
     using allocator_type = Allocator;
 
     /**
+     Constructs an empty string of a default-constructed allocator, which allocates nothing until
+     it holds a character.
+
+     It is not `explicit`, as the standard containers' default constructor (LWG 2193), so that
+     `return {};` and a member initialized by `{}` make one.
+    */
+    basic_secret_string() noexcept(noexcept(Allocator())) : basic_secret_string(Allocator()) {}
+
+    /**
      Constructs an empty string, which allocates nothing until it holds a character.
 
      @param allocator The allocator of its buffers.
     */
-    explicit basic_secret_string(Allocator const& allocator = Allocator()) noexcept
-        : buffer_(allocator) {}
+    explicit basic_secret_string(Allocator const& allocator) noexcept : buffer_(allocator) {}
 
     /**
      Takes the buffer and the allocator of `moved_string`, which is left empty.
@@ -648,6 +678,31 @@ public:
     /** Moves the characters to a buffer of their size, the old one wiped and given back. */
     void shrink_to_fit() { buffer_.shrink_to_fit(); }
 
+    /**
+     Exchanges the characters and the buffers of this string and `other_string`, and their
+     allocators when the allocator propagates on swap (`propagate_on_container_swap`); between
+     allocators that do not, they must be equal, as the standard containers require. Nothing is
+     copied, allocated or wiped.
+
+     @param other_string The string to exchange with.
+    */
+    void swap(basic_secret_string& other_string) noexcept(
+        noexcept(buffer_.swap(other_string.buffer_))) {
+        buffer_.swap(other_string.buffer_);
+    }
+
+    /**
+     Exchanges the characters of two strings, as their member `swap`.
+
+     @param first_string A string.
+     @param second_string Another string.
+    */
+    friend void swap(
+        basic_secret_string& first_string,
+        basic_secret_string& second_string) noexcept(noexcept(first_string.swap(second_string))) {
+        first_string.swap(second_string);
+    }
+
 private:
     explicit basic_secret_string(detail::secret_buffer<char, Allocator>&& cloned_buffer) noexcept
         : buffer_(std::move(cloned_buffer)) {}
@@ -682,12 +737,21 @@ public:
     using allocator_type = Allocator;
 
     /**
+     Constructs empty bytes of a default-constructed allocator, which allocate nothing until they
+     hold a byte.
+
+     It is not `explicit`, as the standard containers' default constructor (LWG 2193), so that
+     `return {};` and a member initialized by `{}` make one.
+    */
+    basic_secret_byte_vector() noexcept(noexcept(Allocator()))
+        : basic_secret_byte_vector(Allocator()) {}
+
+    /**
      Constructs empty bytes, which allocate nothing until they hold a byte.
 
      @param allocator The allocator of their buffers.
     */
-    explicit basic_secret_byte_vector(Allocator const& allocator = Allocator()) noexcept
-        : buffer_(allocator) {}
+    explicit basic_secret_byte_vector(Allocator const& allocator) noexcept : buffer_(allocator) {}
 
     /**
      Takes the buffer and the allocator of `moved_bytes`, which are left empty.
@@ -814,6 +878,31 @@ public:
 
     /** Moves the bytes to a buffer of their size, the old one wiped and given back. */
     void shrink_to_fit() { buffer_.shrink_to_fit(); }
+
+    /**
+     Exchanges the bytes and the buffers of these bytes and `other_bytes`, and their allocators
+     when the allocator propagates on swap (`propagate_on_container_swap`); between allocators that
+     do not, they must be equal, as the standard containers require. Nothing is copied, allocated
+     or wiped.
+
+     @param other_bytes The bytes to exchange with.
+    */
+    void swap(basic_secret_byte_vector& other_bytes) noexcept(
+        noexcept(buffer_.swap(other_bytes.buffer_))) {
+        buffer_.swap(other_bytes.buffer_);
+    }
+
+    /**
+     Exchanges the bytes of two byte vectors, as their member `swap`.
+
+     @param first_bytes Bytes.
+     @param second_bytes Other bytes.
+    */
+    friend void swap(
+        basic_secret_byte_vector& first_bytes,
+        basic_secret_byte_vector& second_bytes) noexcept(noexcept(first_bytes.swap(second_bytes))) {
+        first_bytes.swap(second_bytes);
+    }
 
 private:
     explicit basic_secret_byte_vector(
