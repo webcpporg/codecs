@@ -74,8 +74,8 @@ struct value_codec<test::be16_t, test::number> {
         if (input_bytes.size() != 2) {
             return error::invalid_length;
         }
-        return test::number{static_cast<std::uint16_t>(
-            (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1])};
+        unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
+        return test::number{static_cast<std::uint16_t>(bits)};
     }
 };
 

@@ -65,13 +65,12 @@ public:
     /** Deleted on an rvalue: the view would dangle. */
     [[nodiscard]] std::string_view view() const&& = delete;
 
-    /** The first `size()` characters, valid while this text is; an lvalue only, and implicit (B8).
-     */
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+    /** The first `size()` characters; implicit, on an lvalue only (B8). */
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     constexpr operator std::string_view() const& noexcept { return view(); }
 
     /** Deleted on an rvalue: the view would dangle. */
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     operator std::string_view() const&& = delete;
 
     /** Whether two texts hold the same characters. */
@@ -119,12 +118,12 @@ public:
     /** Deleted on an rvalue: the view would dangle. */
     [[nodiscard]] std::span<std::uint8_t const> view() const&& = delete;
 
-    /** The first `size()` bytes, valid while these bytes are; an lvalue only. */
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+    /** The first `size()` bytes; implicit, on an lvalue only (B8). */
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     constexpr operator std::span<std::uint8_t const>() const& noexcept { return view(); }
 
     /** Deleted on an rvalue: the view would dangle. */
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     operator std::span<std::uint8_t const>() const&& = delete;
 
     /** Whether two values hold the same bytes. */
