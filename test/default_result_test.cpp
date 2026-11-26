@@ -174,7 +174,8 @@ void empty_inputs_give_empty_results() {
     auto const empty_fixed_text = codecs::encode(test::letters, std::array<std::uint8_t, 0>{});
     BOOST_TEST(empty_fixed_text.has_value());
     BOOST_TEST_EQ(empty_fixed_text.value().size(), 0U);
-    BOOST_TEST(empty_fixed_text.value().view().empty());
+    std::string_view const empty_view = empty_fixed_text.value().view();
+    BOOST_TEST(empty_view.empty());
     auto const empty_heap_bytes = codecs::decode(test::letters, "");
     BOOST_TEST(empty_heap_bytes.has_value());
     BOOST_TEST(empty_heap_bytes.value().empty());

@@ -16,8 +16,8 @@
 
 #include <array>
 #include <cstddef>
-#include <memory>
 #include <memory_resource>
+#include <vector>
 
 namespace webcpp::codecs::test {
 
@@ -25,7 +25,7 @@ namespace webcpp::codecs::test {
 class recording_resource : public std::pmr::memory_resource {
 public:
     /** The size of the buffer the allocations come from. */
-    static constexpr std::size_t buffer_size = 64 * 1024;
+    static constexpr std::size_t buffer_size = std::size_t{64} * 1024;
     /** The most allocations recorded; the count goes on past it. */
     static constexpr std::size_t most_records = 64;
 
@@ -42,8 +42,8 @@ public:
      resource is small on a stack; it is allocated here, not by an operation under test.
     */
     recording_resource()
-        : buffer_(std::make_unique<std::byte[]>(buffer_size)),
-          upstream_(buffer_.get(), buffer_size, std::pmr::null_memory_resource()) {}
+        : buffer_(buffer_size),
+          upstream_(buffer_.data(), buffer_.size(), std::pmr::null_memory_resource()) {}
 
     /** The allocations made through this resource so far. */
     [[nodiscard]] std::size_t allocation_count() const noexcept { return allocation_count_; }
@@ -58,7 +58,7 @@ public:
 
     /** Whether `pointer` is inside the buffer: made by this resource, not by another one. */
     [[nodiscard]] bool owns(void const* pointer) const noexcept {
-        auto const* const first_byte = buffer_.get();
+        auto const* const first_byte = buffer_.data();
         auto const* const byte_pointer = static_cast<std::byte const*>(pointer);
         return byte_pointer >= first_byte && byte_pointer < first_byte + buffer_size;
     }
@@ -67,7 +67,7 @@ private:
     void* do_allocate(std::size_t size, std::size_t alignment) override {
         void* const pointer = upstream_.allocate(size, alignment);
         if (allocation_count_ < most_records) {
-            records_[allocation_count_] = record{size, pointer};
+            records_[allocation_count_] = record{.size = size, .pointer = pointer};
         }
         ++allocation_count_;
         return pointer;
@@ -82,7 +82,7 @@ private:
         return this == &other;
     }
 
-    std::unique_ptr<std::byte[]> buffer_;  // NOLINT(modernize-avoid-c-arrays)
+    std::vector<std::byte> buffer_;
     std::pmr::monotonic_buffer_resource upstream_;
     std::array<record, most_records> records_{};
     std::size_t allocation_count_ = 0;

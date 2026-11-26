@@ -32,7 +32,7 @@ namespace webcpp::codecs::test {
 /** The count a throwing_allocator and its copies share. */
 struct throwing_state {
     /** The allocation that throws, counted from 1; 0 for none. */
-    std::size_t fail_at;
+    std::size_t fail_at = 0;
     /** The allocations made so far. */
     std::size_t allocations = 0;
 };
@@ -48,11 +48,12 @@ public:
      Constructs an allocator whose `fail_at`-th allocation, counted from 1, throws; 0 is none.
     */
     explicit throwing_allocator(std::size_t fail_at)
-        : state_(std::make_shared<throwing_state>(throwing_state{fail_at})) {}
+        : state_(std::make_shared<throwing_state>(throwing_state{.fail_at = fail_at})) {}
 
     /** Constructs the allocator of another element type that shares this one's count. */
     template <class Other>
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions): rebinding
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
+    // rebinding
     throwing_allocator(throwing_allocator<Other> const& other) noexcept : state_(other.state()) {}
 
     /** Allocates `count` elements, or throws on the allocation that is to fail. */
@@ -116,7 +117,8 @@ public:
 
     /** Constructs the allocator of another element type with this one's number. */
     template <class Other>
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions): rebinding
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
+    // rebinding
     non_propagating_allocator(non_propagating_allocator<Other> const& other) noexcept
         : identity_(other.identity()) {}
 
@@ -163,7 +165,8 @@ public:
 
     /** Constructs the allocator of another element type that shares this one's count. */
     template <class Other>
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions): rebinding
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
+    // rebinding
     wipe_checking_allocator(wipe_checking_allocator<Other> const& other) noexcept
         : state_(other.state()) {}
 

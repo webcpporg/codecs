@@ -176,7 +176,7 @@ public:
     using result_type = String;
 
     /** Constructs a token whose string is made with `allocator_value`. */
-    explicit returning_token(typename String::allocator_type const& allocator_value) noexcept
+    explicit returning_token(String::allocator_type const& allocator_value) noexcept
         : value_(allocator_value) {}
 
     /** Resizes the string to `size` characters and returns a pointer to them. */
@@ -246,7 +246,7 @@ concept token_argument =
 */
 template <bool Bytes, class Allocator>
 [[nodiscard]] auto concrete_token(tokens::return_string_t<Allocator> const& tag_value) {
-    using string_allocator = typename std::allocator_traits<Allocator>::template rebind_alloc<char>;
+    using string_allocator = std::allocator_traits<Allocator>::template rebind_alloc<char>;
     using string_type = std::basic_string<char, std::char_traits<char>, string_allocator>;
     return returning_token<string_type>{string_allocator{tag_value.allocator}};
 }

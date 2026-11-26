@@ -242,7 +242,7 @@ template <class Target, class F, class Text, class... Allocators>
         return decoded_count.error();
     }
     std::size_t const byte_count = decoded_count.unsafe_value();
-    Target target_value = make_target<Target>(allocator_values...);
+    auto target_value = make_target<Target>(allocator_values...);
     std::span<std::uint8_t> output_span;
     if constexpr (is_fixed_result<Target>) {
         if (byte_count > Target::capacity()) {
@@ -310,12 +310,17 @@ template <class Token, class F, class Input>
     F const& format_value, Input const& input_value,
     Token& token_object) noexcept(token_is_noexcept<Token>) {
     constexpr bool from_value = value_encodable<Input, F>;
-    std::span<std::uint8_t const> input_view{};
+    std::span<std::uint8_t const> const input_view = [&] {
+        if constexpr (from_value) {
+            return std::span<std::uint8_t const>{};
+        } else {
+            return input_bytes(input_value);
+        }
+    }();
     std::size_t output_size = 0;
     if constexpr (from_value) {
         output_size = value_codec<F, Input>::encoded_size(format_value, input_value);
     } else {
-        input_view = input_bytes(input_value);
         if (auto const size_fault = input_size_fault(format_value, input_view.size())) {
             return *size_fault;
         }

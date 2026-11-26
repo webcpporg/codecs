@@ -80,7 +80,7 @@ struct byte_vector_token {
     }
 
     /** The bytes. */
-    result_type result() { return storage; }
+    result_type result() const { return storage; }
 
     /** The calls of `prepare`. */
     int prepare_calls = 0;
@@ -100,7 +100,7 @@ struct std_byte_token {
     }
 
     /** The bytes. */
-    result_type result() { return storage; }
+    result_type result() const { return storage; }
 
     /** The bytes. */
     std::vector<std::byte> storage;
@@ -214,10 +214,11 @@ void fixed_gives_fixed_results() {
     BOOST_TEST(codecs::decode(test::letters, "abpq", tokens::fixed<1>{}).error() ==
                codecs::error::invalid_character);
     // The empty input.
-    auto const empty =
-        codecs::encode(test::letters, std::array<std::uint8_t, 0>{}, tokens::fixed<0>{});
+    constexpr std::array<std::uint8_t, 0> no_bytes{};
+    auto const empty = codecs::encode(test::letters, no_bytes, tokens::fixed<0>{});
     BOOST_TEST(empty.has_value());
-    BOOST_TEST(empty.value().view().empty());
+    std::string_view const empty_view = empty.value().view();
+    BOOST_TEST(empty_view.empty());
 }
 
 void automatic_is_the_default() {
@@ -358,7 +359,8 @@ void a_typed_decode_uses_the_default_resource() {
         std::is_same_v<decltype(decoded), codecs::result<std::pmr::vector<std::uint8_t>> const>);
     BOOST_TEST(decoded.has_value());
     BOOST_TEST((decoded.value() == std::pmr::vector<std::uint8_t>{0x01, 0xff}));
-    BOOST_TEST(decoded.value().get_allocator().resource() == std::pmr::get_default_resource());
+    auto const& decoded_vector = decoded.value();
+    BOOST_TEST(decoded_vector.get_allocator().resource() == std::pmr::get_default_resource());
     auto const text_decoded = codecs::decode<std::pmr::string>(test::letters, "abpp");
     BOOST_TEST(text_decoded.has_value());
     BOOST_TEST_EQ(text_decoded.value().size(), 2U);

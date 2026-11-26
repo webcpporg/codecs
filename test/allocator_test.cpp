@@ -84,7 +84,8 @@ void return_string_over_an_arena() {
         BOOST_TEST(encoded.has_value());
         BOOST_TEST(std::string_view{encoded.value()} == expected);
         BOOST_TEST(arena.owns(encoded.value().data()));
-        BOOST_TEST(encoded.value().get_allocator().resource() == &arena);
+        auto const& encoded_string = encoded.value();
+        BOOST_TEST(encoded_string.get_allocator().resource() == &arena);
     });
     BOOST_TEST_EQ(arena.allocation_count(), 1U);
     BOOST_TEST_GE(arena.allocation(0).size, expected.size() + 1);
@@ -161,7 +162,8 @@ void a_typed_decode_with_an_allocator() {
                                      codecs::result<std::pmr::vector<std::uint8_t>> const>);
         BOOST_TEST(decoded.has_value());
         BOOST_TEST_EQ(decoded.value().size(), input.size());
-        BOOST_TEST(decoded.value().get_allocator().resource() == &arena);
+        auto const& decoded_vector = decoded.value();
+        BOOST_TEST(decoded_vector.get_allocator().resource() == &arena);
         BOOST_TEST(arena.owns(decoded.value().data()));
     });
     BOOST_TEST_EQ(arena.allocation_count(), 1U);
