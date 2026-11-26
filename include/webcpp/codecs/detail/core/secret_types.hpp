@@ -278,8 +278,11 @@ class secret_buffer {
 
 public:
     /** Constructs an empty buffer that allocates through `allocator_value`. */
-    explicit secret_buffer(Allocator allocator_value) noexcept
-        : allocator_(std::move(allocator_value)) {}
+    // The allocator is taken by reference to const and copied, as the standard containers take
+    // it: an allocator's copy cannot throw, and is cheap.
+    // NOLINTNEXTLINE(modernize-pass-by-value)
+    explicit secret_buffer(Allocator const& allocator_value) noexcept
+        : allocator_(allocator_value) {}
 
     /** Takes the buffer and the allocator of `moved_buffer`, which is left empty. */
     secret_buffer(secret_buffer&& moved_buffer) noexcept

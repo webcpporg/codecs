@@ -34,7 +34,7 @@ struct wipe_entry {
     bool zero = false;
 };
 
-/** The wipes reported since the last @ref clear_wipes: the first 64 of them, and their count. */
+/** The first 64 wipes since @ref clear_wipes was last called, and how many there were. */
 struct wipe_log {
     /** The wipes, in order. */
     std::array<wipe_entry, 64> entries{};
