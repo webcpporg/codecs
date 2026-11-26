@@ -46,8 +46,10 @@ class basic_secret_byte_vector;
  Whether values of `T` are secret: false unless a library specializes it for its secret types,
  which makes every operation on such a value secret (D10).
 
- codecs specializes it for `secure::secret<N>` and for its own secret results. A specialization
- derives from `std::true_type`.
+ codecs specializes it for `secure::secret<N>`, for its own secret results, and for its
+ transformers, which are secret when made with `codecs::secret_operation` or of a secret part
+ (D21). A specialization derives from `std::true_type`, or from `std::bool_constant` where the
+ type is secret by its parameters, as a pipe is by its parts.
 
  @tparam T The type, cv-unqualified and not a reference.
 */
