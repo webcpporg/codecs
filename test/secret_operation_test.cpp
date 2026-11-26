@@ -88,6 +88,18 @@ struct secret_number {
     bool operator==(secret_number const&) const = default;
 };
 
+/** A secret value whose value codec writes its bytes and then fails, with no stated bound. */
+struct secret_failing_number {
+    /** The bits. */
+    std::uint16_t value;
+};
+
+/** A secret_failing_number whose value codec states its bound: its scratch is in place. */
+struct bounded_secret_failing_number {
+    /** The bits. */
+    std::uint16_t value;
+};
+
 /** A value of a secret value codec of text with no stated bound. */
 struct secret_word {
     /** The characters. */
@@ -168,6 +180,44 @@ struct value_codec<secret_operation::secret_values_t, secret_operation::secret_n
         unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
         return secret_operation::secret_number{static_cast<std::uint16_t>(bits)};
     }
+};
+
+/** The secret value codec that fails after writing: two bytes, then checksum_mismatch. */
+template <class Failing, bool Bounded>
+struct failing_value_codec {
+    /** Bytes. */
+    static constexpr output_kind output = output_kind::bytes;
+    /** The value is secret. */
+    static constexpr bool secret = true;
+
+    /** Two bytes. */
+    static std::size_t encoded_size(secret_operation::secret_values_t const& /*format*/,
+                                    Failing const& /*held_value*/) noexcept {
+        return 2;
+    }
+
+    /** Writes the two bytes, then reports checksum_mismatch. */
+    static result<std::size_t> encode(secret_operation::secret_values_t const& /*format*/,
+                                      Failing const& held_value,
+                                      std::span<std::uint8_t> output_bytes) noexcept {
+        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
+        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
+        return error::checksum_mismatch;
+    }
+};
+
+/** The failing secret value codec with no stated bound. */
+template <>
+struct value_codec<secret_operation::secret_values_t, secret_operation::secret_failing_number>
+    : failing_value_codec<secret_operation::secret_failing_number, false> {};
+
+/** The failing secret value codec with a stated bound. */
+template <>
+struct value_codec<secret_operation::secret_values_t,
+                   secret_operation::bounded_secret_failing_number>
+    : failing_value_codec<secret_operation::bounded_secret_failing_number, true> {
+    /** Two bytes, always. */
+    static constexpr std::size_t max_encoded_size = 2;
 };
 
 /** The secret value codec of text: the characters as they are. */
@@ -429,6 +479,37 @@ void a_secret_value_codec() {
     BOOST_TEST(run_text.value().view() == "abpp");
 }
 
+/** Whether a wipe of `size` bytes, all zero, was recorded. */
+bool wiped_of_size(std::size_t size) {
+    return wiped_elsewhere(nullptr, size);
+}
+
+void a_failed_secret_operation_into_assign_to() {
+    // The value codec writes its two secret bytes and then fails: assign_to's target keeps what it
+    // held, and the scratch that held the bytes was wiped, from the target's allocator and in
+    // place.
+    std::vector<std::uint8_t> kept{9, 8, 7};
+    test::clear_wipes();
+    auto const failed =
+        codecs::encode(secret_values, secret_failing_number{0x1234}, tokens::assign_to(kept));
+    BOOST_TEST(failed.error() == codecs::error::checksum_mismatch);
+    BOOST_TEST((kept == std::vector<std::uint8_t>{9, 8, 7}));
+    BOOST_TEST(wiped_of_size(2));
+    test::clear_wipes();
+    auto const bounded = codecs::encode(secret_values, bounded_secret_failing_number{0x1234},
+                                        tokens::assign_to(kept));
+    BOOST_TEST(bounded.error() == codecs::error::checksum_mismatch);
+    BOOST_TEST((kept == std::vector<std::uint8_t>{9, 8, 7}));
+    BOOST_TEST(wiped_of_size(2));
+    // On success the scratch in place is wiped too, once its bytes are in the target.
+    std::string text_target = "kept";
+    test::clear_wipes();
+    BOOST_TEST(
+        codecs::encode(test::letters, make_key32(), tokens::assign_to(text_target)).has_value());
+    BOOST_TEST(text_target == key_text());
+    BOOST_TEST(wiped_of_size(64));
+}
+
 void the_secret_arithmetic_runs_in_a_secret_operation_alone() {
     // A public operation runs the format's public arithmetic.
     test::tagged_calls.reset();
@@ -521,6 +602,7 @@ int main() {
     secret_operation::a_secret_result_type_is_secret();
     secret_operation::the_secret_token_both_ways();
     secret_operation::a_secret_value_codec();
+    secret_operation::a_failed_secret_operation_into_assign_to();
     secret_operation::the_secret_arithmetic_runs_in_a_secret_operation_alone();
     secret_operation::the_fixed_secret_forms_allocate_nothing();
     return boost::report_errors();

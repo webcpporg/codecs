@@ -17,11 +17,14 @@
 #include <webcpp/codecs/detail/core/contract.hpp>
 #include <webcpp/codecs/detail/core/results.hpp>
 #include <webcpp/codecs/detail/core/sizes.hpp>
+#include <webcpp/secure/erase_secret.hpp>
 
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -199,31 +202,147 @@ private:
     std::size_t old_size_ = 0;
 };
 
-/** A token that replaces the content of a string or a vector with the result. */
+/**
+ A token that replaces the content of a string or a vector with the result, and leaves it as it
+ was when the operation fails (the owner's ruling): the conversion writes into a scratch, and the
+ container gets the result only on success.
+
+ Through the token contract, the scratch is a container of the target's own type and allocator,
+ which `prepare` allocates (an allocation that throws leaves the target untouched) and `result`
+ swaps with the target, so that its buffer becomes the target's and nothing is copied. When the
+ bound is known at compile time the core converts into a scratch in place instead and gives the
+ result to `assign`, one copy. The scratch's elements that are not given to the target (all of
+ them on a failure, those past the written count on success) are wiped by
+ `secure::erase_secret` before they go: the token cannot tell a secret operation from a public one.
+*/
 template <class Container>
 class assigning_token {
 public:
     /** The container, by reference, as Boost.URL's `assign_to` gives it. */
     using result_type = Container&;
 
+    /** The element of the container: `char` or `std::uint8_t`. */
+    using element_type = Container::value_type;
+
     /** Constructs a token that assigns to `target`, which outlives it. */
     explicit assigning_token(Container& target) noexcept : target_(&target) {}
 
-    /** Resizes the container to `size` elements and returns a pointer to them. */
-    [[nodiscard]] auto* prepare(std::size_t size) {
-        target_->resize(size);
-        return target_->data();
+    /**
+     Makes a scratch of `size` elements, of the target's allocator, and returns them; the target is
+     untouched.
+    */
+    [[nodiscard]] element_type* prepare(std::size_t size) {
+        scratch_.emplace(target_->get_allocator());
+        scratch_->resize(size);
+        return scratch_->data();
     }
 
-    /** Cuts the container to the `written` elements. */
-    void shrink_to(std::size_t written) { target_->resize(written); }
+    /** Cuts the scratch to the `written` elements, the others wiped. */
+    void shrink_to(std::size_t written) {
+        secure::erase_secret(
+            std::span<element_type>{scratch_->data() + written, scratch_->size() - written});
+        scratch_->resize(written);
+    }
 
-    /** The container. */
-    [[nodiscard]] result_type result() noexcept { return *target_; }
+    /** Wipes the scratch and gives it back: the target keeps its content. */
+    void abandon() noexcept {
+        secure::erase_secret(*scratch_);
+        scratch_.reset();
+    }
+
+    /** Gives the scratch's buffer to the target, whose old one goes with the scratch. */
+    [[nodiscard]] result_type result() {
+        target_->swap(*scratch_);
+        return *target_;
+    }
+
+    /**
+     Replaces the content of the target with `written`, a scratch the core held in place, or
+     leaves it as it was when the allocation this needs throws: in the target's own buffer when it
+     holds them, else in a new container of its allocator, swapped in.
+
+     @param written The elements of the result.
+     @return The target.
+    */
+    result_type assign(std::span<element_type const> written) {
+        if (written.size() <= target_->capacity()) {
+            target_->assign(written.begin(), written.end());
+        } else {
+            Container fresh(target_->get_allocator());
+            fresh.assign(written.begin(), written.end());
+            target_->swap(fresh);
+        }
+        return *target_;
+    }
 
 private:
     Container* target_;
+    std::optional<Container> scratch_;
 };
+
+/**
+ The scratch in place of an operation into `assign_to` whose bound, `N`, is known at compile
+ time: a token of `N` elements whose result is the elements written, wiped when it goes when
+ `Wiped`, a secret operation's.
+
+ @tparam Element `char` or `std::uint8_t`.
+ @tparam N The most elements.
+ @tparam Wiped Whether the operation is secret.
+*/
+template <class Element, std::size_t N, bool Wiped>
+class in_place_scratch {
+public:
+    /** The elements written. */
+    using result_type = std::span<Element const>;
+
+    /** The most elements. */
+    static constexpr std::size_t capacity = N;
+
+    /** An empty scratch. */
+    in_place_scratch() noexcept = default;
+
+    /** Not copyable: the elements are the operation's. */
+    in_place_scratch(in_place_scratch const&) = delete;
+    /** Not copyable: the elements are the operation's. */
+    in_place_scratch& operator=(in_place_scratch const&) = delete;
+    /** Not movable: the elements are the operation's. */
+    in_place_scratch(in_place_scratch&&) = delete;
+    /** Not movable: the elements are the operation's. */
+    in_place_scratch& operator=(in_place_scratch&&) = delete;
+
+    /** Wipes the elements prepared, when `Wiped`. */
+    ~in_place_scratch() {
+        if constexpr (Wiped) {
+            secure::erase_secret(std::span<Element>{elements_}.first(prepared_));
+        }
+    }
+
+    /** Returns `size` elements, which the core made sure fit. */
+    [[nodiscard]] Element* prepare(std::size_t size) noexcept {
+        prepared_ = size;
+        written_ = size;
+        return elements_.data();
+    }
+
+    /** Keeps the `written` elements. */
+    void shrink_to(std::size_t written) noexcept { written_ = written; }
+
+    /** The elements written. */
+    [[nodiscard]] result_type result() const noexcept { return {elements_.data(), written_}; }
+
+private:
+    std::array<Element, N> elements_{};
+    std::size_t prepared_ = 0;
+    std::size_t written_ = 0;
+};
+
+/** Whether `T` is the token of `assign_to`. */
+template <class T>
+inline constexpr bool is_assigning_token = false;
+
+/** The token of `assign_to`. */
+template <class Container>
+inline constexpr bool is_assigning_token<assigning_token<Container>> = true;
 
 /** A token that gives a string of its own, made with the allocator it was constructed with. */
 template <class String>
@@ -373,7 +492,8 @@ template <class Traits, class Allocator>
 }
 
 /**
- The tag that appends the bytes of a decode to `target`, a vector of any allocator; decode only.
+ The tag that appends the bytes of a decode (or of a value codec of bytes) to `target`, a vector of
+ any allocator.
 
  The vector's own allocator is used. The operation returns `target` by reference.
 
@@ -390,8 +510,12 @@ template <class Allocator>
  The tag that replaces the content of `target`, a string of any traits and allocator, with the
  result.
 
- The string's own allocator is used. The operation returns `target` by reference. The input must
- not be a part of `target`.
+ The string's own allocator is used. The operation returns `target` by reference, and leaves it as
+ it was when it fails, also after the conversion began (a value codec's own error) and when an
+ allocation throws: the conversion writes into a scratch, in place when the bound is known at
+ compile time and of the string's allocator otherwise, and the string gets the result only on
+ success, so that the input may be a part of `target`. The scratch's bytes that the string does
+ not get are wiped.
 
  @tparam Traits The string's character traits.
  @tparam Allocator The string's allocator.
@@ -405,9 +529,10 @@ template <class Traits, class Allocator>
 
 /**
  The tag that replaces the content of `target`, a vector of any allocator, with the bytes of a
- decode; decode only.
+ decode (or of a value codec of bytes).
 
- The vector's own allocator is used. The operation returns `target` by reference.
+ The vector's own allocator is used. The operation returns `target` by reference, and leaves it as
+ it was when it fails, as `assign_to` of a string does.
 
  @tparam Allocator The vector's allocator.
  @param target The vector to assign to.

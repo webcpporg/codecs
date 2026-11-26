@@ -186,6 +186,33 @@ void decode_into_a_vector_keeps_it() {
     BOOST_TEST(attempts >= 1U);
 }
 
+void assign_to_a_vector_keeps_it() {
+    // A text of a size known at run time: assign_to's scratch comes from the vector's allocator,
+    // and when that allocation throws the vector holds what it held.
+    std::string const expected = expected_text();
+    auto const held_bytes = input_bytes();
+    std::size_t attempts = 0;
+    for (std::size_t fail_at = 1;; ++fail_at) {
+        test::throwing_allocator<std::uint8_t> const allocator{0};
+        throwing_bytes target{{9, 9}, allocator};
+        allocator.arm(fail_at);
+        bool thrown = false;
+        try {
+            BOOST_TEST(
+                codecs::decode(test::letters, expected, tokens::assign_to(target)).has_value());
+            BOOST_TEST(std::ranges::equal(target, held_bytes));
+        } catch (std::bad_alloc const&) {
+            thrown = true;
+            BOOST_TEST((target == throwing_bytes{{9, 9}, allocator}));
+        }
+        if (!thrown) {
+            break;
+        }
+        ++attempts;
+    }
+    BOOST_TEST(attempts >= 1U);
+}
+
 void a_typed_decode_throws_through() {
     std::string const expected = expected_text();
     auto const held_bytes = input_bytes();
@@ -341,6 +368,7 @@ int main() {
     append_to_keeps_the_string();
     assign_to_keeps_the_string();
     decode_into_a_vector_keeps_it();
+    assign_to_a_vector_keeps_it();
     a_typed_decode_throws_through();
     a_secret_growth_keeps_its_bytes();
     a_secret_move_between_unequal_allocators_keeps_both();

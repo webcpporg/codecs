@@ -8,6 +8,8 @@
 // endian, by a value codec of bytes that states its bound, so that the default result is a fixed
 // one. Decoding any other length is invalid_length. A `hex_number` is written as four hexadecimal
 // digits by a value codec of text that states no bound, so that the default result is a string.
+// A `failing_number` and a `bounded_failing_number` write their two bytes and then fail, the
+// second with a stated bound.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_BE16_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_BE16_HPP
@@ -50,6 +52,12 @@ struct hex_number {
 
 /** A value of be16 whose encoding fails after its size is known: checksum_mismatch. */
 struct failing_number {
+    /** The bits. */
+    std::uint16_t value;
+};
+
+/** A failing_number whose value codec states its bound, so that its result is a fixed one. */
+struct bounded_failing_number {
     /** The bits. */
     std::uint16_t value;
 };
@@ -110,6 +118,30 @@ struct value_codec<test::be16_t, test::failing_number> {
     /** Writes the two bytes of its own, then reports checksum_mismatch. */
     static result<std::size_t> encode(test::be16_t const& /*format*/,
                                       test::failing_number const& held_value,
+                                      std::span<std::uint8_t> output_bytes) noexcept {
+        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
+        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
+        return error::checksum_mismatch;
+    }
+};
+
+/** The value codec of be16 for a `bounded_failing_number`: as failing_number's, with a bound. */
+template <>
+struct value_codec<test::be16_t, test::bounded_failing_number> {
+    /** Bytes. */
+    static constexpr output_kind output = output_kind::bytes;
+    /** Two bytes, always. */
+    static constexpr std::size_t max_encoded_size = 2;
+
+    /** Two bytes. */
+    static std::size_t encoded_size(test::be16_t const& /*format*/,
+                                    test::bounded_failing_number const& /*held_value*/) noexcept {
+        return 2;
+    }
+
+    /** Writes the two bytes of its own, then reports checksum_mismatch. */
+    static result<std::size_t> encode(test::be16_t const& /*format*/,
+                                      test::bounded_failing_number const& held_value,
                                       std::span<std::uint8_t> output_bytes) noexcept {
         output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
         output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);

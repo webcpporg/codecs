@@ -415,6 +415,45 @@ void a_failure_after_prepare_puts_an_appending_token_back() {
     BOOST_TEST_EQ(bytes_kept.size(), 3U);
 }
 
+void a_failure_after_prepare_leaves_an_assigning_token_untouched() {
+    // The value codec writes its bytes and then fails: assign_to converts into a scratch and
+    // assigns only on success (the owner's ruling), so its target keeps what it held, whether the
+    // bound is known at run time (a scratch of the target's allocator) or at compile time (a
+    // scratch in place).
+    std::vector<std::uint8_t> kept{9, 8, 7};
+    auto const failed =
+        codecs::encode(test::be16, test::failing_number{0x1234}, tokens::assign_to(kept));
+    BOOST_TEST(failed.error() == codecs::error::checksum_mismatch);
+    BOOST_TEST((kept == std::vector<std::uint8_t>{9, 8, 7}));
+    auto const bounded_failed =
+        codecs::encode(test::be16, test::bounded_failing_number{0x1234}, tokens::assign_to(kept));
+    BOOST_TEST(bounded_failed.error() == codecs::error::checksum_mismatch);
+    BOOST_TEST((kept == std::vector<std::uint8_t>{9, 8, 7}));
+    std::string text_kept = "kept";
+    BOOST_TEST(!codecs::encode(test::be16, test::failing_number{1}, tokens::assign_to(text_kept))
+                    .has_value());
+    BOOST_TEST(text_kept == "kept");
+    // On success the target holds the result, by each path.
+    BOOST_TEST(
+        codecs::encode(test::be16, test::number{0x1234}, tokens::assign_to(kept)).has_value());
+    BOOST_TEST((kept == std::vector<std::uint8_t>{0x12, 0x34}));
+    BOOST_TEST(codecs::encode(test::be16, test::hex_number{0xbeef}, tokens::assign_to(text_kept))
+                   .has_value());
+    BOOST_TEST(text_kept == "beef");
+    // A static bound larger than what the target holds, and smaller.
+    std::string short_target = "k";
+    BOOST_TEST(
+        codecs::encode(test::letters, two_bytes, tokens::assign_to(short_target)).has_value());
+    BOOST_TEST(short_target == "abpp");
+    std::string long_target(100, 'k');
+    BOOST_TEST(
+        codecs::encode(test::letters, two_bytes, tokens::assign_to(long_target)).has_value());
+    BOOST_TEST(long_target == "abpp");
+    BOOST_TEST(
+        codecs::decode(test::letters, codecs::text<4>{}, tokens::assign_to(kept)).has_value());
+    BOOST_TEST(kept.empty());
+}
+
 void a_result_holds_what_the_format_wrote() {
     // shrinking asks for one element more than it writes: the tokens of codecs' hold the written
     // count, as the heap results do.
@@ -456,6 +495,7 @@ int main() {
     a_value_codec_goes_through_a_token();
     a_typed_decode_uses_the_default_resource();
     a_failure_after_prepare_puts_an_appending_token_back();
+    a_failure_after_prepare_leaves_an_assigning_token_untouched();
     a_result_holds_what_the_format_wrote();
     return boost::report_errors();
 }
