@@ -74,14 +74,13 @@ struct over_name {
  The composition of two formats: encoding encodes with `inner` and then encodes that output with
  `outer`, decoding decodes with `outer` and then decodes that output with `inner`.
 
- `Outer` is a format with a `codec` (text feeds it as bytes); `Inner` is a format with a `codec`,
- or one a `value_codec` converts a value in. Both are constrained by the concept `format`: a value
- codec's format is copyable and has a `name` as every format has. `over` is a format whose `name`
- is the name of the
- outer link, then the characters " over ", then the name of the inner link, and class template
- argument deduction builds it from the two links, with or without the allocator as a third
- argument. A chain is constant time when both links are, and secret when any link's operation is:
- the core runs the links' secret overloads (ruling R7) and the intermediate is wiped by
+ `Outer` is a format with a `codec` (text feeds it as bytes); `Inner` is a format with a `codec`, or
+ one a `value_codec` converts a value in. Both are constrained by the concept `format`: a value
+ codec's format is copyable and has a `name` as every format has. `over` is a format whose `name` is
+ the name of the outer link, then the characters " over ", then the name of the inner link, and
+ class template argument deduction builds it from the two links, with or without the allocator as a
+ third argument. A chain is constant time when both links are, and secret when any link's operation
+ is: the core runs the links' secret overloads (ruling R7) and the intermediate is wiped by
  `secure::erase_secret`, in place or before its allocator gets it back.
 
  The intermediate, the bytes between the links, is held in place when its bound is known at
