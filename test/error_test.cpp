@@ -18,8 +18,6 @@
 #include <string>
 #include <string_view>
 
-namespace {}  // namespace
-
 int main() {
     int failures = 0;
     auto const check = [&failures](bool condition, char const* what) {

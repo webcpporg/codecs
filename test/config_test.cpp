@@ -6,11 +6,13 @@
 
 // <webcpp/codecs/config.hpp> defines WEBCPP_CODECS_NO_EXCEPTIONS exactly when
 // webcpp has no exceptions, and keeps the developer's own definition in a build
-// that has them. test/Jamfile builds this file as the build asks; without
-// exceptions; with WEBCPP_NO_EXCEPTIONS defined as a developer defines it for
-// every webcpp library, which WEBCPP_TEST_CODECS_ALL_OFF tells this file; and
-// with the macro itself defined on the command line, which
-// WEBCPP_TEST_CODECS_DEVELOPER_DEFINED tells this file.
+// that has them. test/Jamfile builds this file four ways:
+// - as the build asks;
+// - without exceptions;
+// - with WEBCPP_NO_EXCEPTIONS defined, as a developer defines it for every
+//   webcpp library, which WEBCPP_TEST_CODECS_ALL_OFF tells this file;
+// - with the macro itself defined on the command line, which
+//   WEBCPP_TEST_CODECS_DEVELOPER_DEFINED tells this file.
 
 #include <webcpp/codecs/config.hpp>
 
