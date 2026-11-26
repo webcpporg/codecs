@@ -6,8 +6,11 @@
 
 // The format contract's concepts: what a format is, which inputs are bytes and which texts, the
 // sizes known at compile time (D7, B5), and which pairs encode and decode (D5); then the bytes
-// and the text the core reads from each kind of input.
+// and the text the core reads from each kind of input; then a program's own format whose codec is
+// written with D3's exact parameter types, which gets an input whose type states its size as a
+// view that converts to them, in every form, its noexcept carried to the operation.
 
+#include "support/be16.hpp"
 #include "support/letters.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -20,10 +23,101 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <vector>
+
+/** A program's own format, whose codec's functions take D3's exact parameter types. */
+struct exact_t {
+    /** The format's name. */
+    static constexpr std::string_view name = "exact";
+};
+
+/** The same format, whose encode is not declared noexcept: the operations follow it. */
+struct loose_t {
+    /** The format's name. */
+    static constexpr std::string_view name = "loose";
+};
+
+namespace webcpp::codecs {
+
+/** letters' arithmetic, behind functions of D3's exact parameter types, none a template. */
+template <>
+struct codec<exact_t> {
+    /** letters branches on its data. */
+    static constexpr bool constant_time = false;
+
+    /** Two letters a byte. */
+    static constexpr std::size_t max_encoded_size(std::size_t input_size) noexcept {
+        return codec<test::letters_t>::max_encoded_size(input_size);
+    }
+
+    /** A byte for two letters. */
+    static constexpr std::size_t max_decoded_size(std::size_t text_size) noexcept {
+        return codec<test::letters_t>::max_decoded_size(text_size);
+    }
+
+    /** The letters of `input_bytes`. */
+    static std::size_t encoded_size(exact_t const& /*format*/,
+                                    std::span<std::uint8_t const> input_bytes) noexcept {
+        return codec<test::letters_t>::encoded_size(test::letters, input_bytes);
+    }
+
+    /** The bytes of `text_characters`. */
+    static result<std::size_t> decoded_size(exact_t const& /*format*/,
+                                            std::string_view text_characters) noexcept {
+        return codec<test::letters_t>::decoded_size(test::letters, text_characters);
+    }
+
+    /** Writes the letters of `input_bytes`. */
+    static result<std::size_t> encode(exact_t const& /*format*/,
+                                      std::span<std::uint8_t const> input_bytes,
+                                      std::span<char> output_characters) noexcept {
+        return codec<test::letters_t>::encode(test::letters, input_bytes, output_characters);
+    }
+
+    /** Writes the bytes of `text_characters`. */
+    static result<std::size_t> decode(exact_t const& /*format*/, std::string_view text_characters,
+                                      std::span<std::uint8_t> output_bytes) noexcept {
+        return codec<test::letters_t>::decode(test::letters, text_characters, output_bytes);
+    }
+};
+
+/** exact's codec, with an encode that is not declared noexcept. */
+template <>
+struct codec<loose_t> : codec<exact_t> {
+    /** The letters of `input_bytes`. */
+    static std::size_t encoded_size(loose_t const& /*format*/,
+                                    std::span<std::uint8_t const> input_bytes) noexcept {
+        return codec<exact_t>::encoded_size(exact_t{}, input_bytes);
+    }
+
+    /** The bytes of `text_characters`. */
+    static result<std::size_t> decoded_size(loose_t const& /*format*/,
+                                            std::string_view text_characters) noexcept {
+        return codec<exact_t>::decoded_size(exact_t{}, text_characters);
+    }
+
+    /** Writes the letters of `input_bytes`, declared as one that may throw. */
+    // NOLINTNEXTLINE(bugprone-exception-escape): the missing noexcept is the case under test
+    static result<std::size_t> encode(loose_t const& /*format*/,
+                                      std::span<std::uint8_t const> input_bytes,
+                                      std::span<char> output_characters) {
+        return codec<exact_t>::encode(exact_t{}, input_bytes, output_characters);
+    }
+
+    /** Writes the bytes of `text_characters`. */
+    static result<std::size_t> decode(loose_t const& /*format*/, std::string_view text_characters,
+                                      std::span<std::uint8_t> output_bytes) noexcept {
+        return codec<exact_t>::decode(exact_t{}, text_characters, output_bytes);
+    }
+};
+
+}  // namespace webcpp::codecs
 
 namespace {
 
@@ -149,10 +243,85 @@ void text_view_of_each_input() {
     BOOST_TEST_EQ(codecs::detail::text_view(std::span<char const>{array_text}), "cd");
 }
 
+// The views the core gives a codec for an input whose type states its size: no ranges, and
+// converted to D3's types implicitly and noexcept.
+static_assert(
+    std::is_nothrow_convertible_v<codecs::detail::bounded_bytes<2>, std::span<std::uint8_t const>>);
+static_assert(std::is_nothrow_convertible_v<codecs::detail::bounded_text<4>, std::string_view>);
+static_assert(!std::ranges::range<codecs::detail::bounded_bytes<2>>);
+static_assert(!std::ranges::range<codecs::detail::bounded_text<4>>);
+
+// The forms that allocate nothing are noexcept for a format of D3's exact types, with an input of
+// a static size, as for one of a dynamic size.
+static_assert(noexcept(codecs::encode(exact_t{}, std::array<std::uint8_t, 2>{})));
+static_assert(noexcept(codecs::encode(exact_t{}, std::array<std::uint8_t, 2>{},
+                                      std::span<char>{})));
+static_assert(noexcept(codecs::encoded_size(exact_t{}, std::array<std::uint8_t, 2>{})));
+static_assert(noexcept(codecs::encode(exact_t{}, std::array<std::uint8_t, 2>{},
+                                      codecs::tokens::fixed<4>{})));
+static_assert(noexcept(codecs::encode(exact_t{}, std::array<std::uint8_t, 2>{},
+                                      codecs::tokens::secret)));
+static_assert(noexcept(codecs::decode(exact_t{}, codecs::text<4>{})));
+static_assert(noexcept(codecs::decode(exact_t{}, codecs::text<4>{}, std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::decode(exact_t{}, codecs::text<4>{}, codecs::tokens::fixed<2>{})));
+static_assert(noexcept(codecs::decode(exact_t{}, codecs::text<4>{}, codecs::tokens::secret)));
+static_assert(noexcept(codecs::decode<std::array<std::uint8_t, 2>>(exact_t{}, codecs::text<4>{})));
+static_assert(noexcept(codecs::encode(exact_t{}, std::span<std::uint8_t const>{},
+                                      std::span<char>{})));
+// A value codec of D3's exact types, be16's, read from an input of a static size.
+static_assert(noexcept(codecs::decode<test::number>(test::be16, std::array<std::uint8_t, 2>{})));
+// A codec whose encode may throw makes the forms that call it not noexcept, with either view.
+static_assert(!noexcept(codecs::encode(loose_t{}, std::array<std::uint8_t, 2>{})));
+static_assert(!noexcept(codecs::encode(loose_t{}, std::array<std::uint8_t, 2>{},
+                                       std::span<char>{})));
+static_assert(!noexcept(codecs::encode(loose_t{}, std::span<std::uint8_t const>{},
+                                       std::span<char>{})));
+static_assert(noexcept(codecs::decode(loose_t{}, codecs::text<4>{})));
+
+/** A format of D3's exact types converts an input whose type states its size in every form. */
+void a_codec_of_exact_types_takes_the_bounded_views() {
+    std::array<std::uint8_t, 2> const input{0x12, 0x34};
+    // The buffer form.
+    std::array<char, 4> text_buffer{};
+    BOOST_TEST_EQ(codecs::encode(exact_t{}, input, std::span<char>{text_buffer}).value(), 4U);
+    BOOST_TEST((std::string_view{text_buffer.data(), text_buffer.size()} == "bcde"));
+    // The default form, a text<4>, and the size.
+    auto const encoded = codecs::encode(exact_t{}, input);
+    static_assert(std::is_same_v<decltype(encoded), codecs::result<codecs::text<4>> const>);
+    BOOST_TEST(encoded.value().view() == "bcde");
+    BOOST_TEST_EQ(codecs::encoded_size(exact_t{}, input), 4U);
+    // The tokens.
+    auto const fixed_text = codecs::encode(exact_t{}, input, codecs::tokens::fixed<4>{});
+    BOOST_TEST(fixed_text.value().view() == "bcde");
+    auto const secret_text = codecs::encode(exact_t{}, input, codecs::tokens::secret);
+    BOOST_TEST(secret_text.value().view() == "bcde");
+    BOOST_TEST(codecs::encode(exact_t{}, input, codecs::tokens::return_string).value() == "bcde");
+    // The decodes of the text<4>: the default form, the buffer form, a token, the typed form.
+    codecs::text<4> const text_value = encoded.value();
+    auto const decoded = codecs::decode(exact_t{}, text_value);
+    BOOST_TEST(std::ranges::equal(decoded.value().view(), input));
+    std::array<std::uint8_t, 2> byte_buffer{};
+    BOOST_TEST_EQ(
+        codecs::decode(exact_t{}, text_value, std::span<std::uint8_t>{byte_buffer}).value(), 2U);
+    BOOST_TEST(byte_buffer == input);
+    auto const fixed_bytes = codecs::decode(exact_t{}, text_value, codecs::tokens::fixed<2>{});
+    BOOST_TEST(std::ranges::equal(fixed_bytes.value().view(), input));
+    auto const secret_bytes = codecs::decode(exact_t{}, text_value, codecs::tokens::secret);
+    BOOST_TEST(std::ranges::equal(secret_bytes.value().view(), input));
+    BOOST_TEST(
+        (codecs::decode<std::array<std::uint8_t, 2>>(exact_t{}, text_value).value() == input));
+    // A value codec of D3's exact types, from an array of a static size.
+    BOOST_TEST(codecs::decode<test::number>(test::be16, input).value() == test::number{0x1234});
+    // The codec whose encode may throw converts as well.
+    auto const loose_text = codecs::encode(loose_t{}, input);
+    BOOST_TEST(loose_text.value().view() == "bcde");
+}
+
 }  // namespace
 
 int main() {
     input_bytes_of_each_input();
     text_view_of_each_input();
+    a_codec_of_exact_types_takes_the_bounded_views();
     return boost::report_errors();
 }

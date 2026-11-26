@@ -66,6 +66,15 @@ namespace webcpp::codecs {
  refused with @ref error::input_too_long before it is read. When a data error is found, the one
  with the lowest value of @ref error is reported.
 
+ Each function takes the parameter types written above, which D3 names: `std::span<std::uint8_t
+ const>` for the bytes read, `std::string_view` for the text read, `std::span<char>` and
+ `std::span<std::uint8_t>` for the output, never a deduced template parameter. The core gives the
+ bytes or the text of an input whose type states its size (`std::array`, `text<N>`) as a
+ `detail::bounded_bytes<N>` or a `detail::bounded_text<N>`, a view that converts to those types
+ implicitly and `noexcept`, so that a codec's `noexcept` reaches the operation; the view is no
+ range, and a function template that deduced its parameter would get the view and could not read
+ it. `over` is the one codec that takes the views, to read the bound they state.
+
  @tparam Format The format's type.
 */
 template <class Format>
@@ -96,7 +105,12 @@ struct codec;
  @endcode
 
  A value codec whose `output` is @ref output_kind::text writes a `std::span<char>` and reads a
- `std::string_view`. The errors it returns, of any category, reach the caller unchanged.
+ `std::string_view`. The errors it returns, of any category, reach the caller unchanged. Its
+ `decode` takes `std::span<std::uint8_t const>` or `std::string_view`, not a deduced parameter, as
+ a codec's functions do: the core may give it a `detail::bounded_bytes<N>` or a
+ `detail::bounded_text<N>`, which converts to them. Its `encoded_size`, `encode` and `decode` may
+ also have overloads that take `detail::secret_tag` first, which the core calls in a secret
+ operation (ruling R7), as for a codec.
 
  @tparam Format The format's type.
  @tparam Value The value's type.

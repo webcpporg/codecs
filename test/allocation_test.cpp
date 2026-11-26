@@ -487,8 +487,11 @@ void check_over() {
         sink = codecs::encoded_size(chain, key);
     });
     expect_no_allocation("over, the buffer forms", [&] {
-        verdict = codecs::encode(chain, input, output).has_value() &&
-                  codecs::decode(chain, codecs::text<64>{}, decoded).has_value();
+        // The decode reads the 64 letters of the input, a text<64>: its intermediate is in place.
+        auto const written = codecs::decode(chain, codecs::encode(chain, input).value(), decoded);
+        verdict = codecs::encode(chain, input, output).has_value() && written.has_value() &&
+                  written.value() == input.size() &&
+                  std::ranges::equal(std::span{decoded}.first(input.size()), input);
     });
     BOOST_TEST(verdict);
     expect_no_allocation("over, a typed decode and the tokens", [&] {
@@ -511,7 +514,10 @@ void check_over() {
     expect_no_allocation("over, a value codec", [&] {
         auto const encoded = codecs::encode(value_chain, test::number{0x1234});
         auto const number_back = codecs::decode<test::number>(value_chain, encoded.value());
-        verdict = encoded.has_value() && number_back.has_value();
+        // Made secret by its token: the intermediate in place, wiped, the result a secret_text<4>.
+        auto const secret_text =
+            codecs::encode(value_chain, test::number{0x1234}, codecs::tokens::secret);
+        verdict = encoded.has_value() && number_back.has_value() && secret_text.has_value();
     });
     BOOST_TEST(verdict);
     expect_no_allocation("over, an input whose bound saturates and the empty input", [&] {
