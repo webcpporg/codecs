@@ -15,6 +15,7 @@
 #include "support/counting.hpp"
 
 #include "support/arena.hpp"
+#include "support/limits.hpp"
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -152,6 +153,12 @@ bool is_step(codecs::result<codecs::step> const& actual, std::size_t expected_co
 /** Whether `actual` is the value `expected_flow`. */
 bool is_flow(codecs::result<codecs::flow> const& actual, codecs::flow expected_flow) {
     return actual.has_value() && *actual == expected_flow;
+}
+
+/** Whether `actual` is the error `expected`. */
+template <class Result>
+bool is_error(Result const& actual, codecs::error expected) {
+    return !actual.has_value() && actual.error() == expected;
 }
 
 /** Whether `actual` is the error `invalid_character`. */
@@ -417,6 +424,42 @@ void heap_form() {
 }
 
 /**
+ The heap form's limits (Review Focus 2): an item whose output is wanted past what the allocator
+ holds is input_too_long at the receive, with nothing allocated for it, and a doubling that reaches
+ the most the allocator holds tries that most before giving up.
+*/
+void heap_limits() {
+    std::array<std::uint8_t, 1> const item{7};
+    std::array<std::uint8_t, 16> output{};
+    {
+        // A static bound saturated for any item: wanted exceeds max_size().
+        auto adapter = codecs::each(test::saturated_bound<0>{});
+        BOOST_TEST(is_step(adapter.send(item), 1, codecs::flow::output_pending));
+        expect_no_allocation("a receive past max_size", [&] {
+            BOOST_TEST(is_error(adapter.receive(output), codecs::error::input_too_long));
+            BOOST_TEST(is_error(adapter.receive(output), codecs::error::input_too_long));
+        });
+    }
+    // An allocator that holds 10 elements, a transformer with no bound that writes `Need` bytes.
+    using ten = test::limited_allocator<std::uint8_t, 10>;
+    {
+        auto adapter = codecs::each(test::needs_bytes<9>{}, ten{});
+        BOOST_TEST(is_step(adapter.send(item), 1, codecs::flow::output_pending));
+        BOOST_TEST(is_step(adapter.receive(output), 9, codecs::flow::needs_input));
+    }
+    {
+        auto adapter = codecs::each(test::needs_bytes<10>{}, ten{});
+        BOOST_TEST(is_step(adapter.send(item), 1, codecs::flow::output_pending));
+        BOOST_TEST(is_step(adapter.receive(output), 10, codecs::flow::needs_input));
+    }
+    {
+        auto adapter = codecs::each(test::needs_bytes<11>{}, ten{});
+        BOOST_TEST(is_step(adapter.send(item), 1, codecs::flow::output_pending));
+        BOOST_TEST(is_error(adapter.receive(output), codecs::error::input_too_long));
+    }
+}
+
+/**
  A moved-from each is in reset's state and converts from the start (Review Focus 5), moved by
  construction or by assignment mid-item, its item's bytes partly delivered from the storage; the
  moved-to each delivers the rest of that item and carries on. The same for the heap form, and for
@@ -479,6 +522,7 @@ int main() {
     protocol_edges();
     item_errors();
     heap_form();
+    heap_limits();
     moved_from();
     return boost::report_errors();
 }

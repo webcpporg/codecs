@@ -75,7 +75,10 @@ concept transformer_types = std::movable<T> && requires {
  @ref error::output_too_small, with nothing written. `transform` takes the transformer by
  non-const reference, so that it may keep state between calls (a media encoder's context). A type
  may add overloads of its own; the concept requires the span form alone, and assumes no bytes,
- characters, constant time or secrecy.
+ characters, constant time or secrecy. A moved-from `T` must still transform: `each` and `buffered`
+ move their transformer along with the rest of their state, and a moved-from one keeps calling the
+ `T` it was left holding, so a stateful move-only `T` has to leave its moved-from object able to
+ convert (the concept cannot check it).
 
  Optional members, read when present and never required: a static `max_output_size(std::size_t)`,
  a bound on the output of that many input elements, constexpr where it can be (a bound of the

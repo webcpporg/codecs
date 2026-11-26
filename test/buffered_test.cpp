@@ -16,6 +16,7 @@
 
 #include "support/arena.hpp"
 #include "support/letters.hpp"
+#include "support/limits.hpp"
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -66,7 +67,7 @@ struct letters_one_shot {
  configured format's may depend on its label or its part), or it states the exact size, or
  nothing, by `Sizing`.
 */
-enum class sizing : unsigned char { exact, object_bound, none };
+enum class sizing : unsigned char { exact, object_bound, static_bound, none };
 
 /** letters' encode, sized as `Sizing` says, counting the calls of `transform` in `*calls`. */
 template <sizing Sizing>
@@ -89,6 +90,13 @@ struct counted_letters {
     /** A bound of this object's, which a static check does not see, when `Sizing` says so. */
     [[nodiscard]] std::size_t max_output_size(std::size_t input_size) const noexcept
         requires(Sizing == sizing::object_bound)
+    {
+        return codecs::codec<test::letters_t>::max_encoded_size(input_size);
+    }
+
+    /** A static bound, the heap form's second choice, when `Sizing` is `static_bound`. */
+    [[nodiscard]] static constexpr std::size_t max_output_size(std::size_t input_size) noexcept
+        requires(Sizing == sizing::static_bound)
     {
         return codecs::codec<test::letters_t>::max_encoded_size(input_size);
     }
@@ -116,11 +124,13 @@ struct refusing_letters : letters_one_shot {
 static_assert(codecs::one_shot_transformer<letters_one_shot>);
 static_assert(codecs::one_shot_transformer<counted_letters<sizing::exact>>);
 static_assert(codecs::one_shot_transformer<counted_letters<sizing::object_bound>>);
+static_assert(codecs::one_shot_transformer<counted_letters<sizing::static_bound>>);
 static_assert(codecs::one_shot_transformer<counted_letters<sizing::none>>);
 static_assert(codecs::one_shot_transformer<refusing_letters>);
 // The object's bound is not a static one: buffered's heap form sizes such a transformer by
 // doubling (review note (a) of Task 8).
 static_assert(!codecs::detail::has_max_output_size<counted_letters<sizing::object_bound>>);
+static_assert(codecs::detail::has_max_output_size<counted_letters<sizing::static_bound>>);
 
 /** `count` bytes, each its index times 37 plus 1. */
 std::vector<std::uint8_t> bytes_of(std::size_t count) {
@@ -390,6 +400,12 @@ void heap_growth() {
     }
     {
         std::size_t calls = 0;
+        auto adapter = codecs::buffered(counted_letters<sizing::static_bound>{.calls = &calls});
+        BOOST_TEST_EQ(stream(adapter, input, 9, 1024), expected);
+        BOOST_TEST_EQ(calls, 1U);
+    }
+    {
+        std::size_t calls = 0;
         auto adapter = codecs::buffered(counted_letters<sizing::object_bound>{.calls = &calls});
         BOOST_TEST_EQ(stream(adapter, input, 9, 1024), expected);
         BOOST_TEST_GT(calls, 1U);
@@ -404,6 +420,63 @@ void heap_growth() {
         auto adapter = codecs::buffered(counted_letters<sizing::none>{.calls = &calls});
         BOOST_TEST_EQ(stream(adapter, input, 9, 1024), expected);
         BOOST_TEST_GT(calls, 1U);
+    }
+}
+
+/** Runs `body` and checks that it allocated nothing, through operator new or the C library. */
+template <class Body>
+void expect_no_allocation(char const* what, Body body) {
+    std::size_t const before = test::allocations();
+    body();
+    std::size_t const after = test::allocations();
+    if (after != before) {
+        std::printf("allocated: %s\n", what);
+    }
+    BOOST_TEST_EQ(after - before, 0U);
+}
+
+/**
+ The heap form's limits (Review Focus 2): an output wanted past what the allocator holds is
+ input_too_long at flush, with nothing allocated for it, and a doubling that reaches the most the
+ allocator holds tries that most before giving up.
+*/
+void heap_limits() {
+    std::array<std::uint8_t, 5> const input{1, 2, 3, 4, 5};
+    std::array<std::uint8_t, 8> output{};
+    {
+        // A static bound saturated past 4 input elements: wanted exceeds max_size().
+        auto adapter = codecs::buffered(test::saturated_bound<4>{});
+        BOOST_TEST(is_step(adapter.send(input), 5, codecs::flow::needs_input));
+        expect_no_allocation("a flush past max_size", [&] {
+            BOOST_TEST(is_error(adapter.flush(), codecs::error::input_too_long));
+            BOOST_TEST(is_error(adapter.receive(output), codecs::error::input_too_long));
+        });
+        // Within the bound the same transformer converts.
+        adapter.reset();
+        BOOST_TEST(is_step(adapter.send(std::span{input}.first(4)), 4, codecs::flow::needs_input));
+        BOOST_TEST(is_flow(adapter.flush(), codecs::flow::output_pending));
+        BOOST_TEST(is_step(adapter.receive(output), 4, codecs::flow::finished));
+    }
+    // An allocator that holds 10 elements, a transformer with no bound that writes `Need` bytes:
+    // doubling goes 1, 2, 4, 8 and is then clamped to the 10 that fit.
+    using ten = test::limited_allocator<std::uint8_t, 10>;
+    {
+        auto adapter = codecs::buffered(test::needs_bytes<9>{}, ten{});
+        BOOST_TEST(is_step(adapter.send(std::span{input}.first(1)), 1, codecs::flow::needs_input));
+        std::array<std::uint8_t, 16> wide{};
+        BOOST_TEST(is_flow(adapter.flush(), codecs::flow::output_pending));
+        BOOST_TEST(is_step(adapter.receive(wide), 9, codecs::flow::finished));
+    }
+    {
+        auto adapter = codecs::buffered(test::needs_bytes<10>{}, ten{});
+        BOOST_TEST(is_step(adapter.send(std::span{input}.first(1)), 1, codecs::flow::needs_input));
+        BOOST_TEST(is_flow(adapter.flush(), codecs::flow::output_pending));
+    }
+    {
+        auto adapter = codecs::buffered(test::needs_bytes<11>{}, ten{});
+        BOOST_TEST(is_step(adapter.send(std::span{input}.first(1)), 1, codecs::flow::needs_input));
+        BOOST_TEST(is_error(adapter.flush(), codecs::error::input_too_long));
+        BOOST_TEST(is_error(adapter.receive(output), codecs::error::input_too_long));
     }
 }
 
@@ -465,6 +538,7 @@ int main() {
     transformer_error();
     heap_form();
     heap_growth();
+    heap_limits();
     moved_from();
     return boost::report_errors();
 }

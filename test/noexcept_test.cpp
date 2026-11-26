@@ -17,6 +17,7 @@
 #include <webcpp/secure/secret.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <memory_resource>
@@ -340,9 +341,19 @@ static_assert(noexcept(std::declval<bytes_in_place&>().reset()));
 static_assert(noexcept(std::declval<bytes_in_place&>().completed_items()));
 
 using bytes_on_heap = codecs::each<test::frame_to_bytes>;
-static_assert(!noexcept(codecs::each(test::frame_to_bytes{})));
-static_assert(!std::is_nothrow_constructible_v<bytes_on_heap, test::frame_to_bytes>);
+// Construction only copies the allocator: it allocates nothing, so it is noexcept; a copy
+// allocates.
+static_assert(noexcept(codecs::each(test::frame_to_bytes{})));
+static_assert(std::is_nothrow_constructible_v<bytes_on_heap, test::frame_to_bytes>);
 static_assert(std::is_nothrow_move_constructible_v<bytes_on_heap>);
+static_assert(std::is_nothrow_move_assignable_v<bytes_on_heap>);
+static_assert(!std::is_nothrow_copy_constructible_v<bytes_on_heap>);
+// A move assignment that may allocate (an allocator that does not propagate) is not noexcept.
+using bytes_on_pmr =
+    codecs::each<test::frame_to_bytes, std::pmr::polymorphic_allocator<std::uint8_t>>;
+static_assert(std::is_nothrow_constructible_v<bytes_on_pmr, test::frame_to_bytes,
+                                              std::pmr::polymorphic_allocator<std::uint8_t>>);
+static_assert(!std::is_nothrow_move_assignable_v<bytes_on_pmr>);
 static_assert(noexcept(std::declval<bytes_on_heap&>().send(std::span<test::frame const>{})));
 static_assert(!noexcept(std::declval<bytes_on_heap&>().receive(std::span<std::uint8_t>{})));
 static_assert(noexcept(std::declval<bytes_on_heap&>().flush()));
@@ -361,9 +372,13 @@ static_assert(noexcept(std::declval<images_in_place&>().reset()));
 
 using images_on_heap =
     codecs::buffered<test::frame_to_image, std::pmr::polymorphic_allocator<test::frame>>;
-static_assert(!noexcept(codecs::buffered(test::frame_to_image{})));
-static_assert(!std::is_nothrow_constructible_v<images_on_heap, test::frame_to_image,
-                                               std::pmr::polymorphic_allocator<test::frame>>);
+static_assert(noexcept(codecs::buffered(test::frame_to_image{})));
+static_assert(std::is_nothrow_constructible_v<images_on_heap, test::frame_to_image,
+                                              std::pmr::polymorphic_allocator<test::frame>>);
+static_assert(std::is_nothrow_move_constructible_v<images_on_heap>);
+static_assert(!std::is_nothrow_move_assignable_v<images_on_heap>);
+static_assert(std::is_nothrow_move_assignable_v<codecs::buffered<test::frame_to_image>>);
+static_assert(!std::is_nothrow_copy_constructible_v<images_on_heap>);
 static_assert(!noexcept(std::declval<images_on_heap&>().send(std::span<test::frame const>{})));
 static_assert(noexcept(std::declval<images_on_heap&>().receive(std::span<test::image>{})));
 static_assert(!noexcept(std::declval<images_on_heap&>().flush()));
@@ -398,5 +413,40 @@ using throwing_buffered = codecs::buffered<throwing_frame_to_image, codecs::capa
 static_assert(noexcept(std::declval<throwing_buffered&>().send(std::span<test::frame const>{})));
 static_assert(noexcept(std::declval<throwing_buffered&>().receive(std::span<test::image>{})));
 static_assert(!noexcept(std::declval<throwing_buffered&>().flush()));
+
+/** An element whose default construction may throw. */
+struct careful_element {
+    /** May throw, as far as the type says. */
+    careful_element() noexcept(false) {}
+};
+
+/** Copies elements one for one. */
+struct careful_copy {
+    /** The elements read. */
+    using input_type = careful_element;
+    /** The elements written. */
+    using output_type = careful_element;
+
+    /** One element for one. */
+    static constexpr std::size_t max_output_size(std::size_t input_size) noexcept {
+        return input_size;
+    }
+
+    /** Writes nothing: only the types count here. */
+    static codecs::result<std::size_t> transform(std::span<careful_element const> /*input*/,
+                                                 std::span<careful_element> /*output*/) noexcept {
+        return std::size_t{0};
+    }
+};
+
+// The storage in place value-initialises arrays of the elements, so that its construction is
+// noexcept when their default construction is, and not otherwise; an allocator's is, whatever they
+// are.
+static_assert(!std::is_nothrow_constructible_v<codecs::each<careful_copy, codecs::capacity_t<2>>,
+                                               careful_copy>);
+static_assert(!std::is_nothrow_constructible_v<
+              codecs::buffered<careful_copy, codecs::capacity_t<2>>, careful_copy>);
+static_assert(std::is_nothrow_constructible_v<codecs::each<careful_copy>, careful_copy>);
+static_assert(std::is_nothrow_constructible_v<codecs::buffered<careful_copy>, careful_copy>);
 
 }  // namespace

@@ -134,119 +134,10 @@ using byte_echo = echo<std::uint8_t, std::numeric_limits<std::size_t>::max()>;
 /** Every character it is sent, taking two a send. */
 using two_at_a_time = echo<char, 2>;
 
-/**
- Echoes the characters it is sent and refuses `!`: a `receive` whose next character is `!` reports
- `invalid_character` and writes nothing, a fault met in the middle of the stream, as a decoder of
- other data may meet one in a packet; every call returns it until `reset`.
-*/
-class refusing {
-public:
-    /** The characters read. */
-    using input_type = char;
-    /** The characters written. */
-    using output_type = char;
-
-    /** A refusing transformer in `needs_input`. */
-    refusing() noexcept = default;
-    /** Copies are not needed. */
-    refusing(refusing const&) = delete;
-    /** Copies are not needed. */
-    refusing& operator=(refusing const&) = delete;
-
-    /** Takes `other`'s state and leaves `other` as `reset` does. */
-    refusing(refusing&& other) noexcept
-        : borrowed_(other.borrowed_),
-          position_(other.position_),
-          flushed_(other.flushed_),
-          failed_(other.failed_) {
-        other.reset();
-    }
-
-    /** Takes `other`'s state and leaves `other` as `reset` does. */
-    refusing& operator=(refusing&& other) noexcept {
-        if (this != &other) {
-            borrowed_ = other.borrowed_;
-            position_ = other.position_;
-            flushed_ = other.flushed_;
-            failed_ = other.failed_;
-            other.reset();
-        }
-        return *this;
-    }
-
-    ~refusing() = default;
-
-    /** Borrows all of `input` in `needs_input`. */
-    codecs::result<codecs::step> send(std::span<char const> input) noexcept {
-        if (failed_) {
-            return codecs::error::invalid_character;
-        }
-        if (state() != codecs::flow::needs_input) {
-            return codecs::step{.count = 0, .flow = state()};
-        }
-        borrowed_ = input;
-        position_ = 0;
-        return codecs::step{.count = input.size(), .flow = state()};
-    }
-
-    /** Writes the borrowed characters up to a `!`, or refuses the `!` that comes next. */
-    codecs::result<codecs::step> receive(std::span<char> output) noexcept {
-        if (failed_ || (position_ < borrowed_.size() && borrowed_[position_] == '!')) {
-            failed_ = true;
-            return codecs::error::invalid_character;
-        }
-        std::size_t written = 0;
-        while (position_ < borrowed_.size() && written < output.size() &&
-               borrowed_[position_] != '!') {
-            output[written++] = borrowed_[position_++];
-        }
-        if (position_ == borrowed_.size()) {
-            borrowed_ = {};
-            position_ = 0;
-        }
-        return codecs::step{.count = written, .flow = state()};
-    }
-
-    /** Ends the input. */
-    codecs::result<codecs::flow> flush() noexcept {
-        if (failed_) {
-            return codecs::error::invalid_character;
-        }
-        flushed_ = true;
-        return state();
-    }
-
-    /** Back to `needs_input`, the error forgotten. */
-    void reset() noexcept {
-        borrowed_ = {};
-        position_ = 0;
-        flushed_ = false;
-        failed_ = false;
-    }
-
-private:
-    /** The state the next call sees. */
-    [[nodiscard]] codecs::flow state() const noexcept {
-        if (position_ < borrowed_.size()) {
-            return codecs::flow::output_pending;
-        }
-        return flushed_ ? codecs::flow::finished : codecs::flow::needs_input;
-    }
-
-    /** The input `send` accepted. */
-    std::span<char const> borrowed_;
-    /** The next borrowed character to read. */
-    std::size_t position_ = 0;
-    /** Whether `flush` ended the input. */
-    bool flushed_ = false;
-    /** Whether a `!` was refused. */
-    bool failed_ = false;
-};
-
 static_assert(codecs::stream_transformer<byte_echo>);
 static_assert(codecs::stream_transformer<two_at_a_time>);
 static_assert(codecs::stream_transformer<test::failing>);
-static_assert(codecs::stream_transformer<refusing>);
+static_assert(codecs::stream_transformer<test::refusing>);
 
 /** Every character of `text` written `times` times. */
 std::string repeated(std::string_view text, std::size_t times) {
@@ -521,7 +412,7 @@ void errors() {
 */
 void first_part_error_while_refilling() {
     std::array<char, 64> output{};
-    auto piped = codecs::pipe(refusing{}, test::doubler{}, codecs::capacity<2>);
+    auto piped = codecs::pipe(test::refusing{}, test::doubler{}, codecs::capacity<2>);
     BOOST_TEST(is_step(piped.send(std::string_view{"ab!c"}), 4, codecs::flow::output_pending));
     output.fill('-');
     BOOST_TEST(is_step(piped.receive(output), 4, codecs::flow::output_pending));
@@ -600,7 +491,7 @@ void moved_from() {
         // A pipe that has reported an error while its second part borrows the intermediate may
         // be moved: it never calls that part again before reset. The moved-to pipe keeps the
         // error; the moved-from one starts again.
-        auto piped = codecs::pipe(test::doubler{}, refusing{});
+        auto piped = codecs::pipe(test::doubler{}, test::refusing{});
         std::array<char, 64> output{};
         BOOST_TEST(is_step(piped.send(std::string_view{"a!"}), 2, codecs::flow::output_pending));
         BOOST_TEST(

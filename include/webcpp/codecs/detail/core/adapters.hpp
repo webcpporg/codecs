@@ -94,7 +94,8 @@ class in_place_output {
 public:
     /** An output for the capacity in place `capacity_t<N>`. */
     template <std::size_t N>
-    explicit in_place_output(capacity_t<N> /*capacity*/) noexcept {}
+    explicit in_place_output(capacity_t<N> /*capacity*/) noexcept(
+        std::is_nothrow_default_constructible_v<Element>) {}
 
     /**
      Transforms `input` into the output.
@@ -131,7 +132,8 @@ class heap_output {
 
 public:
     /** An empty output that allocates from `allocator`. */
-    explicit heap_output(Allocator const& allocator) : elements_(element_allocator(allocator)) {}
+    explicit heap_output(Allocator const& allocator) noexcept
+        : elements_(element_allocator(allocator)) {}
 
     /**
      Transforms `input` into the output, growing it as the class says.
@@ -144,10 +146,11 @@ public:
     template <class T>
     [[nodiscard]] result<std::size_t> transform(T& transformer,
                                                 std::span<typename T::input_type const> input) {
+        std::size_t const largest = elements_.max_size();
         std::size_t wanted = first_output_size(transformer, input);
         for (;;) {
             if (elements_.size() < wanted) {
-                if (wanted > elements_.max_size()) {
+                if (wanted > largest) {
                     return error::input_too_long;
                 }
                 elements_.resize(wanted);
@@ -157,11 +160,12 @@ public:
                 return written;
             }
             std::size_t const held = elements_.size();
-            wanted = held == 0 ? 1 : saturating_multiply(held, 2);
-            if (wanted == held) {
-                // Saturated: there is no larger output to try.
+            if (held >= largest) {
+                // The largest output the allocator holds was too small: there is none to try.
                 return error::input_too_long;
             }
+            // Doubling, an output between half of the largest and the largest tried at the largest.
+            wanted = held == 0 ? 1 : std::min(saturating_multiply(held, 2), largest);
         }
     }
 
@@ -183,7 +187,8 @@ template <class Element, std::size_t Capacity>
 class in_place_input {
 public:
     /** An empty input for the capacity in place `capacity_t<Capacity>`. */
-    explicit in_place_input(capacity_t<Capacity> /*capacity*/) noexcept {}
+    explicit in_place_input(capacity_t<Capacity> /*capacity*/) noexcept(
+        std::is_nothrow_default_constructible_v<Element>) {}
 
     /**
      Appends `input`, or records that the input is past the capacity and keeps nothing more.
@@ -274,7 +279,8 @@ class heap_input {
 
 public:
     /** An empty input that allocates from `allocator`. */
-    explicit heap_input(Allocator const& allocator) : elements_(element_allocator(allocator)) {}
+    explicit heap_input(Allocator const& allocator) noexcept
+        : elements_(element_allocator(allocator)) {}
 
     /**
      Appends `input`, or records that the input is past what the allocator can hold and keeps
@@ -400,13 +406,16 @@ struct buffered_storage<T, capacity_t<N>> {
  needs: to `T`'s exact `output_size(input)` when it states one, else to its static
  `max_output_size(1)`, else by doubling while `transform` reports `output_too_small`. A bound of
  the object's own (a non-static `max_output_size`, as a configured format's may be) is not read,
- and such a `T` is sized by doubling. `reset` keeps that memory. Construction and `receive` may
- then allocate and are not `noexcept`, and an allocator's exception propagates: a `receive` that
- throws leaves the item pending, and the stream valid and resettable.
+ and such a `T` is sized by doubling, up to the most the allocator holds. `reset` keeps that
+ memory. Construction allocates nothing; `receive` may allocate and is not `noexcept`, and an
+ allocator's exception propagates: a `receive` that throws leaves the item pending, and the stream
+ valid and resettable.
 
  It is constant time when `T` is. A move takes the item, its output and the state, and leaves the
  moved-from `each` in the state `reset` leaves, so that it converts a new input from the start;
- the item stays the caller's, and a move never carries a borrow away from it.
+ the item stays the caller's, and a move never carries a borrow away from it. The moved-from
+ stream still calls its `T`, which the move left as `T`'s own move leaves it, so it converts anew
+ only when a moved-from `T` still transforms (a requirement of @ref one_shot_transformer).
 
  @tparam T The one-shot transformer.
  @tparam Storage `codecs::capacity_t<N>`, the storage in place, or an allocator.
@@ -419,9 +428,10 @@ class each {
     /** One item's output. */
     using output_storage = detail::each_storage<T, Storage>::output;
 
-    /** Whether construction cannot throw. */
+    /** Whether making the storage from `Storage` cannot throw: an allocator is only copied. */
     static constexpr bool nothrow_construction =
-        in_place && std::is_nothrow_move_constructible_v<T>;
+        std::is_nothrow_move_constructible_v<T> &&
+        std::is_nothrow_constructible_v<output_storage, Storage const&>;
 
     /** Whether `receive` cannot throw. */
     static constexpr bool nothrow_receive =
@@ -442,7 +452,8 @@ public:
 
      @param transformer The one-shot transformer.
     */
-    explicit each(T transformer) noexcept(nothrow_construction)
+    explicit each(T transformer) noexcept(nothrow_construction &&
+                                          std::is_nothrow_default_constructible_v<Storage>)
         : each(std::move(transformer), Storage{}) {}
 
     /**
@@ -715,13 +726,16 @@ each(T, Allocator) -> each<T, Allocator>;
  is sized at `flush` by `T`'s exact `output_size(input)` when it states one, else by its static
  `max_output_size`, else by doubling while `transform` reports `output_too_small`. A bound of the
  object's own (a non-static `max_output_size`, as a configured format's may be) is not read, and
- such a `T` is sized by doubling. `reset` keeps that memory. Construction, `send` and `flush` may
- then allocate and are not `noexcept`, and an allocator's exception propagates: a `send` that throws
- accepts nothing and leaves the stream as it was, and a `flush` that throws leaves it as it was
- before the flush, valid and resettable. `receive` allocates nothing in either form.
+ such a `T` is sized by doubling, up to the most the allocator holds. `reset` keeps that memory.
+ Construction allocates nothing; `send` and `flush` may allocate and are not `noexcept`, and an
+ allocator's exception propagates: a `send` that throws accepts nothing and leaves the stream as it
+ was, and a `flush` that throws leaves it as it was before the flush, valid and resettable.
+ `receive` allocates nothing in either form.
 
  It is constant time when `T` is. A move takes the input, the output and the state, and leaves the
- moved-from `buffered` in the state `reset` leaves, so that it converts a new input from the start.
+ moved-from `buffered` in the state `reset` leaves, so that it converts a new input from the start,
+ provided that a moved-from `T` still transforms (a requirement of @ref one_shot_transformer): it
+ keeps calling the `T` the move left it.
 
  @tparam T The one-shot transformer.
  @tparam Storage `codecs::capacity_t<N>`, the storage in place, or an allocator.
@@ -736,9 +750,11 @@ class buffered {
     /** The output of the whole input. */
     using output_storage = detail::buffered_storage<T, Storage>::output;
 
-    /** Whether construction cannot throw. */
+    /** Whether making the storage from `Storage` cannot throw: an allocator is only copied. */
     static constexpr bool nothrow_construction =
-        in_place && std::is_nothrow_move_constructible_v<T>;
+        std::is_nothrow_move_constructible_v<T> &&
+        std::is_nothrow_constructible_v<input_storage, Storage const&> &&
+        std::is_nothrow_constructible_v<output_storage, Storage const&>;
 
     /** Whether `send` cannot throw. */
     static constexpr bool nothrow_send =
@@ -765,7 +781,8 @@ public:
 
      @param transformer The one-shot transformer.
     */
-    explicit buffered(T transformer) noexcept(nothrow_construction)
+    explicit buffered(T transformer) noexcept(nothrow_construction &&
+                                              std::is_nothrow_default_constructible_v<Storage>)
         : buffered(std::move(transformer), Storage{}) {}
 
     /**
