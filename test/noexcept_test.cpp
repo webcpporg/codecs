@@ -414,8 +414,15 @@ static_assert(noexcept(std::declval<throwing_buffered&>().send(std::span<test::f
 static_assert(noexcept(std::declval<throwing_buffered&>().receive(std::span<test::image>{})));
 static_assert(!noexcept(std::declval<throwing_buffered&>().flush()));
 
-/** An element whose default construction may throw. */
+/**
+ An element whose default construction may throw. Its member's initializer makes the constructor
+ non-trivial, so that value-initialization calls it: gcc reads the value-initialization of a
+ trivial constructor declared `noexcept(false)` as calling none, and so as `noexcept`.
+*/
 struct careful_element {
+    /** A value, whose initializer makes the default constructor non-trivial. */
+    int value = 0;
+
     /** May throw, as far as the type says. */
     careful_element() noexcept(false) = default;
 };
