@@ -1,0 +1,188 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+// The forms of codecs that allocate nothing leave the count where it was: every call is made
+// under support/counting.hpp's replacement of every form of operator new (and the C library's
+// allocator where a program can count it). A control first calls each form of operator new once
+// and checks that each is counted, so a zero is not a replacement that never ran. Later tasks
+// add their rows.
+
+#include "support/counting.hpp"
+
+#include "support/letters.hpp"
+
+#include <webcpp/codecs.hpp>
+
+#include <boost/core/lightweight_test.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <new>
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+namespace codecs = webcpp::codecs;
+namespace counting = webcpp::codecs::test;
+namespace test = webcpp::codecs::test;
+
+constexpr std::size_t big = 64;
+constexpr std::align_val_t aligned{big};
+
+/** Runs `body` and checks that it moved neither counter. */
+template <class Body>
+void expect_no_allocation(char const* what, Body body) {
+    std::size_t const new_before = counting::counted_new.load();
+    std::size_t const c_before = counting::counted_c.load();
+    body();
+    std::size_t const new_after = counting::counted_new.load();
+    std::size_t const c_after = counting::counted_c.load();
+    if (new_after != new_before || c_after != c_before) {
+        std::printf("allocated: %s\n", what);
+    }
+    BOOST_TEST_EQ(new_after - new_before, 0U);
+    BOOST_TEST_EQ(c_after - c_before, 0U);
+}
+
+/** Runs `body`, one allocation of operator new's form, and checks that the counter saw it. */
+template <class Body>
+void expect_counted(char const* form, Body body) {
+    std::size_t const before = counting::counted_new.load();
+    body();
+    std::size_t const counted = counting::counted_new.load() - before;
+    if (counted != 1) {
+        std::printf("not counted once: %s\n", form);
+    }
+    BOOST_TEST_EQ(counted, 1U);
+}
+
+/** Every form of operator new moves the counter: the control of the zeros below. */
+void control_counts_every_form() {
+    expect_counted("new", [] {
+        void* volatile block = ::operator new(24);
+        ::operator delete(block);
+    });
+    expect_counted("new[]", [] {
+        void* volatile block = ::operator new[](24);
+        ::operator delete[](block);
+    });
+    expect_counted("sized delete", [] {
+        void* volatile block = ::operator new(24);
+        ::operator delete(block, std::size_t{24});
+    });
+    expect_counted("sized delete[]", [] {
+        void* volatile block = ::operator new[](24);
+        ::operator delete[](block, std::size_t{24});
+    });
+    expect_counted("nothrow new", [] {
+        void* volatile block = ::operator new(24, std::nothrow);
+        BOOST_TEST(block != nullptr);
+        ::operator delete(block, std::nothrow);
+    });
+    expect_counted("nothrow new[]", [] {
+        void* volatile block = ::operator new[](24, std::nothrow);
+        BOOST_TEST(block != nullptr);
+        ::operator delete[](block, std::nothrow);
+    });
+    expect_counted("aligned new", [] {
+        void* volatile block = ::operator new(24, aligned);
+        ::operator delete(block, aligned);
+    });
+    expect_counted("aligned new[]", [] {
+        void* volatile block = ::operator new[](24, aligned);
+        ::operator delete[](block, aligned);
+    });
+    expect_counted("aligned nothrow new", [] {
+        void* volatile block = ::operator new(24, aligned, std::nothrow);
+        BOOST_TEST(block != nullptr);
+        ::operator delete(block, aligned, std::nothrow);
+    });
+    expect_counted("aligned nothrow new[]", [] {
+        void* volatile block = ::operator new[](24, aligned, std::nothrow);
+        BOOST_TEST(block != nullptr);
+        ::operator delete[](block, aligned, std::nothrow);
+    });
+    // The standard allocator's storage, which every container takes: not a container's own, since
+    // MSVC's debug library (_ITERATOR_DEBUG_LEVEL 1 or 2) also allocates a proxy per container.
+    expect_counted("std::allocator's storage", [] {
+        std::allocator<std::uint8_t> allocator;
+        std::uint8_t* volatile block = allocator.allocate(16);
+        BOOST_TEST(block != nullptr);
+        allocator.deallocate(block, 16);
+    });
+    expect_counted("new int[]", [] {
+        int const* volatile block = new int[4];
+        delete[] block;
+    });
+}
+
+/** The sizes and the buffer forms (Task 2): each call of sizes_test, on every path. */
+void check_buffer_forms() {
+    std::array<std::uint8_t, 2> const input{0x01, 0xff};
+    std::array<std::uint8_t, 32> const wide_input{};
+    std::vector<std::uint8_t> const heap_input(3);  // built before the window
+    std::array<char, 64> output{};
+    std::array<std::uint8_t, 32> decoded{};
+    std::size_t volatile sink = 0;
+    bool volatile verdict = false;
+    expect_no_allocation("encoded_size", [&] {
+        sink = codecs::encoded_size(test::letters, input);
+        sink = codecs::encoded_size(test::letters, heap_input);
+    });
+    expect_no_allocation("max_decoded_size", [&] {
+        sink = codecs::max_decoded_size(test::letters, std::string_view{"abpp"});
+        sink = codecs::max_decoded_size(test::letters, "abpp");
+    });
+    expect_no_allocation("encode into a buffer", [&] {
+        verdict = codecs::encode(test::letters, input, output).has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("decode into a buffer", [&] {
+        verdict = codecs::decode(test::letters, std::string_view{"abpp"}, decoded).has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("encode into a short buffer", [&] {
+        verdict = codecs::encode(test::letters, wide_input, std::span<char>{output}.first(63))
+                      .has_value();
+    });
+    BOOST_TEST(!verdict);
+    expect_no_allocation("decode into a short buffer", [&] {
+        verdict = codecs::decode(test::letters, std::string_view{"abab"},
+                                 std::span<std::uint8_t>{decoded}.first(1))
+                      .has_value();
+    });
+    BOOST_TEST(!verdict);
+    expect_no_allocation("decode of a refused text", [&] {
+        verdict = codecs::decode(test::letters, std::string_view{"abq"}, decoded).has_value();
+    });
+    BOOST_TEST(!verdict);
+    expect_no_allocation("empty inputs", [&] {
+        verdict = codecs::encode(test::letters, std::span<std::uint8_t const>{}, std::span<char>{})
+                      .has_value() &&
+                  codecs::decode(test::letters, std::string_view{}, std::span<std::uint8_t>{})
+                      .has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("input_size_fault", [&] {
+        verdict = codecs::detail::input_size_fault(test::letters, SIZE_MAX).has_value();
+    });
+    BOOST_TEST(verdict);
+    static_cast<void>(sink);
+}
+
+}  // namespace
+
+int main() {
+    std::printf("c_allocations_counted=%d\n", counting::c_allocations_counted ? 1 : 0);
+    control_counts_every_form();
+    check_buffer_forms();
+    return boost::report_errors();
+}

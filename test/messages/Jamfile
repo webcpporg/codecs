@@ -1,0 +1,15 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+# Each message test in a directory of its own (secure's form): a directory's
+# Jamfile gives its case the requirements that raise the message, and nothing
+# else. Each case is a clang message test on native, wasip2 and wasip3, and a
+# compile-fail test of the same source, <name>_refused, where the message test
+# is not built (gcc and MSVC natively, and Emscripten), so that every compiler
+# sees the build stop.
+
+build-project forgotten_header ;
+build-project refused_size ;

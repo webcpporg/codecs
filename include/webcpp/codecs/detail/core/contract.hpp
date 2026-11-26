@@ -1,0 +1,346 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+/**
+ The format contract of webcpp::codecs: the two specialization points `codec` and `value_codec`,
+ the concepts that say which pairs convert, the inputs the core reads, and the refusal of a pair
+ that does not convert.
+*/
+#ifndef WEBCPP_CODECS_DETAIL_CORE_CONTRACT_HPP
+#define WEBCPP_CODECS_DETAIL_CORE_CONTRACT_HPP
+
+#include <webcpp/codecs/config.hpp>
+
+#include <webcpp/codecs/detail/core/error.hpp>
+
+#include <algorithm>
+#include <array>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+
+namespace webcpp::codecs {
+
+/**
+ The conversion of a format between bytes and text: declared by the core, never defined, and
+ specialized by each format's header for its format's type.
+
+ A specialization has six functions and one constant, every function `noexcept`, and every
+ public operation of codecs is written over them alone:
+
+ @code
+ template <> struct codec<formats::hex_t> {
+     // Whether encode and decode run in a time that does not depend on the data.
+     static constexpr bool constant_time = true;
+     // A bound on the text of input_size bytes, over every option of the format,
+     // SIZE_MAX when it does not fit in std::size_t.
+     static constexpr std::size_t max_encoded_size(std::size_t input_size) noexcept;
+     // A bound on the bytes of text_size characters, SIZE_MAX when it does not fit.
+     static constexpr std::size_t max_decoded_size(std::size_t text_size) noexcept;
+     // The exact size of the text the format writes for input.
+     static constexpr std::size_t encoded_size(formats::hex_t const& format,
+                                               std::span<std::uint8_t const> input) noexcept;
+     // The exact size of the bytes text decodes to, the whole text checked.
+     static result<std::size_t> decoded_size(formats::hex_t const& format,
+                                             std::string_view text) noexcept;
+     static result<std::size_t> encode(formats::hex_t const& format,
+                                       std::span<std::uint8_t const> input,
+                                       std::span<char> output) noexcept;
+     static result<std::size_t> decode(formats::hex_t const& format, std::string_view text,
+                                       std::span<std::uint8_t> output) noexcept;
+ };
+ @endcode
+
+ The bounds saturate at `SIZE_MAX`, which means "does not fit": an input whose bound saturates is
+ refused with @ref error::input_too_long before it is read. When a data error is found, the one
+ with the lowest value of @ref error is reported.
+
+ @tparam Format The format's type.
+*/
+template <class Format>
+struct codec;
+
+/**
+ The conversion of a format between a typed value and its encoding: declared by the core, never
+ defined, and specialized by the library that owns the format or the type, in the header that
+ defines the pair.
+
+ A specialization states the kind of its encoding and has the functions of the directions it
+ converts, encoding only, decoding only, or both:
+
+ @code
+ template <> struct value_codec<crypto::formats::pkcs8_t, crypto::curves::p256::keypair> {
+     static constexpr codecs::output_kind output = codecs::output_kind::bytes;
+     static constexpr bool secret = true;                  // optional; false when absent
+     static constexpr std::size_t max_encoded_size = 138;  // optional; a fixed result when present
+     static std::size_t encoded_size(Format const& format, Value const& value) noexcept;
+     static result<std::size_t> encode(Format const& format, Value const& value,
+                                       std::span<std::uint8_t> output) noexcept;
+     static result<Value> decode(Format const& format,
+                                 std::span<std::uint8_t const> input) noexcept;
+ };
+ @endcode
+
+ A value codec whose `output` is @ref output_kind::text writes a `std::span<char>` and reads a
+ `std::string_view`. The errors it returns, of any category, reach the caller unchanged.
+
+ @tparam Format The format's type.
+ @tparam Value The value's type.
+*/
+template <class Format, class Value>
+struct value_codec;
+
+/** What a value codec's encoding is made of. */
+enum class output_kind : unsigned char {
+    /** Bytes: the encoding is written to a `std::span<std::uint8_t>`. */
+    bytes = 1,
+    /** Text: the encoding is written to a `std::span<char>`. */
+    text = 2,
+};
+
+/**
+ A format: a copyable type with a constant `name` that converts to `std::string_view`, passed by
+ value as the first argument of every operation.
+
+ @tparam F The type to check.
+*/
+template <class F>
+concept format = std::copyable<F> && requires {
+    { F::name } -> std::convertible_to<std::string_view>;
+};
+
+namespace detail {
+
+/** An element type of one byte: `std::uint8_t`, `unsigned char`, `char` or `std::byte`. */
+template <class T>
+concept byte_element =
+    std::same_as<std::remove_cv_t<T>, std::uint8_t> ||
+    std::same_as<std::remove_cv_t<T>, unsigned char> || std::same_as<std::remove_cv_t<T>, char> ||
+    std::same_as<std::remove_cv_t<T>, std::byte>;
+
+/** A contiguous sized range of byte elements. */
+template <class T>
+concept byte_range =
+    std::ranges::contiguous_range<T const&> && std::ranges::sized_range<T const&> &&
+    byte_element<std::ranges::range_value_t<T const&>>;
+
+/** A type of a constant `size()` that converts to a span of that many bytes: `secure::secret`. */
+template <class T>
+concept static_byte_view = requires { typename std::integral_constant<std::size_t, T::size()>; } &&
+                           std::convertible_to<T const&, std::span<std::uint8_t const, T::size()>>;
+
+/**
+ A byte input: a contiguous sized range of `std::uint8_t`, `unsigned char`, `char` or `std::byte`
+ (a string literal is read as a `std::string_view`, B5), or a type with a static constexpr `size()`
+ that converts to `std::span<std::uint8_t const, size()>` (`secure::secret`).
+*/
+template <class T>
+concept byte_input = byte_range<std::remove_cvref_t<T>> || static_byte_view<std::remove_cvref_t<T>>;
+
+/** A text input: anything a `std::string_view` is made from. */
+template <class T>
+concept text_input = std::convertible_to<T const&, std::string_view>;
+
+/** The size of an input known at compile time, else `std::dynamic_extent`. */
+template <class T>
+struct static_input_size : std::integral_constant<std::size_t, std::dynamic_extent> {};
+
+/** A `std::array` of bytes: its size. */
+template <class Element, std::size_t N>
+    requires byte_element<Element>
+struct static_input_size<std::array<Element, N>> : std::integral_constant<std::size_t, N> {};
+
+/** An array of bytes other than `char`: its size; a `char` array is read as a text (B5). */
+template <class Element, std::size_t N>
+    requires(byte_element<Element> && !std::same_as<std::remove_cv_t<Element>, char>)
+struct static_input_size<Element[N]> : std::integral_constant<std::size_t, N> {};
+
+/** A span of bytes of a static extent: its extent. */
+template <class Element, std::size_t N>
+    requires(byte_element<Element> && N != std::dynamic_extent)
+struct static_input_size<std::span<Element, N>> : std::integral_constant<std::size_t, N> {};
+
+/** A type of a constant size that converts to a span of that many bytes: its size. */
+template <static_byte_view T>
+struct static_input_size<T> : std::integral_constant<std::size_t, T::size()> {};
+
+}  // namespace detail
+
+/**
+ The size of an input of type `T` when it is known at compile time, else `std::dynamic_extent`.
+
+ It is known for a `std::array` and a `std::span` of a static extent of byte elements, an array of
+ `std::uint8_t`, `unsigned char` or `std::byte`, and a type with a static constexpr `size()` that
+ converts to `std::span<std::uint8_t const, size()>`, as `secure::secret<N>` does. An array of
+ `char`, a string literal, is read as a `std::string_view` and its size is not static (B5).
+
+ @tparam T The input's type; a reference and `const` are ignored.
+*/
+template <class T>
+inline constexpr std::size_t static_input_size_v =
+    detail::static_input_size<std::remove_cvref_t<T>>::value;
+
+namespace detail {
+
+/** Whether `codec<F>` is specialized. */
+template <class F>
+concept has_codec = requires { sizeof(codec<F>); };
+
+/** Whether `T` is a byte result the core builds: a string, a vector or an array of bytes. */
+template <class T>
+struct byte_result_type : std::false_type {};
+
+/** A string of `char`, whatever its traits and allocator. */
+template <class Traits, class Allocator>
+struct byte_result_type<std::basic_string<char, Traits, Allocator>> : std::true_type {};
+
+/** A vector of `std::uint8_t`, whatever its allocator. */
+template <class Allocator>
+struct byte_result_type<std::vector<std::uint8_t, Allocator>> : std::true_type {};
+
+/** An array of `N` bytes, which a decode fills exactly. */
+template <std::size_t N>
+struct byte_result_type<std::array<std::uint8_t, N>> : std::true_type {};
+
+/** A byte result the core builds from a decode (D5); later parts add their own types. */
+template <class T>
+concept byte_result = byte_result_type<std::remove_cvref_t<T>>::value;
+
+/** The span a value codec of `Format` and `Value` encodes into, by its `output`. */
+template <class Format, class Value>
+using value_output_span =
+    std::conditional_t<value_codec<Format, Value>::output == output_kind::bytes,
+                       std::span<std::uint8_t>, std::span<char>>;
+
+/** The input a value codec of `Format` and `Value` decodes from, by its `output`. */
+template <class Format, class Value>
+using value_input_view =
+    std::conditional_t<value_codec<Format, Value>::output == output_kind::bytes,
+                       std::span<std::uint8_t const>, std::string_view>;
+
+/** Whether `value_codec<F, V>` is specialized with `output`, `encoded_size` and `encode`. */
+template <class V, class F>
+concept value_encodable =
+    requires { sizeof(value_codec<F, std::remove_cvref_t<V>>); } &&
+    requires(F const& format_value, std::remove_cvref_t<V> const& held_value,
+             value_output_span<F, std::remove_cvref_t<V>> output_span) {
+        {
+            value_codec<F, std::remove_cvref_t<V>>::encoded_size(format_value, held_value)
+        } -> std::same_as<std::size_t>;
+        {
+            value_codec<F, std::remove_cvref_t<V>>::encode(format_value, held_value, output_span)
+        } -> std::same_as<result<std::size_t>>;
+    };
+
+/** Whether `value_codec<F, V>` is specialized with `output` and `decode`. */
+template <class V, class F>
+concept value_decodable = requires {
+    sizeof(value_codec<F, std::remove_cvref_t<V>>);
+} && requires(F const& format_value, value_input_view<F, std::remove_cvref_t<V>> input_view) {
+    {
+        value_codec<F, std::remove_cvref_t<V>>::decode(format_value, input_view)
+    } -> std::same_as<result<std::remove_cvref_t<V>>>;
+};
+
+}  // namespace detail
+
+/**
+ Whether a value of type `V` encodes in the format `F`: `V` is a byte input and `codec<F>` is
+ specialized, or `value_codec<F, V>` is specialized with `encode` and `encoded_size`.
+
+ A byte input is a contiguous sized range of `std::uint8_t`, `unsigned char`, `char` or
+ `std::byte`, or a type with a static constexpr `size()` that converts to
+ `std::span<std::uint8_t const, size()>`, as `secure::secret<N>`.
+
+ @tparam V The value's type.
+ @tparam F The format's type.
+*/
+template <class V, class F>
+concept encodable =
+    format<F> && ((detail::byte_input<V> && detail::has_codec<F>) || detail::value_encodable<V, F>);
+
+/**
+ Whether a value of type `V` decodes from the format `F`: `V` is a byte result the core builds
+ (`std::string`, `std::vector<std::uint8_t>`, `std::array<std::uint8_t, N>`) and `codec<F>` is
+ specialized, or `value_codec<F, V>` is specialized with `decode`.
+
+ @tparam V The value's type.
+ @tparam F The format's type.
+*/
+template <class V, class F>
+concept decodable = format<F> && ((detail::byte_result<V> && detail::has_codec<F>) ||
+                                  detail::value_decodable<V, F>);
+
+namespace detail {
+
+/**
+ The requirement of a refusal: false for every pair, so that a refusal's static assertion, which
+ names it, prints the value's type and the format's type (ruling R2).
+*/
+template <class Value, class Format>
+inline constexpr bool converts = false;
+
+/**
+ Stops the build: the format `Format` does not convert the type `Value` in the direction of the
+ operation that calls this, which has found that the pair is not `encodable` or not `decodable`.
+*/
+template <class Value, class Format>
+constexpr void refuse() noexcept {
+    // Qualified, so that the compiler's message names the requirement as the core's.
+    static_assert(webcpp::codecs::detail::converts<Value, Format>,
+                  "webcpp::codecs: this format does not convert this type; include the format's "
+                  "header, or specialize webcpp::codecs::value_codec for the format and the type");
+}
+
+/**
+ The characters of a text input; an array of `char` is read up to its first zero and never past
+ its end, as a string literal is read as a `std::string_view` (B5).
+*/
+template <text_input Text>
+[[nodiscard]] constexpr std::string_view text_view(Text const& text) noexcept {
+    if constexpr (std::is_array_v<Text>) {
+        auto const characters_end = std::ranges::find(text, '\0');
+        return {std::ranges::data(text), static_cast<std::size_t>(std::ranges::distance(
+                                             std::ranges::begin(text), characters_end))};
+    } else {
+        return text;
+    }
+}
+
+/**
+ The bytes of a byte input; a text input among them (a `std::string`, a string literal) is read as
+ its `std::string_view`.
+*/
+template <byte_input Input>
+[[nodiscard]] constexpr std::span<std::uint8_t const> input_bytes(Input const& input) noexcept {
+    if constexpr (text_input<Input>) {
+        std::string_view const characters = text_view(input);
+        // A char is read through an unsigned char, which may alias any object.
+        return {reinterpret_cast<std::uint8_t const*>(characters.data()), characters.size()};
+    } else if constexpr (static_byte_view<Input>) {
+        return std::span<std::uint8_t const, Input::size()>{input};
+    } else if constexpr (std::same_as<std::remove_cv_t<std::ranges::range_value_t<Input const&>>,
+                                      std::uint8_t>) {
+        return {std::ranges::data(input), std::ranges::size(input)};
+    } else {
+        // A std::byte or a char is read through an unsigned char, which may alias any object.
+        return {reinterpret_cast<std::uint8_t const*>(std::ranges::data(input)),
+                std::ranges::size(input)};
+    }
+}
+
+}  // namespace detail
+
+}  // namespace webcpp::codecs
+
+#endif  // WEBCPP_CODECS_DETAIL_CORE_CONTRACT_HPP

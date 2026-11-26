@@ -1,0 +1,211 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+/**
+ The sizes of webcpp::codecs, the exact size of an encoding and the bound of a decoding, and the
+ buffer forms, which convert into the caller's buffer.
+*/
+#ifndef WEBCPP_CODECS_DETAIL_CORE_SIZES_HPP
+#define WEBCPP_CODECS_DETAIL_CORE_SIZES_HPP
+
+#include <webcpp/codecs/config.hpp>
+
+#include <webcpp/codecs/detail/core/contract.hpp>
+#include <webcpp/codecs/detail/core/error.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <span>
+#include <string_view>
+
+namespace webcpp::codecs {
+
+namespace detail {
+
+/** The sum of two sizes, or `SIZE_MAX` when it does not fit in `std::size_t`. */
+constexpr std::size_t saturating_add(std::size_t first_size, std::size_t second_size) noexcept {
+    constexpr std::size_t size_maximum = std::numeric_limits<std::size_t>::max();
+    return first_size > size_maximum - second_size ? size_maximum : first_size + second_size;
+}
+
+/** The product of two sizes, or `SIZE_MAX` when it does not fit in `std::size_t`. */
+constexpr std::size_t saturating_multiply(std::size_t first_size,
+                                          std::size_t second_size) noexcept {
+    constexpr std::size_t size_maximum = std::numeric_limits<std::size_t>::max();
+    if (first_size != 0 && second_size > size_maximum / first_size) {
+        return size_maximum;
+    }
+    return first_size * second_size;
+}
+
+/**
+ @ref error::input_too_long when the encoding of `input_size` bytes does not fit, its bound
+ saturated at `SIZE_MAX`; no error otherwise. Every form checks it before it reads the input.
+*/
+template <format F>
+    requires has_codec<F>
+[[nodiscard]] constexpr std::optional<error> input_size_fault(F const& /*format*/,
+                                                              std::size_t input_size) noexcept {
+    if (codec<F>::max_encoded_size(input_size) == std::numeric_limits<std::size_t>::max()) {
+        return error::input_too_long;
+    }
+    return std::nullopt;
+}
+
+/**
+ @ref error::input_too_long when the bytes of `text_size` characters do not fit, their bound
+ saturated at `SIZE_MAX`; no error otherwise. Every form checks it before it reads the text.
+*/
+template <format F>
+    requires has_codec<F>
+[[nodiscard]] constexpr std::optional<error> text_size_fault(F const& /*format*/,
+                                                             std::size_t text_size) noexcept {
+    if (codec<F>::max_decoded_size(text_size) == std::numeric_limits<std::size_t>::max()) {
+        return error::input_too_long;
+    }
+    return std::nullopt;
+}
+
+}  // namespace detail
+
+/**
+ The exact size of what `encode` writes for `input` in `format`: characters, or bytes for a value
+ codec of bytes.
+
+ It is a constant expression where the format and the input are, and the input's bytes are
+ `std::uint8_t` or `unsigned char` (or the input is a value of a value codec whose `encoded_size`
+ is `constexpr`). A value codec of `F` and `Input` is used when it encodes, else `codec<F>`.
+
+ A pair that is not @ref encodable stops the build with a message that the format does not
+ convert this type.
+
+ @tparam F The format's type.
+ @tparam Input The input's type: a byte input, or a value of a value codec.
+ @param format The format.
+ @param input The bytes, or the value, to encode.
+ @return The size, `SIZE_MAX` when it does not fit in `std::size_t`.
+*/
+template <format F, class Input>
+[[nodiscard]] constexpr std::size_t encoded_size(F const& format, Input const& input) noexcept {
+    if constexpr (detail::value_encodable<Input, F>) {
+        return value_codec<F, Input>::encoded_size(format, input);
+    } else if constexpr (detail::byte_input<Input> && detail::has_codec<F>) {
+        return codec<F>::encoded_size(format, detail::input_bytes(input));
+    } else {
+        detail::refuse<Input, F>();
+        return 0;
+    }
+}
+
+/**
+ A bound on the bytes `decode` writes for `text` in `format`, from the text's size alone.
+
+ It is a constant expression where the format and the text are. A format with no `codec`
+ specialization stops the build with a message that the format does not convert bytes.
+
+ @tparam F The format's type.
+ @tparam Text The text's type: anything a `std::string_view` is made from.
+ @param format The format.
+ @param text The text; a string literal is read up to its terminating zero.
+ @return The bound, `SIZE_MAX` when it does not fit in `std::size_t`.
+*/
+template <format F, detail::text_input Text>
+[[nodiscard]] constexpr std::size_t max_decoded_size([[maybe_unused]] F const& format,
+                                                     Text const& text) noexcept {
+    if constexpr (detail::has_codec<F>) {
+        return codec<F>::max_decoded_size(detail::text_view(text).size());
+    } else {
+        detail::refuse<std::span<std::uint8_t>, F>();
+        return 0;
+    }
+}
+
+/**
+ Encodes `input` in `format` into the caller's buffer, allocating nothing.
+
+ The checks come first, and on every error nothing is written: an input whose encoding does not
+ fit in `std::size_t` is @ref error::input_too_long, before it is read; an `output` shorter than
+ the exact size is @ref error::output_too_small. The text is then written at the start of
+ `output`, whose other characters are unchanged.
+
+ A format with no `codec` specialization stops the build with a message that the format does not
+ convert this type.
+
+ @tparam F The format's type.
+ @tparam Input The input's type: a contiguous sized range of `std::uint8_t`, `unsigned char`,
+ `char` or `std::byte` (a string literal is read without its terminating zero), or a type of a
+ constant `size()` that converts to a span of that many bytes, as `secure::secret<N>`.
+ @param format The format.
+ @param input The bytes to encode.
+ @param output The buffer the text is written to.
+ @return The number of characters written, or the error.
+*/
+template <format F, detail::byte_input Input>
+[[nodiscard]] result<std::size_t> encode(F const& format, Input const& input,
+                                         std::span<char> output) noexcept {
+    if constexpr (detail::has_codec<F>) {
+        std::span<std::uint8_t const> const input_view = detail::input_bytes(input);
+        if (auto const size_fault = detail::input_size_fault(format, input_view.size())) {
+            return *size_fault;
+        }
+        std::size_t const text_size = codec<F>::encoded_size(format, input_view);
+        if (output.size() < text_size) {
+            return error::output_too_small;
+        }
+        return codec<F>::encode(format, input_view, output.first(text_size));
+    } else {
+        detail::refuse<Input, F>();
+        return std::size_t{0};
+    }
+}
+
+/**
+ Decodes `text` in `format` into the caller's buffer, allocating nothing.
+
+ The checks come first, and on every error nothing is written: a text whose bytes do not fit in
+ `std::size_t` is @ref error::input_too_long, before it is read; then the whole text is checked,
+ and its data error with the lowest value of @ref error is returned; then an `output` shorter
+ than the exact size is @ref error::output_too_small. The bytes are then written at the start of
+ `output`, whose other bytes are unchanged. Where the format's page says so, `output` may be the
+ text's own storage.
+
+ A format with no `codec` specialization stops the build with a message that the format does not
+ convert bytes.
+
+ @tparam F The format's type.
+ @tparam Text The text's type: anything a `std::string_view` is made from.
+ @param format The format.
+ @param text The text to decode; a string literal is read up to its terminating zero.
+ @param output The buffer the bytes are written to.
+ @return The number of bytes written, or the error.
+*/
+template <format F, detail::text_input Text>
+[[nodiscard]] result<std::size_t> decode(F const& format, Text const& text,
+                                         std::span<std::uint8_t> output) noexcept {
+    if constexpr (detail::has_codec<F>) {
+        std::string_view const text_characters = detail::text_view(text);
+        if (auto const size_fault = detail::text_size_fault(format, text_characters.size())) {
+            return *size_fault;
+        }
+        result<std::size_t> const byte_count = codec<F>::decoded_size(format, text_characters);
+        if (!byte_count) {
+            return byte_count;
+        }
+        if (output.size() < *byte_count) {
+            return error::output_too_small;
+        }
+        return codec<F>::decode(format, text_characters, output.first(*byte_count));
+    } else {
+        detail::refuse<std::span<std::uint8_t>, F>();
+        return std::size_t{0};
+    }
+}
+
+}  // namespace webcpp::codecs
+
+#endif  // WEBCPP_CODECS_DETAIL_CORE_SIZES_HPP
