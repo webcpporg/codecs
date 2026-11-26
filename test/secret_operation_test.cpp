@@ -628,6 +628,9 @@ void the_core_tokens_wipe_what_they_do_not_give() {
                    .error() == codecs::error::checksum_mismatch);
     BOOST_TEST((appended_bytes == std::vector<std::uint8_t>{9}));
     BOOST_TEST(wiped_of_size(2));
+}
+
+void a_secret_shrink_wipes_the_tail() {
     // shrinking asks for one character more than it writes: a secret operation's shrink wipes the
     // tail it cuts.
     secure::secret<2> const secret_input = make_short_secret();
@@ -641,7 +644,7 @@ void the_core_tokens_wipe_what_they_do_not_give() {
     BOOST_TEST(wiped_of_size(1));
     // The fixed token's own copy of the text is wiped once the result has it.
     BOOST_TEST(wiped_of_size(4));
-    appended = "kept";
+    std::string appended = "kept";
     test::clear_wipes();
     BOOST_TEST(
         codecs::encode(test::shrinking, secret_input, tokens::append_to(appended)).has_value());
@@ -653,8 +656,13 @@ void the_core_tokens_wipe_what_they_do_not_give() {
         codecs::encode(test::shrinking, secret_input, tokens::assign_to(assigned)).has_value());
     BOOST_TEST(assigned == "abpp");
     BOOST_TEST(wiped_of_size(5));
-    // A public operation wipes nothing, through each token, whether it fails or shrinks.
+}
+
+void a_public_operation_wipes_nothing() {
+    // Through each token of codecs', whether the conversion fails or shrinks.
     std::array<std::uint8_t, 2> const public_input{0x01, 0xff};
+    std::string appended = "kept";
+    std::string assigned = "kept";
     std::vector<std::uint8_t> public_bytes{9};
     test::clear_wipes();
     BOOST_TEST(codecs::encode(test::shrinking, public_input, tokens::return_string).has_value());
@@ -769,6 +777,8 @@ int main() {
     secret_operation::a_failed_secret_operation_into_assign_to();
     secret_operation::a_programs_own_secret_token_makes_the_operation_secret();
     secret_operation::the_core_tokens_wipe_what_they_do_not_give();
+    secret_operation::a_secret_shrink_wipes_the_tail();
+    secret_operation::a_public_operation_wipes_nothing();
     secret_operation::the_secret_arithmetic_runs_in_a_secret_operation_alone();
     secret_operation::the_fixed_secret_forms_allocate_nothing();
     return boost::report_errors();

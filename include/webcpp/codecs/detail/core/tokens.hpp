@@ -339,6 +339,7 @@ public:
 
 private:
     /** Wipes the scratch's whole buffer when `Wiped` and gives it back, if there is one. */
+    // NOLINTNEXTLINE(bugprone-exception-escape): a resize within the capacity cannot throw
     void release_scratch() noexcept {
         if constexpr (Wiped) {
             if (scratch_) {
@@ -373,7 +374,8 @@ public:
     /** The most elements. */
     static constexpr std::size_t capacity = N;
 
-    /** An empty scratch. */
+    /** An empty scratch, its elements not zeroed. */
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init,hicpp-member-init): written before read
     in_place_scratch() noexcept = default;
 
     /** Not copyable: the elements are the operation's. */
@@ -406,7 +408,6 @@ public:
     [[nodiscard]] result_type result() const noexcept { return {elements_.data(), written_}; }
 
 private:
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init,hicpp-member-init): written before read
     std::array<Element, N> elements_;
     std::size_t prepared_ = 0;
     std::size_t written_ = 0;
@@ -462,6 +463,7 @@ public:
     returning_token& operator=(returning_token&&) = delete;
 
     /** Wipes the whole buffer of the string, when `Wiped`. */
+    // NOLINTNEXTLINE(bugprone-exception-escape): a resize within the capacity cannot throw
     ~returning_token() {
         if constexpr (Wiped) {
             // Within the capacity: no allocation, and every character a part of the string.

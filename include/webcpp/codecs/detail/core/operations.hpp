@@ -568,11 +568,11 @@ template <bool Secret, std::size_t Bound, class Container, bool Wiped, class Con
 
 /**
  Whether an operation into `assign_to` whose bound is `Bound` converts into a scratch in place: a
- bound known at compile time and at most `in_place_scratch_limit`.
+ bound known at compile time and at most `in_place_scratch_limit` (`std::dynamic_extent`, a bound
+ not known, is `SIZE_MAX`, past it).
 */
 template <std::size_t Bound>
-inline constexpr bool assigns_in_place =
-    Bound != std::dynamic_extent && Bound <= in_place_scratch_limit;
+inline constexpr bool assigns_in_place = Bound <= in_place_scratch_limit;
 
 /**
  Encodes into `token`, as it was passed, a token or a tag of `codecs::tokens` the core turns into
