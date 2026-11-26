@@ -362,8 +362,8 @@ template <std::size_t Bound, class Intermediate>
     std::span<std::uint8_t> const written = intermediate.bytes();
     // A byte is read through a char, which may alias any object.
     auto const* const first_character = reinterpret_cast<char const*>(written.data());
-    return intermediate_text<Bound>{
-        std::string_view{first_character, std::min(count, written.size())}};
+    std::string_view const characters{first_character, std::min(count, written.size())};
+    return intermediate_text<Bound>{characters};
 }
 
 /** The intermediate's bytes as the characters the first link of an encode writes. */

@@ -645,7 +645,7 @@ template <class F, class Input, class Element>
 
 /** Whether an encode of `Input` in `F` into `Token`, as it was passed, cannot throw. */
 template <class F, class Input, class Token>
-constexpr bool encode_token_is_noexcept() noexcept {
+constexpr bool encode_token_is_noexcept() {
     using tag_type = std::remove_cvref_t<Token>;
     if constexpr (std::same_as<tag_type, tokens::automatic>) {
         return is_fixed_result<default_encode_result<F, Input>> &&
@@ -662,7 +662,7 @@ constexpr bool encode_token_is_noexcept() noexcept {
 
 /** Whether a decode in `F` into `Token`, as it was passed, cannot throw. */
 template <class F, class Text, class Token>
-constexpr bool decode_token_is_noexcept() noexcept {
+constexpr bool decode_token_is_noexcept() {
     using tag_type = std::remove_cvref_t<Token>;
     if constexpr (std::same_as<tag_type, tokens::automatic>) {
         return is_fixed_result<default_decode_result<F, Text>> &&
