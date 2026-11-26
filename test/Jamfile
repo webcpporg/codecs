@@ -69,6 +69,10 @@ codecs-run secret_operation : secret_operation_test.cpp
 # for a public one, as secure's timing seam records it; DIT set inside where the
 # CPU has it.
 codecs-run timing : timing_test.cpp ;
+# over (D11): a format of two links; its intermediate in place or from its
+# allocator, wiped when the chain is secret, as secure's wipe seam records it;
+# the links' secret overloads (R7) run in a secret chain.
+codecs-run over : over_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
 # The default result of encode and decode without a token (D9).
 codecs-run default_result : default_result_test.cpp ;
 # The typed decode into fixed byte types, the heap and a value codec's value.

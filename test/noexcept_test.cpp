@@ -160,6 +160,73 @@ static_assert(
 static_assert(!noexcept(std::declval<codecs::pmr::secret_byte_vector&>().swap(
     std::declval<codecs::pmr::secret_byte_vector&>())));
 
+// over (Task 7, ruling R3): with a bound known at compile time its intermediate is in place and
+// every form is noexcept; with a heap intermediate the exact sizes, encode and decode allocate and
+// are not, the buffer forms of the core among them (the one allocating buffer form).
+constexpr codecs::over letters_over_letters{test::letters, test::letters};
+constexpr codecs::over be16_over_letters{test::letters, test::be16};
+using letters_over_letters_t = std::remove_cv_t<decltype(letters_over_letters)>;
+namespace over_detail = codecs::detail;
+// In place: the input's type states its size.
+static_assert(noexcept(codecs::encode(letters_over_letters, std::array<std::uint8_t, 16>{})));
+static_assert(noexcept(codecs::encoded_size(letters_over_letters, std::array<std::uint8_t, 16>{})));
+static_assert(noexcept(codecs::encode(letters_over_letters, std::array<std::uint8_t, 16>{},
+                                      std::span<char>{})));
+static_assert(noexcept(codecs::decode(letters_over_letters, codecs::text<64>{})));
+static_assert(noexcept(codecs::decode(letters_over_letters, codecs::text<64>{},
+                                      std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::decode<std::array<std::uint8_t, 16>>(letters_over_letters,
+                                                                    codecs::text<64>{})));
+static_assert(noexcept(codecs::encode(letters_over_letters, std::array<std::uint8_t, 16>{},
+                                      tokens::fixed<64>{})));
+static_assert(noexcept(codecs::encode(letters_over_letters,
+                                      std::declval<std::span<std::uint8_t const, 16>>())));
+static_assert(noexcept(codecs::encode(letters_over_letters,
+                                      std::declval<webcpp::secure::secret<32>>())));
+// On the heap: a size known at run time.
+static_assert(!noexcept(codecs::encode(letters_over_letters, std::vector<std::uint8_t>{})));
+static_assert(!noexcept(codecs::encoded_size(letters_over_letters, std::vector<std::uint8_t>{})));
+static_assert(!noexcept(codecs::encode(letters_over_letters, std::vector<std::uint8_t>{},
+                                       std::span<char>{})));
+static_assert(!noexcept(codecs::decode(letters_over_letters, std::string_view{})));
+static_assert(!noexcept(codecs::decode(letters_over_letters, std::string_view{},
+                                       std::span<std::uint8_t>{})));
+static_assert(!noexcept(codecs::encode(letters_over_letters, std::vector<std::uint8_t>{},
+                                       tokens::fixed<64>{})));
+static_assert(!noexcept(codecs::encode(letters_over_letters, std::vector<std::uint8_t>{},
+                                       tokens::return_string)));
+// A result in place does not make a heap intermediate noexcept: the text is of a size known at
+// run time.
+static_assert(!noexcept(codecs::decode<std::array<std::uint8_t, 16>>(letters_over_letters,
+                                                                     std::string_view{})));
+static_assert(!noexcept(codecs::decode(letters_over_letters, std::string_view{},
+                                       tokens::fixed<16>{})));
+// The codec's own functions follow the view they are given.
+static_assert(noexcept(codecs::codec<letters_over_letters_t>::encoded_size(
+    letters_over_letters, std::declval<over_detail::bounded_bytes<16>>())));
+static_assert(noexcept(codecs::codec<letters_over_letters_t>::decode(
+    letters_over_letters, std::declval<over_detail::bounded_text<64>>(),
+    std::declval<std::span<std::uint8_t>>())));
+static_assert(!noexcept(codecs::codec<letters_over_letters_t>::encode(
+    letters_over_letters, std::declval<std::span<std::uint8_t const>>(),
+    std::declval<std::span<char>>())));
+static_assert(!noexcept(codecs::codec<letters_over_letters_t>::decoded_size(
+    letters_over_letters, std::declval<std::string_view>())));
+static_assert(!noexcept(codecs::codec<letters_over_letters_t>::decoded_size(
+    over_detail::secret_tag{}, letters_over_letters, std::declval<std::string_view>())));
+// A value codec: in place when it states its bound (be16's number), else on the heap (hex_number).
+static_assert(noexcept(codecs::encode(be16_over_letters, test::number{})));
+static_assert(noexcept(codecs::encode(be16_over_letters, test::number{}, std::span<char>{})));
+static_assert(noexcept(codecs::encoded_size(be16_over_letters, test::number{})));
+static_assert(noexcept(codecs::decode<test::number>(be16_over_letters, codecs::text<4>{})));
+static_assert(!noexcept(codecs::decode<test::number>(be16_over_letters, std::string_view{})));
+static_assert(!noexcept(codecs::encode(be16_over_letters, test::hex_number{})));
+static_assert(!noexcept(codecs::encode(be16_over_letters, test::hex_number{}, std::span<char>{})));
+// A chain of a chain is in place when every link is.
+constexpr codecs::over three_links{test::letters, letters_over_letters};
+static_assert(noexcept(codecs::encode(three_links, std::array<std::uint8_t, 8>{})));
+static_assert(!noexcept(codecs::encode(three_links, std::vector<std::uint8_t>{})));
+
 // append_to of a vector is for decode, and a vector token is no text token.
 static_assert(!codecs::detail::text_token<
               decltype(tokens::append_to(std::declval<std::vector<std::uint8_t>&>()))>);

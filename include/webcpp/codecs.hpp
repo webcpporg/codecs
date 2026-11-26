@@ -17,6 +17,7 @@
 #include <webcpp/codecs/detail/core/contract.hpp>
 #include <webcpp/codecs/detail/core/error.hpp>
 #include <webcpp/codecs/detail/core/operations.hpp>
+#include <webcpp/codecs/detail/core/over.hpp>
 #include <webcpp/codecs/detail/core/results.hpp>
 #include <webcpp/codecs/detail/core/secrecy.hpp>
 #include <webcpp/codecs/detail/core/secret_types.hpp>

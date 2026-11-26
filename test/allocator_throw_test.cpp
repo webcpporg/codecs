@@ -406,6 +406,89 @@ void a_secret_assign_to_wipes_its_scratch_when_the_target_throws() {
     BOOST_TEST_EQ(attempts, 2U);
 }
 
+void an_over_throws_through_and_wipes_when_secret() {
+    // over's heap intermediate (Task 7): the exact size's intermediate is the first allocation and
+    // the encode's the second; an exception of either reaches the caller, and on a secret chain
+    // every buffer the allocator was given back reads zero.
+    std::vector<std::uint8_t> const input(input_size, 0x5a);
+    std::string const inner_text =
+        codecs::encode(test::letters, input, tokens::return_string).value();
+    std::string const expected =
+        codecs::encode(test::letters, inner_text, tokens::return_string).value();
+    for (bool const secret : {false, true}) {
+        std::size_t attempts = 0;
+        for (std::size_t fail_at = 1;; ++fail_at) {
+            test::throwing_allocator<std::uint8_t> const allocator{fail_at};
+            auto const chain = codecs::over{test::letters, test::letters, allocator};
+            bool thrown = false;
+            try {
+                if (secret) {
+                    auto const encoded = codecs::encode(chain, input, tokens::secret);
+                    BOOST_TEST(encoded.value().view() == expected);
+                } else {
+                    auto const encoded = codecs::encode(chain, input);
+                    BOOST_TEST(encoded.value() == expected);
+                }
+            } catch (std::bad_alloc const&) {
+                thrown = true;
+            }
+            if (secret) {
+                BOOST_TEST_EQ(allocator.state()->unwiped_deallocations, 0U);
+            }
+            BOOST_TEST_EQ(allocator.state()->deallocations,
+                          allocator.allocations() - (thrown ? 1 : 0));
+            if (!thrown) {
+                BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
+                break;
+            }
+            ++attempts;
+        }
+        BOOST_TEST_EQ(attempts, 2U);
+    }
+    // The decode: the outer link's intermediate, for the size and for the decode.
+    for (bool const secret : {false, true}) {
+        std::size_t attempts = 0;
+        for (std::size_t fail_at = 1;; ++fail_at) {
+            test::throwing_allocator<std::uint8_t> const allocator{fail_at};
+            auto const chain = codecs::over{test::letters, test::letters, allocator};
+            bool thrown = false;
+            try {
+                if (secret) {
+                    auto const decoded = codecs::decode(chain, expected, tokens::secret);
+                    BOOST_TEST(std::ranges::equal(decoded.value().view(), input));
+                } else {
+                    auto const decoded = codecs::decode(chain, expected);
+                    BOOST_TEST((decoded.value() == input));
+                }
+            } catch (std::bad_alloc const&) {
+                thrown = true;
+            }
+            if (secret) {
+                BOOST_TEST_EQ(allocator.state()->unwiped_deallocations, 0U);
+            }
+            BOOST_TEST_EQ(allocator.state()->deallocations,
+                          allocator.allocations() - (thrown ? 1 : 0));
+            if (!thrown) {
+                BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
+                break;
+            }
+            ++attempts;
+        }
+        BOOST_TEST_EQ(attempts, 2U);
+    }
+    // The buffer form allocates, too (finding F17), and the exception reaches the caller.
+    test::throwing_allocator<std::uint8_t> const allocator{1};
+    auto const chain = codecs::over{test::letters, test::letters, allocator};
+    std::array<char, 4 * input_size> buffer{};
+    bool thrown = false;
+    try {
+        BOOST_TEST(codecs::encode(chain, input, std::span<char>{buffer}).has_value());
+    } catch (std::bad_alloc const&) {
+        thrown = true;
+    }
+    BOOST_TEST(thrown);
+}
+
 }  // namespace
 
 int main() {
@@ -419,5 +502,6 @@ int main() {
     a_secret_move_between_unequal_allocators_keeps_both();
     the_secret_token_throws_through();
     a_secret_assign_to_wipes_its_scratch_when_the_target_throws();
+    an_over_throws_through_and_wipes_when_secret();
     return boost::report_errors();
 }

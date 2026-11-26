@@ -25,6 +25,8 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 namespace webcpp::codecs {
 
@@ -75,17 +77,66 @@ template <format F>
 }
 
 /**
+ Whether the calls of a format's functions that an encode of `Input` in `F` makes cannot throw:
+ the value codec's `encoded_size` and `encode` as it declares them, or the codec's through the
+ core's dispatchers, which are `noexcept` for every codec but `over` with a heap intermediate
+ (ruling R3). A pair that is not encodable is refused elsewhere.
+
+ @tparam F The format's type.
+ @tparam Input The input's type.
+ @tparam Secret Whether the operation is secret.
+*/
+template <class F, class Input, bool Secret>
+[[nodiscard]] constexpr bool encode_calls_are_noexcept() noexcept {
+    using input_type = std::remove_cvref_t<Input>;
+    if constexpr (value_encodable<input_type, F>) {
+        using value_type = value_codec<F, input_type>;
+        return noexcept(value_type::encoded_size(std::declval<F const&>(),
+                                                 std::declval<input_type const&>())) &&
+               noexcept(value_type::encode(std::declval<F const&>(),
+                                           std::declval<input_type const&>(),
+                                           std::declval<value_output_span<F, input_type>>()));
+    } else if constexpr (byte_input<input_type> && has_codec<F>) {
+        using view_type = input_view_t<input_type>;
+        return codec_encoded_size_is_noexcept<Secret, F, view_type>() &&
+               codec_encode_is_noexcept<Secret, F, view_type>();
+    } else {
+        return true;
+    }
+}
+
+/**
+ Whether the calls of a codec's functions that a decode of `Text` in `F` makes cannot throw, as
+ for @ref encode_calls_are_noexcept.
+
+ @tparam F The format's type.
+ @tparam Text The text's type.
+ @tparam Secret Whether the operation is secret.
+*/
+template <class F, class Text, bool Secret>
+[[nodiscard]] constexpr bool decode_calls_are_noexcept() noexcept {
+    if constexpr (has_codec<F>) {
+        using view_type = text_view_t<std::remove_cvref_t<Text>>;
+        return codec_decoded_size_is_noexcept<Secret, F, view_type>() &&
+               codec_decode_is_noexcept<Secret, F, view_type>();
+    } else {
+        return true;
+    }
+}
+
+/**
  The exact size of what `encode` writes for the secret `input_value`: the format's secret
  arithmetic (R7), under secure's timing guard, which a constant expression cannot hold.
 */
 template <format F, class Input>
-[[nodiscard]] std::size_t secret_encoded_size(F const& format_value,
-                                              Input const& input_value) noexcept {
+[[nodiscard]] std::size_t secret_encoded_size(
+    F const& format_value,
+    Input const& input_value) noexcept(encode_calls_are_noexcept<F, Input, true>()) {
     secure::timing_guard const timing_scope{true};
     if constexpr (value_encodable<Input, F>) {
         return value_codec<F, Input>::encoded_size(format_value, input_value);
     } else {
-        return codec_encoded_size<true>(format_value, input_bytes(input_value));
+        return codec_encoded_size<true>(format_value, bounded_input_bytes(input_value));
     }
 }
 
@@ -94,10 +145,10 @@ template <format F, class Input>
  where `Secret` and the format has one (R7): the buffer form's checks, then the conversion.
 */
 template <bool Secret, format F, byte_input Input>
-[[nodiscard]] result<std::size_t> encode_into_buffer(F const& format_value,
-                                                     Input const& input_value,
-                                                     std::span<char> output_buffer) noexcept {
-    std::span<std::uint8_t const> const input_view = input_bytes(input_value);
+[[nodiscard]] result<std::size_t> encode_into_buffer(
+    F const& format_value, Input const& input_value,
+    std::span<char> output_buffer) noexcept(encode_calls_are_noexcept<F, Input, Secret>()) {
+    auto const input_view = bounded_input_bytes(input_value);
     if (auto const size_fault = input_size_fault(format_value, input_view.size())) {
         return *size_fault;
     }
@@ -130,8 +181,9 @@ template <bool Secret, format F, byte_input Input>
  @return The size, `SIZE_MAX` when it does not fit in `std::size_t`.
 */
 template <format F, class Input>
-[[nodiscard]] constexpr std::size_t encoded_size(F const& format_value,
-                                                 Input const& input_value) noexcept {
+[[nodiscard]] constexpr std::size_t
+encoded_size(F const& format_value, Input const& input_value) noexcept(
+    detail::encode_calls_are_noexcept<F, Input, detail::secret_operation_v<F, Input, void>>()) {
     if constexpr (!encodable<Input, F>) {
         detail::refuse<Input, F>();
         return 0;
@@ -140,7 +192,7 @@ template <format F, class Input>
     } else if constexpr (detail::value_encodable<Input, F>) {
         return value_codec<F, Input>::encoded_size(format_value, input_value);
     } else {
-        return codec<F>::encoded_size(format_value, detail::input_bytes(input_value));
+        return codec<F>::encoded_size(format_value, detail::bounded_input_bytes(input_value));
     }
 }
 
@@ -195,8 +247,9 @@ template <format F, detail::text_input Text>
 */
 template <format F, detail::byte_input Input>
     requires(!detail::value_encodable<Input, F>)
-[[nodiscard]] result<std::size_t> encode(F const& format_value, Input const& input_value,
-                                         std::span<char> output_buffer) noexcept {
+[[nodiscard]] result<std::size_t>
+encode(F const& format_value, Input const& input_value, std::span<char> output_buffer) noexcept(
+    detail::encode_calls_are_noexcept<F, Input, detail::secret_operation_v<F, Input, void>>()) {
     if constexpr (!detail::has_codec<F>) {
         detail::refuse<Input, F>();
         return std::size_t{0};
@@ -230,15 +283,17 @@ template <format F, detail::byte_input Input>
  @return The number of bytes written, or the error.
 */
 template <format F, detail::text_input Text>
-[[nodiscard]] result<std::size_t> decode(F const& format_value, Text const& text_value,
-                                         std::span<std::uint8_t> output_buffer) noexcept {
+[[nodiscard]] result<std::size_t> decode(
+    F const& format_value, Text const& text_value,
+    std::span<std::uint8_t>
+        output_buffer) noexcept(detail::decode_calls_are_noexcept<F, Text, false>()) {
     if constexpr (detail::has_codec<F>) {
-        std::string_view const text_characters = detail::text_view(text_value);
+        auto const text_characters = detail::bounded_text_view(text_value);
         if (auto const size_fault = detail::text_size_fault(format_value, text_characters.size())) {
             return *size_fault;
         }
         result<std::size_t> const byte_count =
-            codec<F>::decoded_size(format_value, text_characters);
+            detail::codec_decoded_size<false>(format_value, text_characters);
         if (!byte_count) {
             return byte_count;
         }
@@ -247,7 +302,8 @@ template <format F, detail::text_input Text>
         if (output_buffer.size() < bytes_size) {
             return error::output_too_small;
         }
-        return codec<F>::decode(format_value, text_characters, output_buffer.first(bytes_size));
+        return detail::codec_decode<false>(format_value, text_characters,
+                                           output_buffer.first(bytes_size));
     } else {
         detail::refuse<detail::decoded_bytes, F>();
         return std::size_t{0};

@@ -21,6 +21,7 @@
 
 #include <boost/core/lightweight_test.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -456,6 +457,83 @@ void check_assign_to_scratch() {
     BOOST_TEST(byte_target.data() == byte_buffer);
 }
 
+/** over with a bound known at compile time (Task 7, spec "Allocation"): its intermediate is in
+ place, so every form allocates nothing, a secret chain and a value codec's included; with a heap
+ intermediate the exact sizes, encode and decode allocate (ruling R3, finding F17), the buffer forms
+ among them, which the control below counts. */
+void check_over() {
+    constexpr codecs::over chain{test::letters, test::letters};
+    constexpr codecs::over value_chain{test::letters, test::be16};
+    std::array<std::uint8_t, 16> const input{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    std::vector<std::uint8_t> const heap_input(input.begin(), input.end());
+    webcpp::secure::secret<32> key;
+    std::array<char, 128> output{};
+    std::array<std::uint8_t, 32> decoded{};
+    std::size_t volatile sink = 0;
+    bool volatile verdict = false;
+    expect_no_allocation("over, the default results", [&] {
+        auto const encoded = codecs::encode(chain, input);
+        auto const bytes_back = codecs::decode(chain, encoded.value());
+        verdict = encoded.has_value() && bytes_back.has_value() &&
+                  std::ranges::equal(bytes_back.value().view(), input);
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("over, the sizes", [&] {
+        sink = codecs::encoded_size(chain, input);
+        sink = codecs::encoded_size(chain, key);
+    });
+    expect_no_allocation("over, the buffer forms", [&] {
+        verdict = codecs::encode(chain, input, output).has_value() &&
+                  codecs::decode(chain, codecs::text<64>{}, decoded).has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("over, a typed decode and the tokens", [&] {
+        auto const text_value = codecs::encode(chain, input);
+        auto const as_array =
+            codecs::decode<std::array<std::uint8_t, 16>>(chain, text_value.value());
+        auto const fixed = codecs::encode(chain, input, codecs::tokens::fixed<64>{});
+        verdict = as_array.has_value() && fixed.has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("over, a secret chain", [&] {
+        auto const secret_text = codecs::encode(chain, key);
+        // The text's size is known at compile time: a text of 128 characters in an array.
+        std::array<char, 128> text_array{};
+        std::ranges::copy(secret_text.value().view(), text_array.begin());
+        auto const secret_back = codecs::decode<codecs::secret_bytes<32>>(chain, text_array);
+        verdict = secret_text.has_value() && secret_back.has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("over, a value codec", [&] {
+        auto const encoded = codecs::encode(value_chain, test::number{0x1234});
+        auto const number_back = codecs::decode<test::number>(value_chain, encoded.value());
+        verdict = encoded.has_value() && number_back.has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("over, an input whose bound saturates and the empty input", [&] {
+        constexpr codecs::over saturating_chain{test::letters, test::saturating};
+        std::array<std::uint8_t, test::saturating_t::most_bytes + 1> const long_input{};
+        verdict = codecs::encode(saturating_chain, long_input).has_value() ||
+                  codecs::encode(chain, std::array<std::uint8_t, 0>{}).value().size() != 0;
+    });
+    BOOST_TEST(!verdict);
+    // The heap intermediate allocates, in the sizes and in the buffer forms: the form that counts.
+    BOOST_TEST_GE(allocations_of([&] { sink = codecs::encoded_size(chain, heap_input); }), 1U);
+    BOOST_TEST_GE(
+        allocations_of([&] { verdict = codecs::encode(chain, heap_input, output).has_value(); }),
+        2U);
+    BOOST_TEST(verdict);
+    std::string const heap_text =
+        codecs::encode(chain, heap_input, codecs::tokens::return_string).value();
+    std::array<std::uint8_t, 32> wide_decoded{};
+    BOOST_TEST_GE(allocations_of([&] {
+                      verdict = codecs::decode(chain, heap_text, wide_decoded).has_value();
+                  }),
+                  2U);
+    BOOST_TEST(verdict);
+    static_cast<void>(sink);
+}
+
 /** The default and typed forms refuse an input whose bound saturates (Review Focus 2) before they
  allocate anything: the heap results are never built. */
 void check_saturating_refusals() {
@@ -504,6 +582,7 @@ int main() {
     check_secret_results();
     check_secret_operations();
     check_assign_to_scratch();
+    check_over();
     check_saturating_refusals();
     return boost::report_errors();
 }

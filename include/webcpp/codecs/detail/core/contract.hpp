@@ -420,6 +420,102 @@ constexpr void refuse_allocator() noexcept {
 }
 
 /**
+ The bytes of an input whose size is known at compile time to be at most `Bound`
+ (@ref static_input_size_v): a view that converts to the `std::span` every codec takes, and a type
+ a codec that holds an intermediate of that size in place (`over`) reads the bound from. The core
+ gives a codec this type when the input's type states a bound, and a plain `std::span` otherwise.
+ It is no range, so that the conversion to a `std::span` is its own, `noexcept`, and not the
+ span's range constructor, which is not.
+
+ @tparam Bound The most bytes.
+*/
+template <std::size_t Bound>
+class bounded_bytes {
+public:
+    /** The most bytes, known at compile time. */
+    static constexpr std::size_t bound = Bound;
+
+    /** Views `input_bytes`, which the caller knows to hold at most `Bound` bytes. */
+    explicit constexpr bounded_bytes(std::span<std::uint8_t const> input_bytes) noexcept
+        : view_(input_bytes) {}
+
+    /** The bytes, as the `std::span` a codec takes. */
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
+    // it is a view of a span
+    constexpr operator std::span<std::uint8_t const>() const noexcept { return view_; }
+
+    /** The number of bytes. */
+    [[nodiscard]] constexpr std::size_t size() const noexcept { return view_.size(); }
+
+private:
+    std::span<std::uint8_t const> view_;
+};
+
+/**
+ The characters of a text whose size is known at compile time to be at most `Bound`, as
+ @ref bounded_bytes is for bytes: a view that converts to the `std::string_view` every codec takes.
+
+ @tparam Bound The most characters.
+*/
+template <std::size_t Bound>
+class bounded_text {
+public:
+    /** The most characters, known at compile time. */
+    static constexpr std::size_t bound = Bound;
+
+    /** Views `text_characters`, which the caller knows to hold at most `Bound` characters. */
+    explicit constexpr bounded_text(std::string_view text_characters) noexcept
+        : view_(text_characters) {}
+
+    /** The characters, as the `std::string_view` a codec takes. */
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
+    // it is a view of a string view
+    constexpr operator std::string_view() const noexcept { return view_; }
+
+    /** The number of characters. */
+    [[nodiscard]] constexpr std::size_t size() const noexcept { return view_.size(); }
+
+private:
+    std::string_view view_;
+};
+
+/** The bound a view of bytes or characters states at compile time, else `std::dynamic_extent`. */
+template <class View>
+inline constexpr std::size_t view_bound_v = std::dynamic_extent;
+
+/** A @ref bounded_bytes: its bound. */
+template <std::size_t Bound>
+inline constexpr std::size_t view_bound_v<bounded_bytes<Bound>> = Bound;
+
+/** A @ref bounded_text: its bound. */
+template <std::size_t Bound>
+inline constexpr std::size_t view_bound_v<bounded_text<Bound>> = Bound;
+
+/** Whether `T` is a @ref bounded_bytes. */
+template <class T>
+inline constexpr bool is_bounded_bytes = false;
+
+/** A @ref bounded_bytes. */
+template <std::size_t Bound>
+inline constexpr bool is_bounded_bytes<bounded_bytes<Bound>> = true;
+
+/** Whether `T` is a @ref bounded_text. */
+template <class T>
+inline constexpr bool is_bounded_text = false;
+
+/** A @ref bounded_text. */
+template <std::size_t Bound>
+inline constexpr bool is_bounded_text<bounded_text<Bound>> = true;
+
+/** A view of bytes that is a `std::span` or a `bounded_bytes`. */
+template <class View>
+concept byte_view = std::same_as<View, std::span<std::uint8_t const>> || is_bounded_bytes<View>;
+
+/** A view of characters that is a `std::string_view` or a `bounded_text`. */
+template <class View>
+concept character_view = std::same_as<View, std::string_view> || is_bounded_text<View>;
+
+/**
  The characters of a text input; an array of `char` is read up to its first zero and never past
  its end, as a string literal is read as a `std::string_view` (B5), and another range of `char`
  whole.
@@ -463,6 +559,32 @@ template <byte_input Input>
             reinterpret_cast<std::uint8_t const*>(std::ranges::data(input_value));
         return {first_byte, std::ranges::size(input_value)};
     }
+}
+
+/**
+ The view of the bytes of an input a codec is given: a @ref bounded_bytes of the input's bound when
+ its type states one (@ref static_input_size_v), else a `std::span`.
+*/
+template <class Input>
+using input_view_t =
+    std::conditional_t<static_input_size_v<Input> == std::dynamic_extent,
+                       std::span<std::uint8_t const>, bounded_bytes<static_input_size_v<Input>>>;
+
+/** The view of the characters of a text a codec is given, as @ref input_view_t gives it. */
+template <class Text>
+using text_view_t = std::conditional_t<static_input_size_v<Text> == std::dynamic_extent,
+                                       std::string_view, bounded_text<static_input_size_v<Text>>>;
+
+/** The bytes of a byte input, as the view a codec is given (@ref input_view_t). */
+template <byte_input Input>
+[[nodiscard]] constexpr input_view_t<Input> bounded_input_bytes(Input const& input_value) noexcept {
+    return input_view_t<Input>{input_bytes(input_value)};
+}
+
+/** The characters of a text input, as the view a codec is given (@ref text_view_t). */
+template <text_input Text>
+[[nodiscard]] constexpr text_view_t<Text> bounded_text_view(Text const& text_value) noexcept {
+    return text_view_t<Text>{text_view(text_value)};
 }
 
 }  // namespace detail

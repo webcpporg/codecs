@@ -18,6 +18,7 @@
 
 #include "support/allocators.hpp"
 #include "support/arena.hpp"
+#include "support/be16.hpp"
 #include "support/letters.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -290,6 +291,96 @@ void the_secret_token_over_an_arena() {
     expect_every_block_zero(arena);
 }
 
+/** over with its own allocator (Task 7, owner decision 23): the heap intermediate of a chain on a
+ vector input comes from the arena, one block for each time a link runs into it (the exact size,
+ then the encode), and the global operator new sees none; in place, with a size known at compile
+ time, the allocator is not asked at all. A secret chain gives its intermediates back wiped. */
+void over_takes_its_intermediate_from_its_allocator() {
+    test::recording_resource arena;
+    std::pmr::polymorphic_allocator<std::uint8_t> const allocator{&arena};
+    auto const chain = codecs::over{test::letters, test::letters, allocator};
+    static_assert(std::is_same_v<std::remove_cv_t<decltype(chain)>,
+                                 codecs::over<test::letters_t, test::letters_t,
+                                              std::pmr::polymorphic_allocator<std::uint8_t>>>);
+    std::vector<std::uint8_t> const input(40, 0x5a);
+    std::string const inner_text =
+        codecs::encode(test::letters, input, tokens::return_string).value();
+    std::string const expected =
+        codecs::encode(test::letters, inner_text, tokens::return_string).value();
+    // The result goes to the arena too, so that the global operator new sees nothing.
+    std::pmr::polymorphic_allocator<char> const char_allocator{&arena};
+    expect_no_global_allocation("over over an arena, encode", [&] {
+        auto const encoded = codecs::encode(chain, input, tokens::return_string(char_allocator));
+        BOOST_TEST(encoded.has_value());
+        BOOST_TEST(std::string_view{encoded.value()} == expected);
+        BOOST_TEST(arena.owns(encoded.value().data()));
+    });
+    // The exact size's intermediate, the encode's, and the string.
+    BOOST_TEST_EQ(arena.allocation_count(), 3U);
+    BOOST_TEST_GE(arena.allocation(0).size, inner_text.size());
+    BOOST_TEST_GE(arena.allocation(1).size, inner_text.size());
+    for (std::size_t index = 0; index < 2; ++index) {
+        BOOST_TEST(arena.owns(arena.allocation(index).pointer));
+    }
+    std::size_t const before = arena.allocation_count();
+    expect_no_global_allocation("over over an arena, decode", [&] {
+        auto const decoded = codecs::decode(chain, expected, tokens::return_string(char_allocator));
+        BOOST_TEST(decoded.has_value());
+        BOOST_TEST_EQ(decoded.value().size(), input.size());
+    });
+    // The exact size's intermediate, the decode's, and the string.
+    BOOST_TEST_EQ(arena.allocation_count() - before, 3U);
+    // With a size known at compile time, the allocator is not asked.
+    std::array<std::uint8_t, 16> const known{};
+    std::size_t const before_known = arena.allocation_count();
+    BOOST_TEST(codecs::encode(chain, known).has_value());
+    BOOST_TEST_EQ(arena.allocation_count(), before_known);
+    // A value codec of text with no stated bound takes the arena too.
+    test::recording_resource value_arena;
+    auto const value_chain = codecs::over{
+        test::letters, test::be16, std::pmr::polymorphic_allocator<std::uint8_t>{&value_arena}};
+    BOOST_TEST(
+        codecs::encode(value_chain, test::hex_number{0x1234},
+                       tokens::return_string(std::pmr::polymorphic_allocator<char>{&value_arena}))
+            .has_value());
+    // The exact size's intermediate and the encode's; the eight characters stay in the string.
+    BOOST_TEST_GE(value_arena.allocation_count(), 2U);
+}
+
+/** A secret chain over an arena (Task 7): each intermediate comes from the arena and goes back to
+ it wiped, with the secret result on the arena too. */
+void a_secret_over_gives_its_intermediates_back_wiped() {
+    test::recording_resource arena;
+    std::pmr::polymorphic_allocator<std::uint8_t> const allocator{&arena};
+    auto const chain = codecs::over{test::letters, test::letters, allocator};
+    std::vector<std::uint8_t> const input(40, 0x5a);
+    std::pmr::polymorphic_allocator<char> const char_allocator{&arena};
+    expect_no_global_allocation("a secret over over an arena, encode", [&] {
+        auto const encoded = codecs::encode(chain, input, tokens::secret(char_allocator));
+        BOOST_TEST(encoded.has_value());
+        BOOST_TEST_EQ(encoded.value().view().size(), 160U);
+    });
+    // The exact size's intermediate, the encode's, and the secret text.
+    BOOST_TEST_EQ(arena.allocation_count(), 3U);
+    BOOST_TEST_EQ(arena.deallocation_count(), 3U);
+    expect_every_block_zero(arena);
+    // The decode: the outer link's intermediates, and the secret bytes, wiped likewise.
+    std::string const inner_text =
+        codecs::encode(test::letters, input, tokens::return_string).value();
+    std::string const text_value =
+        codecs::encode(test::letters, inner_text, tokens::return_string).value();
+    std::size_t const before = arena.allocation_count();
+    expect_no_global_allocation("a secret over over an arena, decode", [&] {
+        auto const decoded = codecs::decode(chain, text_value, tokens::secret(char_allocator));
+        static_assert(std::is_same_v<decltype(decoded),
+                                     codecs::result<codecs::pmr::secret_byte_vector> const>);
+        BOOST_TEST(std::ranges::equal(decoded.value().view(), input));
+    });
+    BOOST_TEST_EQ(arena.allocation_count() - before, 3U);
+    BOOST_TEST_EQ(arena.deallocation_count(), arena.allocation_count());
+    expect_every_block_zero(arena);
+}
+
 void the_allocators_of_the_tests_own() {
     // non_propagating_allocator: equal only to a copy.
     test::non_propagating_allocator<char> const first_allocator{1};
@@ -332,6 +423,8 @@ int main() {
     a_typed_decode_with_an_allocator();
     secret_types_over_an_arena();
     the_secret_token_over_an_arena();
+    over_takes_its_intermediate_from_its_allocator();
+    a_secret_over_gives_its_intermediates_back_wiped();
     the_allocators_of_the_tests_own();
     return boost::report_errors();
 }

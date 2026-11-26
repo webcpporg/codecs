@@ -25,6 +25,7 @@
 #include <span>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 namespace webcpp::codecs {
 
@@ -299,12 +300,66 @@ constexpr void check_secret_overloads() noexcept {
 }
 
 /**
- The exact size of the text of `input_view`: the format's secret arithmetic in a secret operation
- when it has one (R7), its `encoded_size` otherwise.
+ Whether the call of `codec<F>::encoded_size` that @ref codec_encoded_size makes cannot throw: the
+ contract says every function of a codec is `noexcept`, and `over` with a heap intermediate is
+ the one that is not (ruling R3).
 */
-template <bool Secret, class F>
+template <bool Secret, class F, class View>
+[[nodiscard]] constexpr bool codec_encoded_size_is_noexcept() noexcept {
+    if constexpr (Secret && has_secret_encoded_size<F>) {
+        return noexcept(
+            codec<F>::encoded_size(secret_tag{}, std::declval<F const&>(), std::declval<View>()));
+    } else {
+        return noexcept(codec<F>::encoded_size(std::declval<F const&>(), std::declval<View>()));
+    }
+}
+
+/** Whether the call @ref codec_decoded_size makes cannot throw, as for @ref codec_encoded_size. */
+template <bool Secret, class F, class View>
+[[nodiscard]] constexpr bool codec_decoded_size_is_noexcept() noexcept {
+    if constexpr (Secret && has_secret_decoded_size<F>) {
+        return noexcept(
+            codec<F>::decoded_size(secret_tag{}, std::declval<F const&>(), std::declval<View>()));
+    } else {
+        return noexcept(codec<F>::decoded_size(std::declval<F const&>(), std::declval<View>()));
+    }
+}
+
+/** Whether the call @ref codec_encode makes cannot throw, as for @ref codec_encoded_size. */
+template <bool Secret, class F, class View>
+[[nodiscard]] constexpr bool codec_encode_is_noexcept() noexcept {
+    if constexpr (Secret && has_secret_encode<F>) {
+        return noexcept(codec<F>::encode(secret_tag{}, std::declval<F const&>(),
+                                         std::declval<View>(), std::declval<std::span<char>>()));
+    } else {
+        return noexcept(codec<F>::encode(std::declval<F const&>(), std::declval<View>(),
+                                         std::declval<std::span<char>>()));
+    }
+}
+
+/** Whether the call @ref codec_decode makes cannot throw, as for @ref codec_encoded_size. */
+template <bool Secret, class F, class View>
+[[nodiscard]] constexpr bool codec_decode_is_noexcept() noexcept {
+    if constexpr (Secret && has_secret_decode<F>) {
+        return noexcept(codec<F>::decode(secret_tag{}, std::declval<F const&>(),
+                                         std::declval<View>(),
+                                         std::declval<std::span<std::uint8_t>>()));
+    } else {
+        return noexcept(codec<F>::decode(std::declval<F const&>(), std::declval<View>(),
+                                         std::declval<std::span<std::uint8_t>>()));
+    }
+}
+
+/**
+ The exact size of the text of `input_view`: the format's secret arithmetic in a secret operation
+ when it has one (R7), its `encoded_size` otherwise. `input_view` is the bytes as a `std::span`,
+ or as a @ref bounded_bytes when their type states a bound, which a codec that holds an
+ intermediate in place reads.
+*/
+template <bool Secret, class F, byte_view View>
 [[nodiscard]] constexpr std::size_t codec_encoded_size(
-    F const& format_value, std::span<std::uint8_t const> input_view) noexcept {
+    F const& format_value,
+    View input_view) noexcept(codec_encoded_size_is_noexcept<Secret, F, View>()) {
     check_secret_overloads<F>();
     if constexpr (Secret && has_secret_encoded_size<F>) {
         return codec<F>::encoded_size(secret_tag{}, format_value, input_view);
@@ -316,10 +371,13 @@ template <bool Secret, class F>
 /**
  The exact size of the bytes of `text_characters`, the whole text checked: the format's secret
  arithmetic in a secret operation when it has one (R7), its `decoded_size` otherwise.
+ `text_characters` is a `std::string_view`, or a @ref bounded_text when the text's type states a
+ bound.
 */
-template <bool Secret, class F>
+template <bool Secret, class F, character_view View>
 [[nodiscard]] constexpr result<std::size_t> codec_decoded_size(
-    F const& format_value, std::string_view text_characters) noexcept {
+    F const& format_value,
+    View text_characters) noexcept(codec_decoded_size_is_noexcept<Secret, F, View>()) {
     check_secret_overloads<F>();
     if constexpr (Secret && has_secret_decoded_size<F>) {
         return codec<F>::decoded_size(secret_tag{}, format_value, text_characters);
@@ -332,10 +390,10 @@ template <bool Secret, class F>
  Writes the text of `input_view` into `output_span`: the format's secret arithmetic in a secret
  operation when it has one (R7), its `encode` otherwise.
 */
-template <bool Secret, class F>
-[[nodiscard]] constexpr result<std::size_t> codec_encode(F const& format_value,
-                                                         std::span<std::uint8_t const> input_view,
-                                                         std::span<char> output_span) noexcept {
+template <bool Secret, class F, byte_view View>
+[[nodiscard]] constexpr result<std::size_t> codec_encode(
+    F const& format_value, View input_view,
+    std::span<char> output_span) noexcept(codec_encode_is_noexcept<Secret, F, View>()) {
     check_secret_overloads<F>();
     if constexpr (Secret && has_secret_encode<F>) {
         return codec<F>::encode(secret_tag{}, format_value, input_view, output_span);
@@ -348,10 +406,10 @@ template <bool Secret, class F>
  Writes the bytes of `text_characters` into `output_span`: the format's secret arithmetic in a
  secret operation when it has one (R7), its `decode` otherwise.
 */
-template <bool Secret, class F>
+template <bool Secret, class F, character_view View>
 [[nodiscard]] constexpr result<std::size_t> codec_decode(
-    F const& format_value, std::string_view text_characters,
-    std::span<std::uint8_t> output_span) noexcept {
+    F const& format_value, View text_characters,
+    std::span<std::uint8_t> output_span) noexcept(codec_decode_is_noexcept<Secret, F, View>()) {
     check_secret_overloads<F>();
     if constexpr (Secret && has_secret_decode<F>) {
         return codec<F>::decode(secret_tag{}, format_value, text_characters, output_span);
