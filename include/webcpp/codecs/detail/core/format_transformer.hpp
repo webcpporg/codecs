@@ -461,11 +461,11 @@ private:
  The stream members, `send`, `receive`, `flush` and `reset`, exist when `stream_codec<Format>` is
  specialized and forward to its `decoder<Options>`, which keeps the protocol (D18) and its error
  rules; `human_readable_part()` and `label()` exist when that decoder has them (B39). A fault of
- the format's configuration comes first in every form, as for @ref format_encoder: `transform`
- returns it, `output_size` is 0, and the stream calls return it from the first, whatever it is,
- and from every call after, also after `reset`, giving the stream decoder nothing (B23). A move
- copies the format and moves the stream state, so that the moved-from decoder converts a new input
- from the start (Review Focus 5). It is copyable when the stream state is.
+ the format's configuration comes first in every form, as for @ref format_encoder, so that
+ `transform` returns it, `output_size` is 0, and the stream calls return it from the first, whatever
+ it is, and from every call after, also after `reset`, giving the stream decoder nothing (B23). A
+ move copies the format and moves the stream state, so that the moved-from decoder converts a new
+ input from the start (Review Focus 5). It is copyable when the stream state is.
 
  It is constant time when `codec<Format>` is, and `noexcept` in every call but the ones that
  allocate (`over`'s decode with a heap intermediate, owner decision 24).
@@ -708,11 +708,12 @@ private:
 
  A fault of a link's configuration, the outer link's first, is the chain's own (its codec's
  `configuration_fault`): the chain's transformer reports it from its first call and never calls
- the pipe, so that it comes before any data of either link. The pipe's rules are the stream's: the first error of either link is the chain's, a call that
- reports it writes nothing, and a move leaves the moved-from stream as `reset` does; the chain's
- stream must not be moved while the second link borrows the intermediate, between a `receive` that
- reports `flow::output_pending` and the next call that reports `flow::needs_input` or
- `flow::finished`, unless it has reported an error (@ref piped).
+ the pipe, so that it comes before any data of either link. The pipe's rules are the stream's: the
+ first error of either link is the chain's, a call that reports it writes nothing, and a move
+ leaves the moved-from stream as `reset` does; the chain's stream must not be moved while the
+ second link borrows the intermediate, between a `receive` that reports `flow::output_pending` and
+ the next call that reports `flow::needs_input` or `flow::finished`, unless it has reported an
+ error (@ref piped).
 
  @tparam Outer The outer link's type.
  @tparam Inner The inner link's type.

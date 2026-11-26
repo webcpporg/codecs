@@ -369,6 +369,11 @@ static_assert(codecs::detail::configuration_fault_of(codecs::over{
                   test::letters, codecs::over{test::letters(true), test::letters}}) ==
               codecs::error::invalid_prefix);
 
+/** Whether every byte of `buffer` is still 0x5a, which a call that failed must leave. */
+bool untouched_bytes(std::span<std::uint8_t const> buffer) {
+    return std::ranges::all_of(buffer, [](std::uint8_t byte) { return byte == 0x5a; });
+}
+
 /** The error of a fault of letters' configuration. */
 constexpr codecs::error configured_fault = codecs::error::invalid_prefix;
 
@@ -379,15 +384,12 @@ bool is_configured_fault(Result const& outcome) {
 }
 
 /**
- Every one-shot form of `format`, a format whose configuration is at fault, returns the fault, and
- writes nothing and leaves its token as it was: the encodes of bytes into the default results, a
- buffer too small and one large enough, and every token; the decodes of each of `texts`, valid
- ones and ones of a data error, into the default result, a buffer, every token and the typed
- results whose own checks would fail; and `transform` and `output_size` of its transformers (B23).
+ Every one-shot encode of `format`, a format whose configuration is at fault, returns the fault,
+ writes nothing and leaves its token as it was: into the default results, a buffer too small and
+ one large enough, every token, and `transform` and `output_size` of its encoders (B23).
 */
 template <class Format>
-void expect_the_fault_in_every_one_shot_form(Format const& format,
-                                             std::span<std::string_view const> texts) {
+void expect_the_fault_in_every_encode(Format const& format) {
     std::array<std::uint8_t, 3> const bytes{0x01, 0x23, 0xfe};
     std::vector<std::uint8_t> const heap_bytes(bytes.begin(), bytes.end());
     BOOST_TEST(is_configured_fault(codecs::encode(format, bytes)));
@@ -396,60 +398,70 @@ void expect_the_fault_in_every_one_shot_form(Format const& format,
     text_buffer.fill('x');
     BOOST_TEST(is_configured_fault(codecs::encode(format, bytes, std::span{text_buffer})));
     BOOST_TEST(is_configured_fault(codecs::encode(format, bytes, std::span{text_buffer}.first(1))));
-    BOOST_TEST(std::ranges::all_of(text_buffer, [](char character) { return character == 'x'; }));
     std::string appended{"kept"};
     BOOST_TEST(
         is_configured_fault(codecs::encode(format, bytes, codecs::tokens::append_to(appended))));
-    BOOST_TEST_EQ(appended, "kept");
     std::string assigned{"kept"};
     BOOST_TEST(
         is_configured_fault(codecs::encode(format, bytes, codecs::tokens::assign_to(assigned))));
-    BOOST_TEST_EQ(assigned, "kept");
+    BOOST_TEST(appended == "kept" && assigned == "kept");
     BOOST_TEST(is_configured_fault(codecs::encode(format, bytes, codecs::tokens::return_string)));
     BOOST_TEST(is_configured_fault(codecs::encode(format, bytes, codecs::tokens::fixed<1>{})));
     BOOST_TEST(is_configured_fault(codecs::encode(format, bytes, codecs::tokens::secret)));
     BOOST_TEST(is_configured_fault(codecs::encode(format, heap_bytes, codecs::tokens::secret)));
     auto const encoder = codecs::encoder(format);
     BOOST_TEST(is_configured_fault(encoder.transform(bytes, text_buffer)));
-    BOOST_TEST(std::ranges::all_of(text_buffer, [](char character) { return character == 'x'; }));
     BOOST_TEST_EQ(encoder.output_size(bytes), 0U);
     auto const secret_encoder = codecs::encoder(format, codecs::secret_operation);
     BOOST_TEST(is_configured_fault(secret_encoder.transform(bytes, text_buffer)));
+    BOOST_TEST(std::ranges::all_of(text_buffer, [](char character) { return character == 'x'; }));
+}
 
+/**
+ Every one-shot decode of `text` in `format`, a format whose configuration is at fault, returns
+ the fault, writes nothing and leaves its token as it was: into the default result, a buffer,
+ every token, the typed results whose own checks would fail, and `transform` and `output_size` of
+ its decoders (B23).
+*/
+template <class Format>
+void expect_the_fault_in_every_decode(Format const& format, std::string_view text) {
+    BOOST_TEST(is_configured_fault(codecs::decode(format, text)));
+    std::array<std::uint8_t, 64> byte_buffer{};
+    byte_buffer.fill(0x5a);
+    BOOST_TEST(is_configured_fault(codecs::decode(format, text, std::span{byte_buffer})));
+    BOOST_TEST(is_configured_fault(codecs::decode(format, text, std::span{byte_buffer}.first(0))));
+    std::vector<std::uint8_t> appended{0x5a};
+    BOOST_TEST(
+        is_configured_fault(codecs::decode(format, text, codecs::tokens::append_to(appended))));
+    std::vector<std::uint8_t> assigned{0x5a};
+    BOOST_TEST(
+        is_configured_fault(codecs::decode(format, text, codecs::tokens::assign_to(assigned))));
+    BOOST_TEST(appended == std::vector<std::uint8_t>{0x5a} &&
+               assigned == std::vector<std::uint8_t>{0x5a});
+    BOOST_TEST(is_configured_fault(codecs::decode(format, text, codecs::tokens::return_string)));
+    BOOST_TEST(is_configured_fault(codecs::decode(format, text, codecs::tokens::fixed<1>{})));
+    BOOST_TEST(is_configured_fault(codecs::decode(format, text, codecs::tokens::secret)));
+    BOOST_TEST(is_configured_fault(codecs::decode<std::array<std::uint8_t, 1>>(format, text)));
+    BOOST_TEST(is_configured_fault(codecs::decode<codecs::bytes<1>>(format, text)));
+    BOOST_TEST(is_configured_fault(codecs::decode<std::vector<std::uint8_t>>(format, text)));
+    BOOST_TEST(is_configured_fault(codecs::decode<webcpp::secure::secret<1>>(format, text)));
+    BOOST_TEST(
+        is_configured_fault(codecs::decode<std::string>(format, text, std::allocator<char>{})));
+    auto const decoder = codecs::decoder(format);
+    BOOST_TEST(is_configured_fault(decoder.transform(characters_of(text), byte_buffer)));
+    BOOST_TEST_EQ(decoder.output_size(characters_of(text)), 0U);
+    auto const secret_decoder = codecs::decoder(format, codecs::secret_operation);
+    BOOST_TEST(is_configured_fault(secret_decoder.transform(characters_of(text), byte_buffer)));
+    BOOST_TEST(untouched_bytes(byte_buffer));
+}
+
+/** Every one-shot encode of `format` and every decode of each of `texts` return the fault. */
+template <class Format>
+void expect_the_fault_in_every_one_shot_form(Format const& format,
+                                             std::span<std::string_view const> texts) {
+    expect_the_fault_in_every_encode(format);
     for (std::string_view const text : texts) {
-        BOOST_TEST(is_configured_fault(codecs::decode(format, text)));
-        std::array<std::uint8_t, 64> byte_buffer{};
-        byte_buffer.fill(0x5a);
-        BOOST_TEST(is_configured_fault(codecs::decode(format, text, std::span{byte_buffer})));
-        BOOST_TEST(
-            is_configured_fault(codecs::decode(format, text, std::span{byte_buffer}.first(0))));
-        BOOST_TEST(
-            std::ranges::all_of(byte_buffer, [](std::uint8_t byte) { return byte == 0x5a; }));
-        std::vector<std::uint8_t> appended_bytes{0x5a};
-        BOOST_TEST(is_configured_fault(
-            codecs::decode(format, text, codecs::tokens::append_to(appended_bytes))));
-        BOOST_TEST(appended_bytes == std::vector<std::uint8_t>{0x5a});
-        std::vector<std::uint8_t> assigned_bytes{0x5a};
-        BOOST_TEST(is_configured_fault(
-            codecs::decode(format, text, codecs::tokens::assign_to(assigned_bytes))));
-        BOOST_TEST(assigned_bytes == std::vector<std::uint8_t>{0x5a});
-        BOOST_TEST(
-            is_configured_fault(codecs::decode(format, text, codecs::tokens::return_string)));
-        BOOST_TEST(is_configured_fault(codecs::decode(format, text, codecs::tokens::fixed<1>{})));
-        BOOST_TEST(is_configured_fault(codecs::decode(format, text, codecs::tokens::secret)));
-        BOOST_TEST(is_configured_fault(codecs::decode<std::array<std::uint8_t, 1>>(format, text)));
-        BOOST_TEST(is_configured_fault(codecs::decode<codecs::bytes<1>>(format, text)));
-        BOOST_TEST(is_configured_fault(codecs::decode<std::vector<std::uint8_t>>(format, text)));
-        BOOST_TEST(is_configured_fault(codecs::decode<webcpp::secure::secret<1>>(format, text)));
-        BOOST_TEST(
-            is_configured_fault(codecs::decode<std::string>(format, text, std::allocator<char>{})));
-        auto const decoder = codecs::decoder(format);
-        BOOST_TEST(is_configured_fault(decoder.transform(characters_of(text), byte_buffer)));
-        BOOST_TEST(
-            std::ranges::all_of(byte_buffer, [](std::uint8_t byte) { return byte == 0x5a; }));
-        BOOST_TEST_EQ(decoder.output_size(characters_of(text)), 0U);
-        auto const secret_decoder = codecs::decoder(format, codecs::secret_operation);
-        BOOST_TEST(is_configured_fault(secret_decoder.transform(characters_of(text), byte_buffer)));
+        expect_the_fault_in_every_decode(format, text);
     }
 }
 
@@ -740,10 +752,10 @@ void over_streams_through_a_pipe() {
     // The outer link's error, invalid_character of "abq", and the inner link's, invalid_length of
     // the letters of "abc": the errors differ, so that each shows which link reported it.
     std::string const inner_fault = codecs::encode(test::letters, std::string_view{"abc"}).value();
-    std::array<std::pair<std::string_view, codecs::error>, 2> const faults{{
-        {std::string_view{"abq"}, codecs::error::invalid_character},
-        {std::string_view{inner_fault}, codecs::error::invalid_length},
-    }};
+    std::array<std::pair<std::string_view, codecs::error>, 2> const faults{
+        std::pair{std::string_view{"abq"}, codecs::error::invalid_character},
+        std::pair{std::string_view{inner_fault}, codecs::error::invalid_length},
+    };
     for (auto const& [text, expected_error] : faults) {
         auto const one_shot = codecs::decode(chain, text);
         BOOST_TEST(!one_shot.has_value() && one_shot.error() == expected_error);
