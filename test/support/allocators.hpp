@@ -7,14 +7,15 @@
 // The allocators of the tests' own, as the standard library's rules see them (owner decision 23):
 //
 // - throwing_allocator<T> throws std::bad_alloc on its fail_at-th allocation, counted across
-//   every copy and rebinding of it (a shared counter), and succeeds on every other; a standard
-//   container's own block (support/bookkeeping.hpp) is not counted; it is not
-//   declared when exceptions are off.
+//   every copy and rebinding of it (a shared counter), and succeeds on every other; it counts the
+//   blocks given back and those of them that did not read zero; a standard container's own block
+//   (support/bookkeeping.hpp) is not counted; it is not declared when exceptions are off.
 // - non_propagating_allocator<T> never propagates (on copy assignment, move assignment and swap)
 //   and compares equal only to a copy of itself, so that a container's move between two of them
 //   copies the bytes.
 // - wipe_checking_allocator<T> counts allocations and deallocations and records whether every
-//   byte it was given back read zero at deallocate.
+//   byte it was given back read zero at deallocate; a standard container's own block
+//   (support/bookkeeping.hpp), which holds no byte of a value, is not counted.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_ALLOCATORS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_ALLOCATORS_HPP
@@ -23,12 +24,20 @@
 
 #include <webcpp/codecs/config.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <new>
 #include <type_traits>
 
 namespace webcpp::codecs::test {
+
+/** Whether the `count` bytes at `block` all read zero. */
+inline bool reads_zero(void const* block, std::size_t count) noexcept {
+    auto const* const first_byte = static_cast<unsigned char const*>(block);
+    return std::all_of(first_byte, first_byte + count,
+                       [](unsigned char byte_value) { return byte_value == 0; });
+}
 
 #ifndef WEBCPP_CODECS_NO_EXCEPTIONS
 
@@ -38,6 +47,10 @@ struct throwing_state {
     std::size_t fail_at = 0;
     /** The allocations made so far. */
     std::size_t allocations = 0;
+    /** The blocks given back. */
+    std::size_t deallocations = 0;
+    /** The blocks given back with a byte that did not read zero. */
+    std::size_t unwiped_deallocations = 0;
 };
 
 /** An allocator that throws `std::bad_alloc` on its `fail_at`-th allocation. */
@@ -71,8 +84,14 @@ public:
         return std::allocator<T>{}.allocate(count);
     }
 
-    /** Returns the elements. */
+    /** Counts the block, and whether a byte of it was not zero, and returns it. */
     void deallocate(T* pointer, std::size_t count) noexcept {
+        if (!is_bookkeeping(count * sizeof(T), alignof(T))) {
+            ++state_->deallocations;
+            if (!reads_zero(pointer, count * sizeof(T))) {
+                ++state_->unwiped_deallocations;
+            }
+        }
         std::allocator<T>{}.deallocate(pointer, count);
     }
 
@@ -176,20 +195,19 @@ public:
 
     /** Allocates `count` elements. */
     [[nodiscard]] T* allocate(std::size_t count) {
-        ++state_->allocations;
+        if (!is_bookkeeping(count * sizeof(T), alignof(T))) {
+            ++state_->allocations;
+        }
         return std::allocator<T>{}.allocate(count);
     }
 
     /** Counts the block, whether it is all zero, and returns it. */
     void deallocate(T* pointer, std::size_t count) noexcept {
-        ++state_->deallocations;
-        auto const* const first_byte = reinterpret_cast<unsigned char const*>(pointer);
-        bool all_zero = true;
-        for (std::size_t index = 0; index < count * sizeof(T); ++index) {
-            all_zero = all_zero && first_byte[index] == 0;
-        }
-        if (all_zero) {
-            ++state_->wiped_deallocations;
+        if (!is_bookkeeping(count * sizeof(T), alignof(T))) {
+            ++state_->deallocations;
+            if (reads_zero(pointer, count * sizeof(T))) {
+                ++state_->wiped_deallocations;
+            }
         }
         std::allocator<T>{}.deallocate(pointer, count);
     }

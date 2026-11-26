@@ -9,8 +9,9 @@
 // what it held; and the first N that does not throw gives the right result. A program that needs
 // exceptions, built with them on in every lane (the Jamfile). A standard container's own block
 // (the MSVC STL's debug proxy, allocated in noexcept constructors) is neither counted nor failed by
-// throwing_allocator (support/bookkeeping.hpp, as document's tests leave it out). Later tasks add
-// their rows.
+// throwing_allocator (support/bookkeeping.hpp, as document's tests leave it out). A secret heap
+// type whose allocation throws keeps its value, and every buffer it gives back reads zero. Later
+// tasks add their rows.
 
 #include "support/allocators.hpp"
 #include "support/letters.hpp"
@@ -24,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <new>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,6 +39,7 @@ namespace tokens = webcpp::codecs::tokens;
 using throwing_string =
     std::basic_string<char, std::char_traits<char>, test::throwing_allocator<char>>;
 using throwing_bytes = std::vector<std::uint8_t, test::throwing_allocator<std::uint8_t>>;
+using throwing_secret = codecs::basic_secret_byte_vector<test::throwing_allocator<std::uint8_t>>;
 
 /** More than a small string holds: the allocation cannot be avoided. */
 constexpr std::size_t input_size = 24;
@@ -205,6 +208,85 @@ void a_typed_decode_throws_through() {
     BOOST_TEST(attempts >= 1U);
 }
 
+/** Whether `secret` holds `expected`. */
+bool holds(throwing_secret const& secret, std::span<std::uint8_t const> expected) {
+    return std::ranges::equal(secret.view(), expected);
+}
+
+void a_secret_growth_keeps_its_bytes() {
+    auto const all_bytes = input_bytes();
+    auto const held = std::span<std::uint8_t const>{all_bytes}.first(16);
+    std::size_t attempts = 0;
+    for (std::size_t fail_at = 1;; ++fail_at) {
+        test::throwing_allocator<std::uint8_t> const allocator{0};
+        std::vector<std::uint8_t> expected(held.begin(), held.end());
+        bool thrown = false;
+        {
+            throwing_secret secret{allocator};
+            secret.append(held);
+            allocator.arm(fail_at);
+            try {
+                // Each call allocates once: a growth past the capacity, a larger capacity, a
+                // buffer of the size, a copy.
+                secret.append(all_bytes);
+                expected.insert(expected.end(), all_bytes.begin(), all_bytes.end());
+                secret.reserve(secret.capacity() + 1);
+                secret.shrink_to_fit();
+                auto const copy = secret.clone();
+                BOOST_TEST(holds(copy, expected));
+            } catch (std::bad_alloc const&) {
+                thrown = true;
+            }
+            // The value is the one before the call that threw.
+            BOOST_TEST(holds(secret, expected));
+        }
+        // Every buffer came back, and none of them held a byte.
+        BOOST_TEST(allocator.state()->deallocations >= 1U);
+        BOOST_TEST_EQ(allocator.state()->unwiped_deallocations, 0U);
+        if (!thrown) {
+            BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
+            break;
+        }
+        ++attempts;
+    }
+    BOOST_TEST_EQ(attempts, 4U);
+}
+
+void a_secret_move_between_unequal_allocators_keeps_both() {
+    auto const all_bytes = input_bytes();
+    auto const target_bytes = std::span<std::uint8_t const>{all_bytes}.first(4);
+    std::size_t attempts = 0;
+    for (std::size_t fail_at = 1;; ++fail_at) {
+        test::throwing_allocator<std::uint8_t> const target_allocator{0};
+        test::throwing_allocator<std::uint8_t> const source_allocator{0};
+        bool thrown = false;
+        {
+            throwing_secret target{target_allocator};
+            target.append(target_bytes);
+            throwing_secret source{source_allocator};
+            source.append(all_bytes);
+            target_allocator.arm(fail_at);
+            try {
+                // Unequal and not propagating: a copy into a buffer of the target's allocator.
+                target = std::move(source);
+                BOOST_TEST(holds(target, all_bytes));
+            } catch (std::bad_alloc const&) {
+                thrown = true;
+                BOOST_TEST(holds(target, target_bytes));
+                // NOLINTNEXTLINE(bugprone-use-after-move): a move that threw left it whole
+                BOOST_TEST(holds(source, all_bytes));
+            }
+        }
+        BOOST_TEST_EQ(target_allocator.state()->unwiped_deallocations, 0U);
+        BOOST_TEST_EQ(source_allocator.state()->unwiped_deallocations, 0U);
+        if (!thrown) {
+            break;
+        }
+        ++attempts;
+    }
+    BOOST_TEST_EQ(attempts, 1U);
+}
+
 }  // namespace
 
 int main() {
@@ -213,5 +295,7 @@ int main() {
     assign_to_keeps_the_string();
     decode_into_a_vector_keeps_it();
     a_typed_decode_throws_through();
+    a_secret_growth_keeps_its_bytes();
+    a_secret_move_between_unequal_allocators_keeps_both();
     return boost::report_errors();
 }

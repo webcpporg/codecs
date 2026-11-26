@@ -29,6 +29,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -336,6 +337,36 @@ void check_fixed_tokens() {
     BOOST_TEST(verdict);
 }
 
+/** The secret results in place (Task 5) allocate nothing, nor does a heap one that holds nothing.
+ */
+void check_secret_results() {
+    bool volatile verdict = false;
+    expect_no_allocation("the fixed secret results", [&] {
+        codecs::secret_text<64> held_text;
+        codecs::detail::fixed_access::writable(held_text)[0] = 's';
+        codecs::detail::fixed_access::resize(held_text, 1);
+        codecs::secret_text<64> const moved_text{std::move(held_text)};
+        codecs::secret_text<64> const cloned_text = moved_text.clone();
+        codecs::secret_bytes<32> held_bytes;
+        codecs::detail::fixed_access::writable(held_bytes)[0] = 0x5a;
+        codecs::detail::fixed_access::resize(held_bytes, 1);
+        codecs::secret_bytes<32> moved_bytes;
+        moved_bytes = std::move(held_bytes);
+        codecs::secret_bytes<32> const cloned_bytes = moved_bytes.clone();
+        verdict = cloned_text.view() == "s" && cloned_bytes.view()[0] == 0x5a;
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("an empty secret on the heap", [&] {
+        codecs::secret_byte_vector empty_bytes;
+        empty_bytes.append(std::span<std::uint8_t const>{});
+        codecs::secret_string empty_text;
+        empty_text.clear();
+        codecs::secret_string const moved_text{std::move(empty_text)};
+        verdict = empty_bytes.empty() && moved_text.empty() && empty_bytes.clone().empty();
+    });
+    BOOST_TEST(verdict);
+}
+
 /** The default and typed forms refuse an input whose bound saturates (Review Focus 2) before they
  allocate anything: the heap results are never built. */
 void check_saturating_refusals() {
@@ -381,6 +412,7 @@ int main() {
     check_buffer_forms();
     check_fixed_results();
     check_fixed_tokens();
+    check_secret_results();
     check_saturating_refusals();
     return boost::report_errors();
 }

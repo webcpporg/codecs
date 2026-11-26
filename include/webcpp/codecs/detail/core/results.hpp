@@ -6,8 +6,10 @@
 
 /**
  The fixed results of webcpp::codecs: `text<N>` and `bytes<N>`, which hold their elements in
- place and are inputs too. The specialization point `fixed_byte_storage`, which lets a library's
- fixed type be the target of a typed decode, is declared in contract.hpp.
+ place and are inputs too, and the core's one door to the storage and the size of every fixed
+ result, the secret ones of secret_types.hpp included. The specialization point
+ `fixed_byte_storage`, which lets a library's fixed type be the target of a typed decode, is
+ declared in contract.hpp.
 */
 #ifndef WEBCPP_CODECS_DETAIL_CORE_RESULTS_HPP
 #define WEBCPP_CODECS_DETAIL_CORE_RESULTS_HPP
@@ -24,6 +26,12 @@
 #include <string_view>
 
 namespace webcpp::codecs {
+
+template <std::size_t N>
+class secret_text;
+
+template <std::size_t N>
+class secret_bytes;
 
 namespace detail {
 
@@ -216,6 +224,31 @@ struct fixed_access {
     /** Sets the size of a `bytes` whose first `new_size` bytes were written. */
     template <std::size_t N>
     static constexpr void resize(bytes<N>& fixed_bytes, std::size_t new_size) noexcept {
+        fixed_bytes.bytes_size_ = new_size;
+    }
+
+    /** The whole storage of a `secret_text`, to write the first `size` characters of. */
+    template <std::size_t N>
+    [[nodiscard]] static std::span<char, N> writable(secret_text<N>& fixed_text) noexcept {
+        return std::span<char, N>{fixed_text.characters_};
+    }
+
+    /** The whole storage of a `secret_bytes`, to write the first `size` bytes of. */
+    template <std::size_t N>
+    [[nodiscard]] static std::span<std::uint8_t, N> writable(
+        secret_bytes<N>& fixed_bytes) noexcept {
+        return std::span<std::uint8_t, N>{fixed_bytes.held_bytes_};
+    }
+
+    /** Sets the size of a `secret_text` whose first `new_size` characters were written. */
+    template <std::size_t N>
+    static void resize(secret_text<N>& fixed_text, std::size_t new_size) noexcept {
+        fixed_text.text_size_ = new_size;
+    }
+
+    /** Sets the size of a `secret_bytes` whose first `new_size` bytes were written. */
+    template <std::size_t N>
+    static void resize(secret_bytes<N>& fixed_bytes, std::size_t new_size) noexcept {
         fixed_bytes.bytes_size_ = new_size;
     }
 };

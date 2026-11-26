@@ -20,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -92,6 +93,46 @@ static_assert(
 static_assert(!noexcept(codecs::decode<std::pmr::vector<std::uint8_t>>(
     test::letters, "ab", std::pmr::polymorphic_allocator<std::uint8_t>{})));
 static_assert(!noexcept(codecs::decode<std::string>(test::letters, "ab", std::allocator<char>{})));
+// The secret results (Task 5): every member of the fixed ones is noexcept, a move of a heap one
+// is, and the members of a heap one that allocate are not.
+static_assert(std::is_nothrow_default_constructible_v<codecs::secret_text<64>>);
+static_assert(std::is_nothrow_move_constructible_v<codecs::secret_text<64>>);
+static_assert(std::is_nothrow_move_assignable_v<codecs::secret_text<64>>);
+static_assert(std::is_nothrow_destructible_v<codecs::secret_text<64>>);
+static_assert(noexcept(std::declval<codecs::secret_text<64> const&>().size()));
+static_assert(noexcept(std::declval<codecs::secret_text<64> const&>().data()));
+static_assert(noexcept(codecs::secret_text<64>::capacity()));
+static_assert(noexcept(std::declval<codecs::secret_text<64> const&>().view()));
+static_assert(noexcept(std::declval<codecs::secret_text<64> const&>().clone()));
+static_assert(std::is_nothrow_default_constructible_v<codecs::secret_bytes<32>>);
+static_assert(std::is_nothrow_move_constructible_v<codecs::secret_bytes<32>>);
+static_assert(std::is_nothrow_move_assignable_v<codecs::secret_bytes<32>>);
+static_assert(std::is_nothrow_destructible_v<codecs::secret_bytes<32>>);
+static_assert(noexcept(std::declval<codecs::secret_bytes<32> const&>().size()));
+static_assert(noexcept(std::declval<codecs::secret_bytes<32> const&>().data()));
+static_assert(noexcept(codecs::secret_bytes<32>::capacity()));
+static_assert(noexcept(std::declval<codecs::secret_bytes<32> const&>().view()));
+static_assert(noexcept(std::declval<codecs::secret_bytes<32> const&>().clone()));
+static_assert(std::is_nothrow_move_constructible_v<codecs::secret_byte_vector>);
+static_assert(std::is_nothrow_move_constructible_v<codecs::secret_string>);
+static_assert(std::is_nothrow_move_constructible_v<codecs::pmr::secret_byte_vector>);
+static_assert(std::is_nothrow_destructible_v<codecs::secret_byte_vector>);
+static_assert(noexcept(codecs::secret_byte_vector{std::allocator<std::uint8_t>{}}));
+static_assert(noexcept(codecs::pmr::secret_string{std::pmr::polymorphic_allocator<char>{}}));
+static_assert(noexcept(std::declval<codecs::secret_byte_vector&>().clear()));
+static_assert(noexcept(std::declval<codecs::secret_byte_vector const&>().view()));
+static_assert(noexcept(std::declval<codecs::secret_byte_vector const&>().size()));
+static_assert(noexcept(std::declval<codecs::secret_byte_vector const&>().get_allocator()));
+static_assert(
+    !noexcept(std::declval<codecs::secret_byte_vector&>().append(std::span<std::uint8_t const>{})));
+static_assert(!noexcept(std::declval<codecs::secret_byte_vector&>().reserve(1)));
+static_assert(!noexcept(std::declval<codecs::secret_byte_vector&>().resize_for_overwrite(1)));
+static_assert(!noexcept(std::declval<codecs::secret_byte_vector&>().shrink_to_fit()));
+static_assert(!noexcept(std::declval<codecs::secret_byte_vector const&>().clone()));
+static_assert(!noexcept(std::declval<codecs::secret_string&>().append(std::string_view{})));
+static_assert(!noexcept(std::declval<codecs::secret_string&>().reserve(1)));
+static_assert(!noexcept(std::declval<codecs::secret_string const&>().clone()));
+
 // append_to of a vector is for decode, and a vector token is no text token.
 static_assert(!codecs::detail::text_token<
               decltype(tokens::append_to(std::declval<std::vector<std::uint8_t>&>()))>);

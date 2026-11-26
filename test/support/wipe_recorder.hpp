@@ -1,0 +1,81 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+// The wipe's test seam of webcpp::secure, recorded (secure's wipe_record_test, in a header of
+// codecs' tests): a program built with WEBCPP_SECURE_TEST_WIPE_RECORD (its Jamfile line) includes
+// this header first, in one translation unit only, since it defines the seam's function. Every
+// wipe of secure::erase_secret and of secure::secret<N> then reports here, once its bytes are
+// zero: where, how many bytes, and whether they read zero when it was reported.
+
+#ifndef WEBCPP_CODECS_TEST_SUPPORT_WIPE_RECORDER_HPP
+#define WEBCPP_CODECS_TEST_SUPPORT_WIPE_RECORDER_HPP
+
+#ifndef WEBCPP_SECURE_TEST_WIPE_RECORD
+#error "the program is built with WEBCPP_SECURE_TEST_WIPE_RECORD (test/Jamfile)"
+#endif
+
+#include <webcpp/secure/detail/wipe.hpp>
+
+#include <array>
+#include <cstddef>
+
+namespace webcpp::codecs::test {
+
+/** One wipe. */
+struct wipe_entry {
+    /** The first byte wiped, or null for none. */
+    void const* address = nullptr;
+    /** How many bytes. */
+    std::size_t size = 0;
+    /** Whether every byte read zero when the wipe was reported. */
+    bool zero = false;
+};
+
+/** The wipes reported since the last @ref clear_wipes: the first 64 of them, and their count. */
+struct wipe_log {
+    /** The wipes, in order. */
+    std::array<wipe_entry, 64> entries{};
+    /** How many were reported, also past the entries kept. */
+    std::size_t count = 0;
+};
+
+/** The seam's record, which secure's wipe reaches through the function below. */
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the seam's record
+inline wipe_log wipes;
+
+/** Forgets the wipes reported so far. */
+inline void clear_wipes() noexcept {
+    wipes = wipe_log{};
+}
+
+/** Whether a wipe of `size` bytes at `address`, all zero, was reported. */
+inline bool wiped(void const* address, std::size_t size) noexcept {
+    for (std::size_t index = 0; index < wipes.count && index < wipes.entries.size(); ++index) {
+        wipe_entry const& entry = wipes.entries[index];
+        if (entry.address == address && entry.size == size && entry.zero) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace webcpp::codecs::test
+
+void webcpp::secure::test::wipe_record(void const* wiped_data, std::size_t byte_count) noexcept {
+    bool all_zero = true;
+    auto const* const wiped_bytes = static_cast<unsigned char const*>(wiped_data);
+    for (std::size_t index = 0; index < byte_count; ++index) {
+        all_zero = all_zero && wiped_bytes[index] == 0;
+    }
+    codecs::test::wipe_log& log = codecs::test::wipes;
+    if (log.count < log.entries.size()) {
+        log.entries[log.count] =
+            codecs::test::wipe_entry{.address = wiped_data, .size = byte_count, .zero = all_zero};
+    }
+    ++log.count;
+}
+
+#endif  // WEBCPP_CODECS_TEST_SUPPORT_WIPE_RECORDER_HPP

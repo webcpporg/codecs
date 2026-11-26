@@ -10,8 +10,8 @@
 // the arena; the allocators of the tests' own are checked against the standard's rules, too. A
 // standard container's own block, which the MSVC STL's debug containers allocate through their
 // allocator, is no allocation of an operation: the arena leaves it out (support/bookkeeping.hpp),
-// as document's and trystero's tests do, and it reaches the global operator new never. Later tasks
-// add their rows.
+// as document's and trystero's tests do, and it reaches the global operator new never. The secret
+// heap types over the arena give it back every buffer wiped. Later tasks add their rows.
 
 #include "support/counting.hpp"
 
@@ -181,6 +181,60 @@ void a_typed_decode_with_an_allocator() {
     BOOST_TEST_EQ(arena.allocation_count(), before);
 }
 
+/** The secret heap types over the arena (Task 5): every buffer, the old ones of a growth too, comes
+ from the arena and goes back to it wiped, and the global operator new sees none. */
+void secret_types_over_an_arena() {
+    test::recording_resource arena;
+    auto const input = bytes_32();
+    expect_no_global_allocation("pmr::secret_byte_vector", [&] {
+        codecs::pmr::secret_byte_vector secret{&arena};
+        secret.append(input);
+        BOOST_TEST_EQ(arena.allocation_count(), 1U);
+        BOOST_TEST(arena.owns(secret.data()));
+        secret.append(input);  // past the capacity: a second buffer of the arena's
+        BOOST_TEST_EQ(arena.allocation_count(), 2U);
+        BOOST_TEST(arena.owns(secret.data()));
+        BOOST_TEST_EQ(arena.deallocation_count(), 1U);
+        BOOST_TEST_EQ(secret.size(), 2 * input.size());
+        // A clone takes the allocator std::allocator_traits gives a copy: for a
+        // polymorphic_allocator, the default memory resource, as a std::pmr container's copy.
+        std::array<std::byte, 256> copy_storage{};
+        std::pmr::monotonic_buffer_resource copies{copy_storage.data(), copy_storage.size(),
+                                                   std::pmr::null_memory_resource()};
+        std::pmr::memory_resource* const previous = std::pmr::set_default_resource(&copies);
+        auto const copy = secret.clone();
+        std::pmr::set_default_resource(previous);
+        BOOST_TEST(copy.get_allocator().resource() == &copies);
+        BOOST_TEST(std::ranges::equal(copy.view(), secret.view()));
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 2U);
+    BOOST_TEST_EQ(arena.deallocation_count(), 2U);
+    // A monotonic arena never reuses what it is given back: each buffer still reads zero in it.
+    for (std::size_t index = 0; index < arena.allocation_count(); ++index) {
+        auto const& block = arena.allocation(index);
+        auto const* const first_byte = static_cast<unsigned char const*>(block.pointer);
+        BOOST_TEST(std::all_of(first_byte, first_byte + block.size,
+                               [](unsigned char byte_value) { return byte_value == 0; }));
+    }
+    std::string const characters(40, 's');
+    expect_no_global_allocation("pmr::secret_string", [&] {
+        codecs::pmr::secret_string secret{&arena};
+        secret.append(characters);
+        BOOST_TEST(arena.owns(secret.data()));
+        BOOST_TEST(secret.view() == characters);
+        BOOST_TEST(secret.get_allocator().resource() == &arena);
+        // A move assignment between two strings of the same arena takes the buffer.
+        codecs::pmr::secret_string target{&arena};
+        target = std::move(secret);
+        BOOST_TEST(target.view() == characters);
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 3U);
+    BOOST_TEST_EQ(arena.deallocation_count(), 3U);
+    // With no allocator, the default memory resource, as std::pmr's containers.
+    codecs::pmr::secret_byte_vector const defaulted;
+    BOOST_TEST(defaulted.get_allocator().resource() == std::pmr::get_default_resource());
+}
+
 void the_allocators_of_the_tests_own() {
     // non_propagating_allocator: equal only to a copy.
     test::non_propagating_allocator<char> const first_allocator{1};
@@ -221,6 +275,7 @@ int main() {
     append_to_a_pmr_string();
     assign_to_a_pmr_vector();
     a_typed_decode_with_an_allocator();
+    secret_types_over_an_arena();
     the_allocators_of_the_tests_own();
     return boost::report_errors();
 }
