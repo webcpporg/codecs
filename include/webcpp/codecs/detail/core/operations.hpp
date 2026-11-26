@@ -272,7 +272,7 @@ template <class Result, bool Secret, class F, class Input, class... Allocators>
     }();
     std::size_t output_size = 0;
     if constexpr (value_encodable<Input, F>) {
-        output_size = value_codec<F, Input>::encoded_size(format_value, input_value);
+        output_size = value_encoded_size<Secret>(format_value, input_value);
     } else {
         if (auto const size_fault = input_size_fault(format_value, input_view.size())) {
             return *size_fault;
@@ -294,7 +294,7 @@ template <class Result, bool Secret, class F, class Input, class... Allocators>
     };
     result<std::size_t> written_size = std::size_t{0};
     if constexpr (value_encodable<Input, F>) {
-        written_size = value_codec<F, Input>::encode(format_value, input_value, output_span());
+        written_size = value_encode<Secret>(format_value, input_value, output_span());
     } else {
         written_size = codec_encode<Secret>(format_value, input_view, output_span());
     }
@@ -331,21 +331,19 @@ inline constexpr bool decode_is_fixed =
 */
 template <class Value, class F, class Input>
 constexpr bool typed_decode_is_noexcept() {
+    constexpr bool secret = secret_operation_v<F, Value, void>;
     if constexpr (value_decodable<Value, F>) {
         using value_type = value_codec<F, Value>;
         if constexpr (value_type::output == output_kind::bytes && byte_input<Input>) {
-            return noexcept(
-                value_type::decode(std::declval<F const&>(), std::declval<input_view_t<Input>>()));
+            return value_decode_is_noexcept<secret, F, Value, input_view_t<Input>>();
         } else if constexpr (value_type::output == output_kind::text && text_input<Input>) {
-            return noexcept(
-                value_type::decode(std::declval<F const&>(), std::declval<text_view_t<Input>>()));
+            return value_decode_is_noexcept<secret, F, Value, text_view_t<Input>>();
         } else {
-            return noexcept(value_type::decode(std::declval<F const&>(),
-                                               std::declval<value_input_view<F, Value>>()));
+            return value_decode_is_noexcept<secret, F, Value, value_input_view<F, Value>>();
         }
     } else {
         return has_codec<F> && decode_is_fixed<Value> &&
-               decode_calls_are_noexcept<F, Input, secret_operation_v<F, Value, void>>();
+               decode_calls_are_noexcept<F, Input, secret>();
     }
 }
 
@@ -481,7 +479,7 @@ template <bool Secret, class Token, class F, class Input>
     }();
     std::size_t output_size = 0;
     if constexpr (from_value) {
-        output_size = value_codec<F, Input>::encoded_size(format_value, input_value);
+        output_size = value_encoded_size<Secret>(format_value, input_value);
     } else {
         if (auto const size_fault = input_size_fault(format_value, input_view.size())) {
             return *size_fault;
@@ -496,13 +494,12 @@ template <bool Secret, class Token, class F, class Input>
     auto* const prepared = token_object.prepare(output_size);
     result<std::size_t> written_size = std::size_t{0};
     if constexpr (from_value) {
-        using value_type = value_codec<F, Input>;
-        if constexpr (value_type::output == output_kind::bytes) {
-            written_size =
-                value_type::encode(format_value, input_value,
-                                   std::span<std::uint8_t>{as_byte_pointer(prepared), output_size});
+        if constexpr (value_codec<F, Input>::output == output_kind::bytes) {
+            written_size = value_encode<Secret>(
+                format_value, input_value,
+                std::span<std::uint8_t>{as_byte_pointer(prepared), output_size});
         } else {
-            written_size = value_type::encode(
+            written_size = value_encode<Secret>(
                 format_value, input_value, std::span<char>{as_char_pointer(prepared), output_size});
         }
     } else {
@@ -629,18 +626,18 @@ template <bool Secret, class F, class Text, class Token>
 
 /**
  Encodes `input_value`, a value of a value codec, into the caller's buffer: the exact size checked
- against the buffer's, then the value codec's `encode` into the first elements.
+ against the buffer's, then the value codec's `encode` into the first elements; its secret
+ overloads when `Secret` and it has them (R7).
 */
-template <class F, class Input, class Element>
+template <bool Secret, class F, class Input, class Element>
 [[nodiscard]] result<std::size_t> encode_value_into_buffer(
     F const& format_value, Input const& input_value,
-    std::span<Element> output_buffer) noexcept(encode_calls_are_noexcept<F, Input, false>()) {
-    std::size_t const output_size = value_codec<F, Input>::encoded_size(format_value, input_value);
+    std::span<Element> output_buffer) noexcept(encode_calls_are_noexcept<F, Input, Secret>()) {
+    std::size_t const output_size = value_encoded_size<Secret>(format_value, input_value);
     if (output_buffer.size() < output_size) {
         return error::output_too_small;
     }
-    return value_codec<F, Input>::encode(format_value, input_value,
-                                         output_buffer.first(output_size));
+    return value_encode<Secret>(format_value, input_value, output_buffer.first(output_size));
 }
 
 /** Whether an encode of `Input` in `F` into `Token`, as it was passed, cannot throw. */
@@ -725,7 +722,8 @@ template <format F, class Input>
  the exact size is @ref error::output_too_small. The bytes are then written at the start of
  `output_buffer`, whose other bytes are unchanged. The errors the value codec returns reach the
  caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds secure's
- timing guard while the value codec runs.
+ timing guard while the value codec runs, which runs its overloads that take `detail::secret_tag`
+ first where it has them (R7).
 
  @tparam F The format's type.
  @tparam Input The value's type, one `value_codec<F, Input>` encodes into bytes.
@@ -740,12 +738,14 @@ template <format F, class Input>
 [[nodiscard]] result<std::size_t> encode(
     F const& format_value, Input const& input_value,
     std::span<std::uint8_t>
-        output_buffer) noexcept(detail::encode_calls_are_noexcept<F, Input, false>()) {
+        output_buffer) noexcept(detail::encode_calls_are_noexcept<F, Input,
+                                                                  detail::secret_operation_v<
+                                                                      F, Input, void>>()) {
     if constexpr (detail::secret_operation_v<F, Input, void>) {
         secure::timing_guard const timing_scope{true};
-        return detail::encode_value_into_buffer(format_value, input_value, output_buffer);
+        return detail::encode_value_into_buffer<true>(format_value, input_value, output_buffer);
     } else {
-        return detail::encode_value_into_buffer(format_value, input_value, output_buffer);
+        return detail::encode_value_into_buffer<false>(format_value, input_value, output_buffer);
     }
 }
 
@@ -757,7 +757,8 @@ template <format F, class Input>
  the exact size is @ref error::output_too_small. The text is then written at the start of
  `output_buffer`, whose other characters are unchanged. The errors the value codec returns reach
  the caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds
- secure's timing guard while the value codec runs.
+ secure's timing guard while the value codec runs, which runs its overloads that take
+ `detail::secret_tag` first where it has them (R7).
 
  @tparam F The format's type.
  @tparam Input The value's type, one `value_codec<F, Input>` encodes into text.
@@ -769,14 +770,14 @@ template <format F, class Input>
 template <format F, class Input>
     requires(detail::value_encodable<Input, F> &&
              value_codec<F, Input>::output == output_kind::text)
-[[nodiscard]] result<std::size_t> encode(
-    F const& format_value, Input const& input_value,
-    std::span<char> output_buffer) noexcept(detail::encode_calls_are_noexcept<F, Input, false>()) {
+[[nodiscard]] result<std::size_t>
+encode(F const& format_value, Input const& input_value, std::span<char> output_buffer) noexcept(
+    detail::encode_calls_are_noexcept<F, Input, detail::secret_operation_v<F, Input, void>>()) {
     if constexpr (detail::secret_operation_v<F, Input, void>) {
         secure::timing_guard const timing_scope{true};
-        return detail::encode_value_into_buffer(format_value, input_value, output_buffer);
+        return detail::encode_value_into_buffer<true>(format_value, input_value, output_buffer);
     } else {
-        return detail::encode_value_into_buffer(format_value, input_value, output_buffer);
+        return detail::encode_value_into_buffer<false>(format_value, input_value, output_buffer);
     }
 }
 
@@ -984,16 +985,20 @@ template <class Value, class F, class Input>
         if constexpr (value_type::output == output_kind::bytes && detail::byte_input<Input>) {
             if constexpr (secret) {
                 secure::timing_guard const timing_scope{true};
-                return value_type::decode(format_value, detail::bounded_input_bytes(input_value));
+                return detail::value_decode<true, Value>(format_value,
+                                                         detail::bounded_input_bytes(input_value));
             } else {
-                return value_type::decode(format_value, detail::bounded_input_bytes(input_value));
+                return detail::value_decode<false, Value>(format_value,
+                                                          detail::bounded_input_bytes(input_value));
             }
         } else if constexpr (value_type::output == output_kind::text && detail::text_input<Input>) {
             if constexpr (secret) {
                 secure::timing_guard const timing_scope{true};
-                return value_type::decode(format_value, detail::bounded_text_view(input_value));
+                return detail::value_decode<true, Value>(format_value,
+                                                         detail::bounded_text_view(input_value));
             } else {
-                return value_type::decode(format_value, detail::bounded_text_view(input_value));
+                return detail::value_decode<false, Value>(format_value,
+                                                          detail::bounded_text_view(input_value));
             }
         } else {
             // The pair converts; this input is not what the value codec reads.

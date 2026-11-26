@@ -222,6 +222,17 @@ static_assert(noexcept(codecs::decode<test::number>(be16_over_letters, codecs::t
 static_assert(!noexcept(codecs::decode<test::number>(be16_over_letters, std::string_view{})));
 static_assert(!noexcept(codecs::encode(be16_over_letters, test::hex_number{})));
 static_assert(!noexcept(codecs::encode(be16_over_letters, test::hex_number{}, std::span<char>{})));
+// Made secret by a token, a value chain runs the overloads that take secret_tag (R7), in place as
+// the public one is when the value codec states its bound.
+static_assert(noexcept(codecs::encode(be16_over_letters, test::number{}, tokens::secret)));
+static_assert(!noexcept(codecs::encode(be16_over_letters, test::hex_number{}, tokens::secret)));
+static_assert(noexcept(
+    codecs::value_codec<std::remove_cv_t<decltype(be16_over_letters)>, test::number>::encode(
+        over_detail::secret_tag{}, be16_over_letters, test::number{}, std::span<char>{})));
+static_assert(!noexcept(
+    codecs::value_codec<std::remove_cv_t<decltype(be16_over_letters)>,
+                        test::hex_number>::encoded_size(over_detail::secret_tag{},
+                                                        be16_over_letters, test::hex_number{})));
 // A chain of a chain is in place when every link is.
 constexpr codecs::over three_links{test::letters, letters_over_letters};
 static_assert(noexcept(codecs::encode(three_links, std::array<std::uint8_t, 8>{})));

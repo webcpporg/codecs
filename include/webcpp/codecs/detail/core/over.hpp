@@ -75,7 +75,9 @@ struct over_name {
  `outer`, decoding decodes with `outer` and then decodes that output with `inner`.
 
  `Outer` is a format with a `codec` (text feeds it as bytes); `Inner` is a format with a `codec`,
- or one a `value_codec` converts a value in. `over` is a format whose `name` is the name of the
+ or one a `value_codec` converts a value in. Both are constrained by the concept `format`: a value
+ codec's format is copyable and has a `name` as every format has. `over` is a format whose `name`
+ is the name of the
  outer link, then the characters " over ", then the name of the inner link, and class template
  argument deduction builds it from the two links, with or without the allocator as a third
  argument. A chain is constant time when both links are, and secret when any link's operation is:
@@ -92,6 +94,15 @@ struct over_name {
  reaches the caller, the buffer forms of the core among them (the one allocating buffer form),
  and with a bound known at compile time they are `noexcept` and allocate nothing. `over` stays
  one-shot: its stream counterpart is `pipe`.
+
+ An intermediate in place is held for every bound known at compile time, with no cap, so that
+ `over` with a static bound allocates nothing, as the spec's Allocation requirement says. Its cost
+ is the stack: an array of the middle bound (the inner link's bound on the input's size for an
+ encode, the outer link's bound on the text's size for a decode) in the frame of each of `over`'s
+ functions, one for each level of a chain of chains. A caller with a large input of a static size
+ who wants the intermediate on the heap passes it as a view of a dynamic extent
+ (`std::span<std::uint8_t const>`, `std::string_view`), whose intermediate comes from `allocator`;
+ the allocator of a result or a token is not the intermediate's.
 
  @tparam Outer The format that writes the final text and reads it first.
  @tparam Inner The format whose bytes the outer link encodes and decodes.
@@ -712,7 +723,8 @@ template <class Inner, class Value>
 }
 
 /**
- Whether a chain of values of `Value` over `Inner` is secret: the value is, or its link says so.
+ Whether a chain of values of `Value` over `Inner` is secret of its own: the value is, or its link
+ says so. An operation made secret by its token calls the overloads that take `secret_tag` instead.
 */
 template <class Inner, class Value>
 inline constexpr bool over_value_is_secret =
@@ -724,15 +736,11 @@ inline constexpr bool over_value_is_secret =
 */
 template <bool Secret, class Outer, class Inner, class Value>
 [[nodiscard]] constexpr bool over_value_encode_is_noexcept() {
-    using inner_codec = value_codec<Inner, Value>;
     constexpr std::size_t middle_bound = inner_value_bound<Inner, Value>();
     using middle_view = intermediate_bytes<middle_bound>;
-    using inner_output = value_output_span<Inner, Value>;
     return middle_bound != std::dynamic_extent &&
-           noexcept(inner_codec::encoded_size(std::declval<Inner const&>(),
-                                              std::declval<Value const&>())) &&
-           noexcept(inner_codec::encode(std::declval<Inner const&>(), std::declval<Value const&>(),
-                                        std::declval<inner_output>())) &&
+           value_encoded_size_is_noexcept<Secret, Inner, Value>() &&
+           value_encode_is_noexcept<Secret, Inner, Value>() &&
            codec_encoded_size_is_noexcept<Secret, Outer, middle_view>() &&
            codec_encode_is_noexcept<Secret, Outer, middle_view>();
 }
@@ -748,22 +756,21 @@ template <bool Secret, class Outer, class Inner, class Value, class View>
     return middle_bound != std::dynamic_extent &&
            codec_decoded_size_is_noexcept<Secret, Outer, View>() &&
            codec_decode_is_noexcept<Secret, Outer, View>() &&
-           noexcept(inner_codec::decode(std::declval<Inner const&>(), std::declval<middle_view>()));
+           value_decode_is_noexcept<Secret, Inner, Value, middle_view>();
 }
 
-/** Runs the value codec of `Inner` into `middle`, as the span its output kind writes. */
-template <class Inner, class Value, class Intermediate>
+/**
+ Runs the value codec of `Inner` into `middle`, as the span its output kind writes: its secret
+ overload when `Secret` and it has one (R7).
+*/
+template <bool Secret, class Inner, class Value, class Intermediate>
 [[nodiscard]] result<std::size_t> encode_value_into(
     Inner const& inner_format, Value const& held_value,
-    Intermediate&
-        middle) noexcept(noexcept(value_codec<Inner, Value>::
-                                      encode(inner_format, held_value,
-                                             std::declval<value_output_span<Inner, Value>>()))) {
+    Intermediate& middle) noexcept(value_encode_is_noexcept<Secret, Inner, Value>()) {
     if constexpr (value_codec<Inner, Value>::output == output_kind::bytes) {
-        return value_codec<Inner, Value>::encode(inner_format, held_value, middle.bytes());
+        return value_encode<Secret>(inner_format, held_value, middle.bytes());
     } else {
-        return value_codec<Inner, Value>::encode(inner_format, held_value,
-                                                 intermediate_characters(middle));
+        return value_encode<Secret>(inner_format, held_value, intermediate_characters(middle));
     }
 }
 
@@ -774,13 +781,12 @@ template <bool Secret, class Outer, class Inner, class Allocator, class Value>
     Value const&
         held_value) noexcept(over_value_encode_is_noexcept<Secret, Outer, Inner, Value>()) {
     constexpr std::size_t middle_bound = inner_value_bound<Inner, Value>();
-    std::size_t const middle_size =
-        value_codec<Inner, Value>::encoded_size(chain.inner, held_value);
+    std::size_t const middle_size = value_encoded_size<Secret>(chain.inner, held_value);
     if (past_bound<middle_bound>(middle_size)) {
         return std::numeric_limits<std::size_t>::max();
     }
     over_intermediate<middle_bound, Secret, Allocator> middle{middle_size, chain.allocator};
-    result<std::size_t> const written = encode_value_into(chain.inner, held_value, middle);
+    result<std::size_t> const written = encode_value_into<Secret>(chain.inner, held_value, middle);
     if (!written) {
         return codec<Outer>::max_encoded_size(middle_size);
     }
@@ -796,13 +802,12 @@ template <bool Secret, class Outer, class Inner, class Allocator, class Value>
     std::span<char>
         output_characters) noexcept(over_value_encode_is_noexcept<Secret, Outer, Inner, Value>()) {
     constexpr std::size_t middle_bound = inner_value_bound<Inner, Value>();
-    std::size_t const middle_size =
-        value_codec<Inner, Value>::encoded_size(chain.inner, held_value);
+    std::size_t const middle_size = value_encoded_size<Secret>(chain.inner, held_value);
     if (past_bound<middle_bound>(middle_size)) {
         return error::input_too_long;
     }
     over_intermediate<middle_bound, Secret, Allocator> middle{middle_size, chain.allocator};
-    result<std::size_t> const written = encode_value_into(chain.inner, held_value, middle);
+    result<std::size_t> const written = encode_value_into<Secret>(chain.inner, held_value, middle);
     if (!written) {
         return written;
     }
@@ -819,7 +824,6 @@ template <bool Secret, class Outer, class Inner, class Allocator, class Value, c
 [[nodiscard]] result<Value>
 over_value_decode(over<Outer, Inner, Allocator> const& chain, View text_characters) noexcept(
     over_value_decode_is_noexcept<Secret, Outer, Inner, Value, View>()) {
-    using inner_codec = value_codec<Inner, Value>;
     constexpr std::size_t middle_bound = decoded_bound<Outer, view_bound_v<View>>();
     result<std::size_t> const middle_size =
         codec_decoded_size<Secret>(chain.outer, text_characters);
@@ -837,12 +841,12 @@ over_value_decode(over<Outer, Inner, Allocator> const& chain, View text_characte
     if (!written) {
         return written.error();
     }
-    if constexpr (inner_codec::output == output_kind::bytes) {
-        return inner_codec::decode(chain.inner,
-                                   next_bytes<middle_bound>(middle, written.unsafe_value()));
+    if constexpr (value_codec<Inner, Value>::output == output_kind::bytes) {
+        return value_decode<Secret, Value>(
+            chain.inner, next_bytes<middle_bound>(middle, written.unsafe_value()));
     } else {
-        return inner_codec::decode(chain.inner,
-                                   next_text<middle_bound>(middle, written.unsafe_value()));
+        return value_decode<Secret, Value>(chain.inner,
+                                           next_text<middle_bound>(middle, written.unsafe_value()));
     }
 }
 
@@ -886,6 +890,25 @@ struct over_value_encoding<Outer, Inner, Allocator, Value> {
         return over_value_encode<over_value_is_secret<Inner, Value>>(chain, held_value,
                                                                      output_characters);
     }
+
+    /**
+     The exact size of the text of `held_value` in a secret operation, also one made secret by its
+     token alone: the intermediate wiped, both links' secret overloads run (R7).
+    */
+    [[nodiscard]] static std::size_t encoded_size(
+        secret_tag /*secret*/, over<Outer, Inner, Allocator> const& chain,
+        Value const&
+            held_value) noexcept(over_value_encode_is_noexcept<true, Outer, Inner, Value>()) {
+        return over_value_encoded_size<true>(chain, held_value);
+    }
+
+    /** Writes the text of `held_value` into `output_characters` in a secret operation. */
+    [[nodiscard]] static result<std::size_t> encode(
+        secret_tag /*secret*/, over<Outer, Inner, Allocator> const& chain, Value const& held_value,
+        std::span<char> output_characters) noexcept(over_value_encode_is_noexcept<true, Outer,
+                                                                                  Inner, Value>()) {
+        return over_value_encode<true>(chain, held_value, output_characters);
+    }
 };
 
 /** The decoding half of a chain's value codec, which exists when the inner value codec decodes. */
@@ -905,6 +928,15 @@ struct over_value_decoding<Outer, Inner, Allocator, Value> {
         return over_value_decode<over_value_is_secret<Inner, Value>, Outer, Inner, Allocator,
                                  Value>(chain, text_characters);
     }
+
+    /** The value `text_characters` decodes to, in a secret operation: the intermediate wiped. */
+    template <character_view View>
+    [[nodiscard]] static result<Value> decode(
+        secret_tag /*secret*/, over<Outer, Inner, Allocator> const& chain,
+        View text_characters) noexcept(over_value_decode_is_noexcept<true, Outer, Inner, Value,
+                                                                     View>()) {
+        return over_value_decode<true, Outer, Inner, Allocator, Value>(chain, text_characters);
+    }
 };
 
 }  // namespace detail
@@ -918,8 +950,10 @@ struct over_value_decoding<Outer, Inner, Allocator, Value> {
  reads that. Its encoding is text. It states `max_encoded_size` when the inner value codec does
  and the outer link's bound on it fits, so that the default result is in place, and it is secret
  when the value is (`is_secret_v`) or the inner value codec says so, which wipes the intermediate
- and runs the outer link's secret arithmetic. Its functions are `noexcept` exactly when the
- intermediate is in place (ruling R3), as `codec<over<...>>`'s are.
+ and runs both links' secret arithmetic. Its overloads that take `detail::secret_tag` first do the
+ same, and the core calls them in every secret operation (ruling R7), one made secret by its token
+ alone (`tokens::secret`, a token whose `secret` is true) included. Its functions are `noexcept`
+ exactly when the intermediate is in place (ruling R3), as `codec<over<...>>`'s are.
 
  @tparam Outer The outer link's type.
  @tparam Inner The inner link's type.

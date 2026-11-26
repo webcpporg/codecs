@@ -22,3 +22,4 @@ build-project refused_token ;
 build-project refused_allocator ;
 build-project refused_secret_overload ;
 build-project refused_secret_parameters ;
+build-project refused_secret_value_overload ;

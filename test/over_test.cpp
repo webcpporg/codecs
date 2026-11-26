@@ -9,13 +9,15 @@
 // codec, the default results it gives (in place when the input's type states its size), its bounds
 // and the refusals that follow from them, the order of the errors, nesting, constant time, and the
 // secret chain: the links' secret overloads run (ruling R7) and the intermediate, in place and on
-// the heap, is wiped, as secure's wipe seam records it.
+// the heap, is wiped, as secure's wipe seam records it, also for a chain of a value codec made
+// secret by its token alone.
 
 #include "support/wipe_recorder.hpp"
 
 #include "support/be16.hpp"
 #include "support/letters.hpp"
 #include "support/saturating.hpp"
+#include "support/secret_tokens.hpp"
 #include "support/tagged_letters.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -265,12 +267,12 @@ void the_errors_and_their_order() {
     // The outer link's character error first.
     BOOST_TEST(codecs::decode<test::number>(be16_over_letters, "bcdebz").error() ==
                codecs::error::invalid_character);
-    // The inner link's data error of a decode through the sizes: letters of letters, whose inner
-    // text is invalid ("qq" is "b" 'q' as the inner letters, outside a to p).
     // An odd count of letters in the inner text: the outer link decodes "abc" and the inner link
     // finds it odd.
     BOOST_TEST(codecs::decode(letters_over_letters, letters_of(std::string_view{"abc"})).error() ==
                codecs::error::invalid_length);
+    // A character outside the inner link's alphabet: the outer link decodes the text to "aq", and
+    // the inner link finds 'q', past 'p'.
     std::string const invalid_inner =
         codecs::encode(test::letters, std::string_view{"aq"}, tokens::return_string).value();
     BOOST_TEST(codecs::decode(letters_over_letters, invalid_inner).error() ==
@@ -540,6 +542,75 @@ void the_links_secret_overloads_run_in_a_secret_chain() {
     BOOST_TEST_EQ(test::tagged_calls.total(), 6U);
 }
 
+void a_secret_token_makes_a_value_chain_secret() {
+    // A public value through a secret token: the core calls the chain's value codec's overloads
+    // that take secret_tag, which wipe the intermediate and run the outer link's secret arithmetic.
+    constexpr auto chain = codecs::over{test::letters, test::be16};
+    test::clear_wipes();
+    auto const encoded = codecs::encode(chain, test::number{0x1234}, tokens::secret);
+    static_assert(std::is_same_v<decltype(encoded), codecs::result<codecs::secret_text<4>> const>);
+    BOOST_TEST(encoded.value().view() == "bcde");
+    // The two bytes of be16, in place between the links, wiped.
+    BOOST_TEST(wiped_of_size(2));
+    // The same value in a public operation wipes nothing.
+    test::clear_wipes();
+    BOOST_TEST(codecs::encode(chain, test::number{0x1234}).has_value());
+    BOOST_TEST_EQ(test::wipes.count, 0U);
+    // A value codec of text with no stated bound: the four digits on the heap, wiped before the
+    // allocator gets them back.
+    test::clear_wipes();
+    auto const heap_encoded = codecs::encode(chain, test::hex_number{0x1234}, tokens::secret);
+    static_assert(
+        std::is_same_v<decltype(heap_encoded), codecs::result<codecs::secret_string> const>);
+    BOOST_TEST(heap_encoded.value().view() == letters_of(std::string_view{"1234"}));
+    BOOST_TEST(wiped_of_size(4));
+    // tagged_letters as the outer link: a public operation runs none of its secret overloads, the
+    // secret token its encoded_size once (the exact size) and its encode once.
+    constexpr auto tagged_chain = codecs::over{test::tagged_letters, test::be16};
+    test::tagged_calls.reset();
+    BOOST_TEST(codecs::encode(tagged_chain, test::number{0x1234}).has_value());
+    BOOST_TEST(
+        codecs::encode(tagged_chain, test::number{0x1234}, tokens::return_string).has_value());
+    BOOST_TEST_EQ(test::tagged_calls.total(), 0U);
+    auto const tagged = codecs::encode(tagged_chain, test::number{0x1234}, tokens::secret);
+    BOOST_TEST(tagged.value().view() == "bcde");
+    BOOST_TEST_EQ(test::tagged_calls.encoded_size, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.encode, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.total(), 2U);
+    // A token of a program's own whose secret is true does the same, its result its own.
+    test::clear_wipes();
+    test::tagged_calls.reset();
+    auto const own = codecs::encode(tagged_chain, test::number{0x1234}, test::secret_text_token{});
+    static_assert(std::is_same_v<decltype(own), codecs::result<std::string> const>);
+    BOOST_TEST(own.value() == "bcde");
+    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST_EQ(test::tagged_calls.encoded_size, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.encode, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.total(), 2U);
+    // And on the heap, through the program's token.
+    test::clear_wipes();
+    test::tagged_calls.reset();
+    test::secret_text_token text_token;
+    BOOST_TEST(codecs::encode(tagged_chain, test::hex_number{0x1234}, text_token).value() ==
+               letters_of(std::string_view{"1234"}));
+    BOOST_TEST(wiped_of_size(4));
+    BOOST_TEST_EQ(test::tagged_calls.total(), 2U);
+}
+
+void a_secret_value_chain_runs_the_outer_links_secret_decode() {
+    // A typed decode is secret by its value: the outer link's secret decoded_size and decode run,
+    // once for the chain's own decode.
+    constexpr auto chain = codecs::over{test::tagged_letters, seal_t{}};
+    test::tagged_calls.reset();
+    test::clear_wipes();
+    auto const decoded = codecs::decode<sealed_number>(chain, std::string_view{"bcde"});
+    BOOST_TEST(decoded.value() == sealed_number{0x1234});
+    BOOST_TEST_EQ(test::tagged_calls.decoded_size, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.decode, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.total(), 2U);
+    BOOST_TEST(wiped_of_size(2));
+}
+
 }  // namespace
 }  // namespace over_test
 
@@ -555,5 +626,7 @@ int main() {
     over_test::a_secret_chain_on_the_heap_wipes_too();
     over_test::a_secret_value_makes_the_chain_secret();
     over_test::the_links_secret_overloads_run_in_a_secret_chain();
+    over_test::a_secret_token_makes_a_value_chain_secret();
+    over_test::a_secret_value_chain_runs_the_outer_links_secret_decode();
     return boost::report_errors();
 }

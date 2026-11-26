@@ -78,9 +78,10 @@ template <format F>
 
 /**
  Whether the calls of a format's functions that an encode of `Input` in `F` makes cannot throw:
- the value codec's `encoded_size` and `encode` as it declares them, or the codec's through the
- core's dispatchers, which are `noexcept` for every codec but `over` with a heap intermediate
- (ruling R3). A pair that is not encodable is refused elsewhere.
+ the value codec's `encoded_size` and `encode` as it declares them (its secret overloads when
+ `Secret` and it has them), or the codec's through the core's dispatchers, which are `noexcept`
+ for every codec but `over` with a heap intermediate (ruling R3). A pair that is not encodable is
+ refused elsewhere.
 
  @tparam F The format's type.
  @tparam Input The input's type.
@@ -90,12 +91,8 @@ template <class F, class Input, bool Secret>
 [[nodiscard]] constexpr bool encode_calls_are_noexcept() {
     using input_type = std::remove_cvref_t<Input>;
     if constexpr (value_encodable<input_type, F>) {
-        using value_type = value_codec<F, input_type>;
-        return noexcept(value_type::encoded_size(std::declval<F const&>(),
-                                                 std::declval<input_type const&>())) &&
-               noexcept(value_type::encode(std::declval<F const&>(),
-                                           std::declval<input_type const&>(),
-                                           std::declval<value_output_span<F, input_type>>()));
+        return value_encoded_size_is_noexcept<Secret, F, input_type>() &&
+               value_encode_is_noexcept<Secret, F, input_type>();
     } else if constexpr (byte_input<input_type> && has_codec<F>) {
         using view_type = input_view_t<input_type>;
         return codec_encoded_size_is_noexcept<Secret, F, view_type>() &&
@@ -134,7 +131,7 @@ template <format F, class Input>
     Input const& input_value) noexcept(encode_calls_are_noexcept<F, Input, true>()) {
     secure::timing_guard const timing_scope{true};
     if constexpr (value_encodable<Input, F>) {
-        return value_codec<F, Input>::encoded_size(format_value, input_value);
+        return value_encoded_size<true>(format_value, input_value);
     } else {
         return codec_encoded_size<true>(format_value, bounded_input_bytes(input_value));
     }
@@ -190,7 +187,7 @@ encoded_size(F const& format_value, Input const& input_value) noexcept(
     } else if constexpr (detail::secret_operation_v<F, Input, void>) {
         return detail::secret_encoded_size(format_value, input_value);
     } else if constexpr (detail::value_encodable<Input, F>) {
-        return value_codec<F, Input>::encoded_size(format_value, input_value);
+        return detail::value_encoded_size<false>(format_value, input_value);
     } else {
         return codec<F>::encoded_size(format_value, detail::bounded_input_bytes(input_value));
     }

@@ -60,9 +60,9 @@ codecs-run secret_fixed : secret_fixed_test.cpp
 codecs-run secret_heap : secret_heap_test.cpp
   : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
 # Secret operations (D10): by the value, the value codec, the token or the
-# requested type; D9's secret column; a format's secret_tag overloads (R7);
-# every temporary of the core wiped, as secure's wipe seam records it; the fixed
-# secret forms allocate nothing.
+# requested type; D9's secret column; the secret_tag overloads of a codec and
+# of a value codec (R7); every temporary of the core wiped, as secure's wipe
+# seam records it; the fixed secret forms allocate nothing.
 codecs-run secret_operation : secret_operation_test.cpp
   : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
 # The timing guard of a secret operation: one guard of codecs' for each, none

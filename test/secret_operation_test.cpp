@@ -6,9 +6,10 @@
 
 // Secret operations (D10): an operation is secret by the value's is_secret, the value codec's
 // secret, the token's secret or the requested type of a typed decode, and then returns D9's secret
-// column, runs a format's secret_tag overloads where it has them (ruling R7), and wipes every
-// temporary of the core, as secure's wipe seam (support/wipe_recorder.hpp) records it. The fixed
-// secret forms allocate nothing, as support/counting.hpp's operator new sees. The spec's scenarios
+// column, runs the secret_tag overloads of a format's codec or value codec where it has them
+// (ruling R7), and wipes every temporary of the core, as secure's wipe seam
+// (support/wipe_recorder.hpp) records it. The fixed secret forms allocate nothing, as
+// support/counting.hpp's operator new sees. The spec's scenarios
 // "A secret type encodes to a wiped text", "secure's secret is secret" and "A secret result type
 // is secret", here on the format letters (Task 13 adds hex's). A token of the program's own whose
 // secret is true makes the operation secret and keeps its result type; every token the core makes
@@ -152,10 +153,159 @@ struct failing_value_codec {
     }
 };
 
+/** The calls of the tagged value codec's overloads that take `detail::secret_tag` first. */
+struct tagged_value_counts {
+    /** The calls of `encoded_size`. */
+    std::size_t encoded_size = 0;
+    /** The calls of `encode`. */
+    std::size_t encode = 0;
+    /** The calls of `decode`. */
+    std::size_t decode = 0;
+
+    /** Every call. */
+    [[nodiscard]] std::size_t total() const noexcept { return encoded_size + encode + decode; }
+};
+
+/** The calls of the tagged value codec's secret overloads. */
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the test's record
+tagged_value_counts tagged_value_calls;
+
+/** A public value of the tagged value codec: sixteen bits. */
+struct tagged_number {
+    /** The bits. */
+    std::uint16_t value;
+
+    /** Equal when the bits are. */
+    bool operator==(tagged_number const&) const = default;
+};
+
+/** A value of the tagged value codec that is secret (`is_secret`): sixteen bits. */
+struct tagged_secret_number {
+    /** The bits. */
+    std::uint16_t value;
+
+    /** Equal when the bits are. */
+    bool operator==(tagged_secret_number const&) const = default;
+};
+
+/** A value whose value codec's secret decode takes parameters the core does not give. */
+struct misread_number {
+    /** The bits. */
+    std::uint16_t value;
+};
+
+/** The format of the tagged value codec. */
+struct tagged_values_t {
+    /** The format's name. */
+    static constexpr std::string_view name = "tagged values";
+};
+
+/** The format of the tagged value codec. */
+inline constexpr tagged_values_t tagged_values{};
+
+/**
+ A value codec of bytes whose arithmetic differs when the operation is secret (ruling R7): two
+ bytes, big endian, and the overloads that take `detail::secret_tag` first, which count their calls
+ and then convert as the others do.
+*/
+template <class Number>
+struct tagged_value_codec {
+    /** Bytes. */
+    static constexpr codecs::output_kind output = codecs::output_kind::bytes;
+    /** Two bytes, always. */
+    static constexpr std::size_t max_encoded_size = 2;
+
+    /** Two bytes. */
+    static std::size_t encoded_size(tagged_values_t const& /*format*/,
+                                    Number const& /*held_value*/) noexcept {
+        return 2;
+    }
+
+    /** Writes the high byte then the low byte. */
+    static codecs::result<std::size_t> encode(tagged_values_t const& /*format*/,
+                                              Number const& held_value,
+                                              std::span<std::uint8_t> output_bytes) noexcept {
+        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
+        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
+        return std::size_t{2};
+    }
+
+    /** Reads two bytes, big endian. */
+    static codecs::result<Number> decode(tagged_values_t const& /*format*/,
+                                         std::span<std::uint8_t const> input_bytes) noexcept {
+        if (input_bytes.size() != 2) {
+            return codecs::error::invalid_length;
+        }
+        unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
+        return Number{static_cast<std::uint16_t>(bits)};
+    }
+
+    /** The secret operation's `encoded_size`: counted, then the public one. */
+    static std::size_t encoded_size(codecs::detail::secret_tag /*secret*/,
+                                    tagged_values_t const& format_value,
+                                    Number const& held_value) noexcept {
+        ++tagged_value_calls.encoded_size;
+        return encoded_size(format_value, held_value);
+    }
+
+    /** The secret operation's `encode`: counted, then the public one. */
+    static codecs::result<std::size_t> encode(codecs::detail::secret_tag /*secret*/,
+                                              tagged_values_t const& format_value,
+                                              Number const& held_value,
+                                              std::span<std::uint8_t> output_bytes) noexcept {
+        ++tagged_value_calls.encode;
+        return encode(format_value, held_value, output_bytes);
+    }
+
+    /** The secret operation's `decode`: counted, then the public one. */
+    static codecs::result<Number> decode(codecs::detail::secret_tag /*secret*/,
+                                         tagged_values_t const& format_value,
+                                         std::span<std::uint8_t const> input_bytes) noexcept {
+        ++tagged_value_calls.decode;
+        return decode(format_value, input_bytes);
+    }
+};
+
 }  // namespace
 }  // namespace secret_operation
 
 namespace webcpp::codecs {
+
+/** The tagged value codec of a public number. */
+template <>
+struct value_codec<secret_operation::tagged_values_t, secret_operation::tagged_number>
+    : secret_operation::tagged_value_codec<secret_operation::tagged_number> {};
+
+/** The tagged value codec of a secret number. */
+template <>
+struct value_codec<secret_operation::tagged_values_t, secret_operation::tagged_secret_number>
+    : secret_operation::tagged_value_codec<secret_operation::tagged_secret_number> {};
+
+/** A value codec whose secret decode reads mutable bytes, which the core's view does not convert
+ to. */
+template <>
+struct value_codec<secret_operation::tagged_values_t, secret_operation::misread_number> {
+    /** Bytes. */
+    static constexpr output_kind output = output_kind::bytes;
+
+    /** Reads nothing. */
+    static result<secret_operation::misread_number> decode(
+        secret_operation::tagged_values_t const& /*format*/,
+        std::span<std::uint8_t const> /*input_bytes*/) noexcept {
+        return error::invalid_length;
+    }
+
+    /** The secret decode, of mutable bytes. */
+    static result<secret_operation::misread_number> decode(
+        detail::secret_tag /*secret*/, secret_operation::tagged_values_t const& /*format*/,
+        std::span<std::uint8_t> /*input_bytes*/) noexcept {
+        return error::invalid_length;
+    }
+};
+
+/** tagged_secret_number is secret. */
+template <>
+struct is_secret<secret_operation::tagged_secret_number> : std::true_type {};
 
 /** key32 is secret. */
 template <>
@@ -714,6 +864,77 @@ void a_public_operation_wipes_nothing() {
     BOOST_TEST_EQ(test::wipes.count, 0U);
 }
 
+void a_value_codecs_secret_arithmetic_runs_in_a_secret_operation() {
+    // R7 for a value codec: the core calls its overloads that take secret_tag first in a secret
+    // operation, whether the value, the value codec or the token makes it secret, and never in a
+    // public one.
+    tagged_value_calls = {};
+    auto const public_bytes = codecs::encode(tagged_values, tagged_number{0x1234});
+    BOOST_TEST(public_bytes.has_value());
+    std::array<std::uint8_t, 2> buffer{};
+    BOOST_TEST(codecs::encode(tagged_values, tagged_number{0x1234}, std::span{buffer}).has_value());
+    BOOST_TEST_EQ(codecs::encoded_size(tagged_values, tagged_number{0x1234}), 2U);
+    BOOST_TEST(codecs::decode<tagged_number>(tagged_values, buffer).value() ==
+               tagged_number{0x1234});
+    BOOST_TEST_EQ(tagged_value_calls.total(), 0U);
+    // The secret token: a public value, the secret column, the secret encoded_size and encode.
+    auto const through_token = codecs::encode(tagged_values, tagged_number{0x1234}, tokens::secret);
+    static_assert(
+        std::is_same_v<decltype(through_token), codecs::result<codecs::secret_bytes<2>> const>);
+    BOOST_TEST(std::ranges::equal(through_token.value().view(), buffer));
+    BOOST_TEST_EQ(tagged_value_calls.encoded_size, 1U);
+    BOOST_TEST_EQ(tagged_value_calls.encode, 1U);
+    BOOST_TEST_EQ(tagged_value_calls.total(), 2U);
+    // A token of a program's own whose secret is true, its result its own.
+    tagged_value_calls = {};
+    auto const own =
+        codecs::encode(tagged_values, tagged_number{0x1234}, test::secret_byte_token{});
+    static_assert(std::is_same_v<decltype(own), codecs::result<std::vector<std::uint8_t>> const>);
+    BOOST_TEST(std::ranges::equal(own.value(), buffer));
+    BOOST_TEST_EQ(tagged_value_calls.encoded_size, 1U);
+    BOOST_TEST_EQ(tagged_value_calls.encode, 1U);
+    BOOST_TEST_EQ(tagged_value_calls.total(), 2U);
+    // A secret value, in each form: the default result, the buffer form, the size, the typed
+    // decode.
+    tagged_value_calls = {};
+    auto const secret_encoded = codecs::encode(tagged_values, tagged_secret_number{0x1234});
+    static_assert(
+        std::is_same_v<decltype(secret_encoded), codecs::result<codecs::secret_bytes<2>> const>);
+    BOOST_TEST(std::ranges::equal(secret_encoded.value().view(), buffer));
+    BOOST_TEST_EQ(tagged_value_calls.encoded_size, 1U);
+    BOOST_TEST_EQ(tagged_value_calls.encode, 1U);
+    tagged_value_calls = {};
+    std::array<std::uint8_t, 2> secret_buffer{};
+    BOOST_TEST_EQ(
+        codecs::encode(tagged_values, tagged_secret_number{0x1234}, std::span{secret_buffer})
+            .value(),
+        2U);
+    BOOST_TEST_EQ(codecs::encoded_size(tagged_values, tagged_secret_number{0x1234}), 2U);
+    BOOST_TEST_EQ(tagged_value_calls.encoded_size, 2U);
+    BOOST_TEST_EQ(tagged_value_calls.encode, 1U);
+    tagged_value_calls = {};
+    BOOST_TEST(codecs::decode<tagged_secret_number>(tagged_values, secret_buffer).value() ==
+               tagged_secret_number{0x1234});
+    BOOST_TEST_EQ(tagged_value_calls.decode, 1U);
+    BOOST_TEST_EQ(tagged_value_calls.total(), 1U);
+}
+
+// The core's check of a value codec's secret overloads (R7): those that take the core's arguments
+// and return what the functions without the tag return pass; one of other parameters is found
+// (refused_secret_value_overload is the message case of another return type).
+static_assert(codecs::detail::secret_value_overloads_match<tagged_values_t, tagged_number>);
+static_assert(codecs::detail::takes_secret_value_decode<tagged_values_t, misread_number>);
+static_assert(!codecs::detail::has_secret_value_decode<tagged_values_t, misread_number>);
+static_assert(!codecs::detail::secret_value_overloads_match<tagged_values_t, misread_number>);
+
+// The secret overloads are noexcept, as the forms that call them are when nothing allocates.
+static_assert(noexcept(codecs::encode(tagged_values, tagged_number{}, tokens::secret)));
+static_assert(noexcept(codecs::encode(tagged_values, tagged_secret_number{})));
+static_assert(noexcept(codecs::encode(tagged_values, tagged_secret_number{},
+                                      std::declval<std::span<std::uint8_t>>())));
+static_assert(noexcept(codecs::decode<tagged_secret_number>(tagged_values,
+                                                            std::array<std::uint8_t, 2>{})));
+
 void the_secret_arithmetic_runs_in_a_secret_operation_alone() {
     // A public operation runs the format's public arithmetic.
     test::tagged_calls.reset();
@@ -813,6 +1034,7 @@ int main() {
     secret_operation::a_secret_shrink_wipes_the_tail();
     secret_operation::a_public_operation_wipes_nothing();
     secret_operation::the_secret_arithmetic_runs_in_a_secret_operation_alone();
+    secret_operation::a_value_codecs_secret_arithmetic_runs_in_a_secret_operation();
     secret_operation::the_fixed_secret_forms_allocate_nothing();
     return boost::report_errors();
 }

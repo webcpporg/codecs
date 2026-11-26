@@ -7,7 +7,8 @@
 /**
  The secrecy of webcpp::codecs (D10): the trait `is_secret`, its specializations for secure's
  `secret<N>` and codecs' secret results, `secure::secret<N>` as the target of a typed decode, when
- an operation is secret, and the core's call of a format's secret arithmetic (ruling R7).
+ an operation is secret, and the core's call of the secret arithmetic of a format's codec or value
+ codec (ruling R7).
 */
 #ifndef WEBCPP_CODECS_DETAIL_CORE_SECRECY_HPP
 #define WEBCPP_CODECS_DETAIL_CORE_SECRECY_HPP
@@ -188,7 +189,11 @@ inline constexpr bool secret_operation_v =
  when the operation is secret (ruling R7): base58's, whose public arithmetic exits early. The core
  calls such an overload of `encoded_size`, `decoded_size`, `encode` or `decode` in a secret
  operation when it exists, and the format's function of D3 otherwise; an overload that returns
- another type than the function without the tag stops the build.
+ another type than the function without the tag, or takes parameters the core's arguments do not
+ convert to, stops the build. A value codec's `encoded_size`, `encode` and `decode` take it alike:
+ its overloads run in an operation made secret by its token too (`tokens::secret`, a token whose
+ `secret` is true), where the value codec's own `secret` does not say so (`over`'s, which then
+ wipes its intermediate and runs its outer link's secret arithmetic).
 */
 struct secret_tag {
     /** Constructed by name only, so that `{}` never stands for it. */
@@ -415,6 +420,172 @@ template <bool Secret, class F, character_view View>
         return codec<F>::decode(secret_tag{}, format_value, text_characters, output_span);
     } else {
         return codec<F>::decode(format_value, text_characters, output_span);
+    }
+}
+
+/**
+ Whether `value_codec<F, V>` has an `encoded_size` of the arity of the core's call that takes
+ `secret_tag` first, of any parameters after it and any result, as for a codec's.
+*/
+template <class F, class V>
+concept takes_secret_value_encoded_size = requires(F const& format_value) {
+    value_codec<F, V>::encoded_size(secret_tag{}, format_value, any_argument{});
+};
+
+/** Whether `value_codec<F, V>` has an `encode` of that arity that takes `secret_tag` first. */
+template <class F, class V>
+concept takes_secret_value_encode = requires(F const& format_value) {
+    value_codec<F, V>::encode(secret_tag{}, format_value, any_argument{}, any_argument{});
+};
+
+/** Whether `value_codec<F, V>` has a `decode` of that arity that takes `secret_tag` first. */
+template <class F, class V>
+concept takes_secret_value_decode = requires(F const& format_value) {
+    value_codec<F, V>::decode(secret_tag{}, format_value, any_argument{});
+};
+
+/** Whether `value_codec<F, V>` has an `encoded_size` that takes `secret_tag` first, a size. */
+template <class F, class V>
+concept has_secret_value_encoded_size = requires(F const& format_value, V const& held_value) {
+    {
+        value_codec<F, V>::encoded_size(secret_tag{}, format_value, held_value)
+    } -> std::same_as<std::size_t>;
+};
+
+/** Whether `value_codec<F, V>` has an `encode` that takes `secret_tag` first and gives a result. */
+template <class F, class V>
+concept has_secret_value_encode =
+    requires(F const& format_value, V const& held_value, value_output_span<F, V> output_span) {
+        {
+            value_codec<F, V>::encode(secret_tag{}, format_value, held_value, output_span)
+        } -> std::same_as<result<std::size_t>>;
+    };
+
+/** Whether `value_codec<F, V>` has a `decode` that takes `secret_tag` first and gives a value. */
+template <class F, class V>
+concept has_secret_value_decode =
+    requires(F const& format_value, value_input_view<F, V> input_view) {
+        {
+            value_codec<F, V>::decode(secret_tag{}, format_value, input_view)
+        } -> std::same_as<result<V>>;
+    };
+
+/**
+ Whether every overload of `value_codec<F, V>` that takes `secret_tag` first, whatever its
+ parameters, is one the core calls and returns what the function of its name without the tag
+ returns: the requirement of the check below.
+*/
+template <class F, class V>
+inline constexpr bool secret_value_overloads_match =
+    (!takes_secret_value_encoded_size<F, V> || has_secret_value_encoded_size<F, V>) &&
+    (!takes_secret_value_encode<F, V> || has_secret_value_encode<F, V>) &&
+    (!takes_secret_value_decode<F, V> || has_secret_value_decode<F, V>);
+
+/**
+ Stops the build when an overload of `value_codec<F, V>` that takes `secret_tag` first returns
+ another type than the function without the tag, or takes parameters the core's arguments do not
+ convert to, as @ref check_secret_overloads does for a codec (R7).
+*/
+template <class F, class V>
+constexpr void check_secret_value_overloads() noexcept {
+    // Qualified, so that the compiler's message names the requirement as the core's.
+    static_assert(webcpp::codecs::detail::secret_value_overloads_match<F, V>,
+                  "webcpp::codecs: an overload of a value codec's encoded_size, encode or decode "
+                  "that takes detail::secret_tag first takes the parameters of the function "
+                  "without it and returns what it returns: std::size_t for encoded_size, "
+                  "webcpp::codecs::result<std::size_t> for encode, webcpp::codecs::result<Value> "
+                  "for decode");
+}
+
+/**
+ Whether the call of `value_codec<F, V>::encoded_size` that @ref value_encoded_size makes cannot
+ throw, as the value codec declares it.
+*/
+template <bool Secret, class F, class V>
+[[nodiscard]] constexpr bool value_encoded_size_is_noexcept() {
+    if constexpr (Secret && has_secret_value_encoded_size<F, V>) {
+        return noexcept(value_codec<F, V>::encoded_size(secret_tag{}, std::declval<F const&>(),
+                                                        std::declval<V const&>()));
+    } else {
+        return noexcept(
+            value_codec<F, V>::encoded_size(std::declval<F const&>(), std::declval<V const&>()));
+    }
+}
+
+/** Whether the call @ref value_encode makes cannot throw, as the value codec declares it. */
+template <bool Secret, class F, class V>
+[[nodiscard]] constexpr bool value_encode_is_noexcept() {
+    if constexpr (Secret && has_secret_value_encode<F, V>) {
+        return noexcept(value_codec<F, V>::encode(secret_tag{}, std::declval<F const&>(),
+                                                  std::declval<V const&>(),
+                                                  std::declval<value_output_span<F, V>>()));
+    } else {
+        return noexcept(value_codec<F, V>::encode(std::declval<F const&>(),
+                                                  std::declval<V const&>(),
+                                                  std::declval<value_output_span<F, V>>()));
+    }
+}
+
+/**
+ Whether the call @ref value_decode makes with a `View` cannot throw, as the value codec declares
+ it for that view.
+*/
+template <bool Secret, class F, class V, class View>
+[[nodiscard]] constexpr bool value_decode_is_noexcept() {
+    if constexpr (Secret && has_secret_value_decode<F, V>) {
+        return noexcept(value_codec<F, V>::decode(secret_tag{}, std::declval<F const&>(),
+                                                  std::declval<View>()));
+    } else {
+        return noexcept(value_codec<F, V>::decode(std::declval<F const&>(), std::declval<View>()));
+    }
+}
+
+/**
+ The exact size of the encoding of `held_value`: the value codec's overload that takes
+ `secret_tag` first in a secret operation when it has one (R7, which value codecs share with
+ codecs), its `encoded_size` otherwise.
+*/
+template <bool Secret, class F, class V>
+[[nodiscard]] constexpr std::size_t value_encoded_size(
+    F const& format_value,
+    V const& held_value) noexcept(value_encoded_size_is_noexcept<Secret, F, V>()) {
+    check_secret_value_overloads<F, V>();
+    if constexpr (Secret && has_secret_value_encoded_size<F, V>) {
+        return value_codec<F, V>::encoded_size(secret_tag{}, format_value, held_value);
+    } else {
+        return value_codec<F, V>::encoded_size(format_value, held_value);
+    }
+}
+
+/**
+ Writes the encoding of `held_value` into `output_span`, the span of the value codec's `output`:
+ its secret overload in a secret operation when it has one (R7), its `encode` otherwise.
+*/
+template <bool Secret, class F, class V>
+[[nodiscard]] constexpr result<std::size_t> value_encode(
+    F const& format_value, V const& held_value,
+    value_output_span<F, V> output_span) noexcept(value_encode_is_noexcept<Secret, F, V>()) {
+    check_secret_value_overloads<F, V>();
+    if constexpr (Secret && has_secret_value_encode<F, V>) {
+        return value_codec<F, V>::encode(secret_tag{}, format_value, held_value, output_span);
+    } else {
+        return value_codec<F, V>::encode(format_value, held_value, output_span);
+    }
+}
+
+/**
+ The value `input_view` decodes to: the value codec's secret overload in a secret operation when it
+ has one (R7), its `decode` otherwise. `input_view` is the bytes or the characters as the core
+ gives them, a @ref bounded_bytes or a @ref bounded_text when their type states a bound.
+*/
+template <bool Secret, class V, class F, class View>
+[[nodiscard]] constexpr result<V> value_decode(F const& format_value, View input_view) noexcept(
+    value_decode_is_noexcept<Secret, F, V, View>()) {
+    check_secret_value_overloads<F, V>();
+    if constexpr (Secret && has_secret_value_decode<F, V>) {
+        return value_codec<F, V>::decode(secret_tag{}, format_value, input_view);
+    } else {
+        return value_codec<F, V>::decode(format_value, input_view);
     }
 }
 
