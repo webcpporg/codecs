@@ -102,9 +102,9 @@ codecs-run buffered : buffered_test.cpp ;
 codecs-run format_transformer : format_transformer_test.cpp ;
 # Secret streams (D21): a transformer made with secret_operation, or of a secret
 # part (pipe, each, buffered), is move-only, enters a guard of codecs' in each
-# call, as secure's timing seam records it, with DIT set inside where the CPU has
-# it, and wipes its pending state on reset, on destruction and on a move, as
-# secure's wipe seam records it; a drain of one wipes its buffer.
+# call, as secure's timing seam records it, with DIT set inside where the CPU
+# has it, and wipes its pending state on reset, on destruction and on a move,
+# as secure's wipe seam records it; a drain of one wipes its buffer.
 codecs-run secret_stream : secret_stream_test.cpp
   : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
 # The default result of encode and decode without a token (D9).

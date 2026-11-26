@@ -91,8 +91,8 @@ public:
     }
 
     /** Copies `input` into `output`. */
-    [[nodiscard]] codecs::result<std::size_t> transform(std::span<std::uint8_t const> input,
-                                                        std::span<std::uint8_t> output) noexcept {
+    [[nodiscard]] static codecs::result<std::size_t> transform(
+        std::span<std::uint8_t const> input, std::span<std::uint8_t> output) noexcept {
         record_dit();
         if (output.size() < input.size()) {
             return codecs::error::output_too_small;
@@ -366,7 +366,7 @@ std::span<char const> characters_of(std::string_view text) {
 std::size_t wipes_inside(void const* object, std::size_t object_size, std::size_t size) {
     auto const* const first = static_cast<unsigned char const*>(object);
     auto const* const end = first + object_size;
-    std::less<void const*> const before;
+    std::less<> const before;
     std::size_t found = 0;
     for (std::size_t index = 0; index < test::wipes.count && index < test::wipes.entries.size();
          ++index) {
@@ -418,7 +418,7 @@ std::size_t wipes_at_destruction(std::optional<T>& holder, std::size_t size) {
 void every_call_of_a_secret_composition_is_guarded() {
     std::array<std::uint8_t, 31> const input = thirty_one_bytes();
     test::force_dit(false);
-    for (std::size_t span_size : {std::size_t{1}, std::size_t{3}, std::size_t{64}}) {
+    for (std::size_t const span_size : {std::size_t{1}, std::size_t{3}, std::size_t{64}}) {
         auto piped = codecs::pipe(codecs::encoder(test::letters, codecs::secret_operation),
                                   codecs::encoder(test::letters, codecs::secret_operation));
         static_assert(std::same_as<decltype(piped), secret_pipe>);
@@ -516,9 +516,8 @@ void dit_is_set_in_every_call_of_a_secret_composition() {
 
     // A probe called outside any guard finds DIT clear: the check above is not vacuous.
     dit_seen = dit_record{};
-    dit_probe alone;
     std::array<std::uint8_t, 31> copied{};
-    BOOST_TEST(alone.transform(input, copied).has_value());
+    BOOST_TEST(dit_probe::transform(input, copied).has_value());
     BOOST_TEST_EQ(dit_seen.calls, 1U);
     BOOST_TEST_EQ(dit_seen.calls_with_dit, 0U);
 }
@@ -576,6 +575,7 @@ void a_secret_encoders_pending_state_is_wiped() {
     BOOST_TEST(moved.receive(letter).has_value());
     test::clear_wipes();
     assigned = std::move(moved);
+    // NOLINTNEXTLINE(bugprone-use-after-move,hicpp-invalid-access-moved): the case under test
     BOOST_TEST_EQ(wipes_in(moved, 1), 1U);
     BOOST_TEST_EQ(text_of(moved, input, 3), text);
 }

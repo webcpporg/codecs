@@ -707,9 +707,9 @@ template <class T, class Sink, std::size_t N>
 [[nodiscard]] result<flow> drain(T& transformer, Sink&& sink, capacity_t<N> /*capacity*/) noexcept(
     detail::nothrow_drain<T, Sink>()) {
     if constexpr (stream_transformer<T>) {
-        std::array<typename T::output_type, N> buffer{};
-        detail::temporary_wipe<is_secret_v<T>, typename T::output_type> const buffer_wipe{
-            std::span{buffer}};
+        using output_type = T::output_type;
+        std::array<output_type, N> buffer{};
+        detail::temporary_wipe<is_secret_v<T>, output_type> const buffer_wipe{std::span{buffer}};
         return detail::drain_through(transformer, sink, std::span{buffer});
     } else {
         static_assert(stream_transformer<T>,
