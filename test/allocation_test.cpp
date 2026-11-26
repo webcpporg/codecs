@@ -390,6 +390,72 @@ void check_secret_operations() {
     BOOST_TEST(verdict);
 }
 
+/** Runs `body` and returns how many times operator new was called in it. */
+template <class Body>
+std::size_t allocations_of(Body body) {
+    std::size_t const before = test::counted_new.load();
+    body();
+    return test::counted_new.load() - before;
+}
+
+/** assign_to (the owner's ruling): a scratch in place when the bound is known at compile time and
+ at most 4096 elements, else a scratch of the target's allocator, one allocation; the result is
+ copied into the target, which keeps its buffer when it holds the result. */
+void check_assign_to_scratch() {
+    std::array<std::uint8_t, 2048> const at_the_limit{};    // 4096 letters
+    std::array<std::uint8_t, 2049> const past_the_limit{};  // 4098 letters
+    std::vector<std::uint8_t> const heap_input(100);        // a size known at run time
+    std::array<char, 8192> at_the_limit_text{};             // 4096 bytes
+    std::array<char, 8194> past_the_limit_text{};           // 4097 bytes
+    at_the_limit_text.fill('a');
+    past_the_limit_text.fill('a');
+    std::string text_target;
+    text_target.reserve(8192);
+    char const* const text_buffer = text_target.data();
+    std::vector<std::uint8_t> byte_target;
+    byte_target.reserve(8192);
+    std::uint8_t const* const byte_buffer = byte_target.data();
+    bool volatile verdict = false;
+    expect_no_allocation("assign_to of a static bound of 4096, in place", [&] {
+        verdict =
+            codecs::encode(test::letters, at_the_limit, codecs::tokens::assign_to(text_target))
+                .has_value() &&
+            codecs::decode(test::letters, at_the_limit_text, codecs::tokens::assign_to(byte_target))
+                .has_value();
+    });
+    BOOST_TEST(verdict);
+    BOOST_TEST_EQ(text_target.size(), 4096U);
+    BOOST_TEST_EQ(byte_target.size(), 4096U);
+    // Past it, and of a size known at run time: one allocation each, the heap scratch.
+    BOOST_TEST_EQ(allocations_of([&] {
+                      verdict = codecs::encode(test::letters, past_the_limit,
+                                               codecs::tokens::assign_to(text_target))
+                                    .has_value();
+                  }),
+                  1U);
+    BOOST_TEST(verdict);
+    BOOST_TEST_EQ(text_target.size(), 4098U);
+    BOOST_TEST_EQ(allocations_of([&] {
+                      verdict = codecs::decode(test::letters, past_the_limit_text,
+                                               codecs::tokens::assign_to(byte_target))
+                                    .has_value();
+                  }),
+                  1U);
+    BOOST_TEST(verdict);
+    BOOST_TEST_EQ(byte_target.size(), 4097U);
+    BOOST_TEST_EQ(allocations_of([&] {
+                      verdict = codecs::encode(test::letters, heap_input,
+                                               codecs::tokens::assign_to(text_target))
+                                    .has_value();
+                  }),
+                  1U);
+    BOOST_TEST(verdict);
+    BOOST_TEST_EQ(text_target.size(), 200U);
+    // Each time the target kept its buffer.
+    BOOST_TEST(text_target.data() == text_buffer);
+    BOOST_TEST(byte_target.data() == byte_buffer);
+}
+
 /** The default and typed forms refuse an input whose bound saturates (Review Focus 2) before they
  allocate anything: the heap results are never built. */
 void check_saturating_refusals() {
@@ -437,6 +503,7 @@ int main() {
     check_fixed_tokens();
     check_secret_results();
     check_secret_operations();
+    check_assign_to_scratch();
     check_saturating_refusals();
     return boost::report_errors();
 }

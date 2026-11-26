@@ -10,13 +10,19 @@
 // temporary of the core, as secure's wipe seam (support/wipe_recorder.hpp) records it. The fixed
 // secret forms allocate nothing, as support/counting.hpp's operator new sees. The spec's scenarios
 // "A secret type encodes to a wiped text", "secure's secret is secret" and "A secret result type
-// is secret", here on the format letters (Task 13 adds hex's).
+// is secret", here on the format letters (Task 13 adds hex's). A token of the program's own whose
+// secret is true makes the operation secret and keeps its result type; every token the core makes
+// (return_string's, fixed<N>'s, and append_to's and assign_to's in a secret operation) wipes what
+// it wrote and does not give, on a failure and in the tail a shrink cuts.
 
 #include "support/wipe_recorder.hpp"
 
 #include "support/counting.hpp"
 
+#include "support/be16.hpp"
 #include "support/letters.hpp"
+#include "support/secret_tokens.hpp"
+#include "support/shrinking.hpp"
 #include "support/tagged_letters.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -99,6 +105,12 @@ struct secret_failing_number {
 struct bounded_secret_failing_number {
     /** The bits. */
     std::uint16_t value;
+};
+
+/** A secret value whose value codec of text writes its characters and then fails. */
+struct secret_failing_word {
+    /** The characters. */
+    std::string characters;
 };
 
 /** A value of a secret value codec of text with no stated bound. */
@@ -245,6 +257,31 @@ struct value_codec<secret_operation::secret_values_t, secret_operation::secret_w
     }
 };
 
+/** The secret value codec of text that fails after writing: the characters, then
+ checksum_mismatch. */
+template <>
+struct value_codec<secret_operation::secret_values_t, secret_operation::secret_failing_word> {
+    /** Text. */
+    static constexpr output_kind output = output_kind::text;
+    /** The value is secret. */
+    static constexpr bool secret = true;
+
+    /** The characters. */
+    static std::size_t encoded_size(
+        secret_operation::secret_values_t const& /*format*/,
+        secret_operation::secret_failing_word const& held_value) noexcept {
+        return held_value.characters.size();
+    }
+
+    /** Writes the characters, then reports checksum_mismatch. */
+    static result<std::size_t> encode(secret_operation::secret_values_t const& /*format*/,
+                                      secret_operation::secret_failing_word const& held_value,
+                                      std::span<char> output_characters) noexcept {
+        std::ranges::copy(held_value.characters, output_characters.begin());
+        return error::checksum_mismatch;
+    }
+};
+
 }  // namespace webcpp::codecs
 
 namespace secret_operation {
@@ -275,6 +312,20 @@ static_assert(
 static_assert(secret_operation_v<test::letters_t, codecs::secret_bytes<32>, tokens::automatic>);
 static_assert(
     !secret_operation_v<test::letters_t, std::vector<std::uint8_t>, tokens::return_string_t<>>);
+
+// A token of the program's own whose secret is true makes the operation secret, its result the
+// token's own.
+static_assert(secret_operation_v<test::tagged_letters_t, std::array<std::uint8_t, 32>,
+                                 test::secret_text_token&>);
+static_assert(secret_operation_v<test::tagged_letters_t, codecs::detail::decoded_bytes,
+                                 test::secret_byte_token&>);
+static_assert(std::is_same_v<decltype(codecs::encode(test::tagged_letters,
+                                                     std::declval<std::array<std::uint8_t, 32>>(),
+                                                     std::declval<test::secret_text_token&>())),
+                             codecs::result<std::string>>);
+static_assert(std::is_same_v<decltype(codecs::decode(test::tagged_letters, std::string_view{},
+                                                     std::declval<test::secret_byte_token&>())),
+                             codecs::result<std::vector<std::uint8_t>>>);
 
 // tokens::secret: a tag of both directions, also callable with an allocator, that it keeps.
 static_assert(tokens::secret_t<>::secret);
@@ -373,6 +424,11 @@ bool wiped_elsewhere(void const* kept, std::size_t size) {
     return false;
 }
 
+/** Whether a wipe of `size` bytes, all zero, was recorded. */
+bool wiped_of_size(std::size_t size) {
+    return wiped_elsewhere(nullptr, size);
+}
+
 void a_secret_type_encodes_to_a_wiped_text() {
     key32 const key = make_key32();
     void const* storage = nullptr;
@@ -418,6 +474,7 @@ void a_libraries_secret_type_has_its_temporary_wiped() {
     test::clear_wipes();
     BOOST_TEST(codecs::decode<plain_key>(test::letters, "abab").error() ==
                codecs::error::invalid_length);
+    BOOST_TEST(wiped_of_size(32));
 }
 
 void a_secret_result_type_is_secret() {
@@ -482,11 +539,6 @@ void a_secret_value_codec() {
     BOOST_TEST(run_text.value().view() == "abpp");
 }
 
-/** Whether a wipe of `size` bytes, all zero, was recorded. */
-bool wiped_of_size(std::size_t size) {
-    return wiped_elsewhere(nullptr, size);
-}
-
 void a_failed_secret_operation_into_assign_to() {
     // The value codec writes its two secret bytes and then fails: assign_to's target keeps what it
     // held, and the scratch that held the bytes was wiped, from the target's allocator and in
@@ -511,6 +563,115 @@ void a_failed_secret_operation_into_assign_to() {
         codecs::encode(test::letters, make_key32(), tokens::assign_to(text_target)).has_value());
     BOOST_TEST(text_target == key_text());
     BOOST_TEST(wiped_of_size(64));
+}
+
+void a_programs_own_secret_token_makes_the_operation_secret() {
+    // The spec's tokens requirement: a token's static constexpr bool secret makes the operation
+    // secret. Each direction runs tagged_letters' secret overloads and gives the token's result.
+    std::array<std::uint8_t, 32> const public_bytes = key_bytes();
+    std::string const text_value = key_text();
+    test::tagged_calls.reset();
+    test::secret_text_token text_token;
+    auto const encoded = codecs::encode(test::tagged_letters, public_bytes, text_token);
+    BOOST_TEST(encoded.value() == text_value);
+    BOOST_TEST_EQ(test::tagged_calls.encoded_size, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.encode, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.total(), 2U);
+    test::tagged_calls.reset();
+    test::secret_byte_token byte_token;
+    auto const decoded =
+        codecs::decode(test::tagged_letters, std::string_view{text_value}, byte_token);
+    BOOST_TEST(std::ranges::equal(decoded.value(), public_bytes));
+    BOOST_TEST_EQ(test::tagged_calls.decoded_size, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.decode, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.total(), 2U);
+    // Passed as rvalues, the same; a text of a static size too.
+    test::tagged_calls.reset();
+    BOOST_TEST(
+        codecs::encode(test::tagged_letters, public_bytes, test::secret_text_token{}).has_value());
+    auto const fixed_text = codecs::encode(test::letters, public_bytes);
+    BOOST_TEST(codecs::decode(test::tagged_letters, fixed_text.value(), test::secret_byte_token{})
+                   .has_value());
+    BOOST_TEST_EQ(test::tagged_calls.total(), 4U);
+}
+
+/** A secure::secret<2> of 0x01 and 0xff, whose letters are "abpp". */
+secure::secret<2> make_short_secret() {
+    secure::secret<2> made;
+    made.writable()[0] = 0x01;
+    made.writable()[1] = 0xff;
+    return made;
+}
+
+void the_core_tokens_wipe_what_they_do_not_give() {
+    // A secret value codec of text writes its characters and then fails: the token of
+    // return_string, of fixed<N> and of append_to wipes what it wrote.
+    secret_failing_word const failing{.characters = "xy"};
+    test::clear_wipes();
+    BOOST_TEST(codecs::encode(secret_values, failing, tokens::return_string).error() ==
+               codecs::error::checksum_mismatch);
+    BOOST_TEST(wiped_of_size(2));
+    test::clear_wipes();
+    BOOST_TEST(codecs::encode(secret_values, failing, tokens::fixed<8>{}).error() ==
+               codecs::error::checksum_mismatch);
+    BOOST_TEST(wiped_of_size(2));
+    std::string appended = "kept";
+    test::clear_wipes();
+    BOOST_TEST(codecs::encode(secret_values, failing, tokens::append_to(appended)).error() ==
+               codecs::error::checksum_mismatch);
+    BOOST_TEST(appended == "kept");
+    BOOST_TEST(wiped_of_size(2));
+    std::vector<std::uint8_t> appended_bytes{9};
+    test::clear_wipes();
+    BOOST_TEST(codecs::encode(secret_values, secret_failing_number{0x1234},
+                              tokens::append_to(appended_bytes))
+                   .error() == codecs::error::checksum_mismatch);
+    BOOST_TEST((appended_bytes == std::vector<std::uint8_t>{9}));
+    BOOST_TEST(wiped_of_size(2));
+    // shrinking asks for one character more than it writes: a secret operation's shrink wipes the
+    // tail it cuts.
+    secure::secret<2> const secret_input = make_short_secret();
+    test::clear_wipes();
+    auto const returned = codecs::encode(test::shrinking, secret_input, tokens::return_string);
+    BOOST_TEST(returned.value() == "abpp");
+    BOOST_TEST(wiped_of_size(1));
+    test::clear_wipes();
+    auto const fixed_text = codecs::encode(test::shrinking, secret_input, tokens::fixed<8>{});
+    BOOST_TEST(fixed_text.value().view() == "abpp");
+    BOOST_TEST(wiped_of_size(1));
+    // The fixed token's own copy of the text is wiped once the result has it.
+    BOOST_TEST(wiped_of_size(4));
+    appended = "kept";
+    test::clear_wipes();
+    BOOST_TEST(
+        codecs::encode(test::shrinking, secret_input, tokens::append_to(appended)).has_value());
+    BOOST_TEST(appended == "keptabpp");
+    BOOST_TEST(wiped_of_size(1));
+    std::string assigned = "kept";
+    test::clear_wipes();
+    BOOST_TEST(
+        codecs::encode(test::shrinking, secret_input, tokens::assign_to(assigned)).has_value());
+    BOOST_TEST(assigned == "abpp");
+    BOOST_TEST(wiped_of_size(5));
+    // A public operation wipes nothing, through each token, whether it fails or shrinks.
+    std::array<std::uint8_t, 2> const public_input{0x01, 0xff};
+    std::vector<std::uint8_t> public_bytes{9};
+    test::clear_wipes();
+    BOOST_TEST(codecs::encode(test::shrinking, public_input, tokens::return_string).has_value());
+    BOOST_TEST(codecs::encode(test::shrinking, public_input, tokens::fixed<8>{}).has_value());
+    BOOST_TEST(
+        codecs::encode(test::shrinking, public_input, tokens::append_to(appended)).has_value());
+    BOOST_TEST(
+        codecs::encode(test::shrinking, public_input, tokens::assign_to(assigned)).has_value());
+    BOOST_TEST(
+        !codecs::encode(test::be16, test::failing_number{1}, tokens::return_string).has_value());
+    BOOST_TEST(
+        !codecs::encode(test::be16, test::failing_number{1}, tokens::fixed<8>{}).has_value());
+    BOOST_TEST(!codecs::encode(test::be16, test::failing_number{1}, tokens::append_to(public_bytes))
+                    .has_value());
+    BOOST_TEST(!codecs::encode(test::be16, test::failing_number{1}, tokens::assign_to(public_bytes))
+                    .has_value());
+    BOOST_TEST_EQ(test::wipes.count, 0U);
 }
 
 void the_secret_arithmetic_runs_in_a_secret_operation_alone() {
@@ -606,6 +767,8 @@ int main() {
     secret_operation::the_secret_token_both_ways();
     secret_operation::a_secret_value_codec();
     secret_operation::a_failed_secret_operation_into_assign_to();
+    secret_operation::a_programs_own_secret_token_makes_the_operation_secret();
+    secret_operation::the_core_tokens_wipe_what_they_do_not_give();
     secret_operation::the_secret_arithmetic_runs_in_a_secret_operation_alone();
     secret_operation::the_fixed_secret_forms_allocate_nothing();
     return boost::report_errors();

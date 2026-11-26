@@ -11,13 +11,14 @@
 // (the MSVC STL's debug proxy, allocated in noexcept constructors) is neither counted nor failed by
 // throwing_allocator (support/bookkeeping.hpp, as document's tests leave it out). A secret heap
 // type whose allocation throws keeps its value, and every buffer it gives back reads zero; so does
-// every buffer of a secret operation through tokens::secret(allocator). Later tasks add their
-// rows.
+// every buffer of a secret operation through tokens::secret(allocator), and assign_to's scratch
+// of a secret operation. Later tasks add their rows.
 
 #include "support/allocators.hpp"
 #include "support/letters.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/secure/secret.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 
@@ -316,8 +317,10 @@ void a_secret_move_between_unequal_allocators_keeps_both() {
 }
 
 void the_secret_token_throws_through() {
-    // A secret encode through tokens::secret(allocator): the allocator's exception reaches the
-    // caller, and every buffer the operation had allocated was given back zero.
+    // A secret encode through tokens::secret(allocator), then a clone of its result: two
+    // allocations, so that the second fails after the first gave a buffer that held the secret
+    // text. The allocator's exception reaches the caller, and every buffer allocated before it was
+    // given back zero.
     std::vector<std::uint8_t> const held_bytes(input_size, 0x5a);  // the heap: not a static size
     std::string const expected =
         codecs::encode(test::letters, held_bytes, tokens::return_string).value();
@@ -329,6 +332,8 @@ void the_secret_token_throws_through() {
             auto const encoded =
                 codecs::encode(test::letters, held_bytes, tokens::secret(allocator));
             BOOST_TEST(encoded.value().view() == expected);
+            auto const copy = encoded.value().clone();
+            BOOST_TEST(copy.view() == expected);
         } catch (std::bad_alloc const&) {
             thrown = true;
         }
@@ -338,10 +343,14 @@ void the_secret_token_throws_through() {
             BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
             break;
         }
+        // From the second on, a buffer of the secret text was allocated before the throw.
+        BOOST_TEST_EQ(allocator.state()->deallocations, fail_at - 1);
         ++attempts;
     }
-    BOOST_TEST_EQ(attempts, 1U);
-    // The same for a decode, and a typed decode into a secret vector of the allocator.
+    BOOST_TEST_EQ(attempts, 2U);
+    // The same for a decode, and a typed decode into a secret vector of the allocator: the second
+    // allocation fails after the decode's buffer held the secret bytes.
+    attempts = 0;
     for (std::size_t fail_at = 1;; ++fail_at) {
         test::throwing_allocator<std::uint8_t> const allocator{fail_at};
         bool thrown = false;
@@ -354,11 +363,47 @@ void the_secret_token_throws_through() {
             thrown = true;
         }
         BOOST_TEST_EQ(allocator.state()->unwiped_deallocations, 0U);
+        BOOST_TEST_EQ(allocator.state()->deallocations, allocator.allocations() - (thrown ? 1 : 0));
         if (!thrown) {
             BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
             break;
         }
+        BOOST_TEST_EQ(allocator.state()->deallocations, fail_at - 1);
+        ++attempts;
     }
+    BOOST_TEST_EQ(attempts, 2U);
+}
+
+void a_secret_assign_to_wipes_its_scratch_when_the_target_throws() {
+    // A secret input whose encoding (4200 letters) is past the bound of a scratch in place:
+    // assign_to's scratch comes from the string's allocator (the first allocation), and the copy
+    // into a string too short for it allocates the second. When the second throws, the string holds
+    // what it held and the scratch, which held the secret text, was given back zero.
+    webcpp::secure::secret<2100> key;
+    std::ranges::fill(key.writable(), std::uint8_t{0x5a});
+    std::size_t attempts = 0;
+    for (std::size_t fail_at = 1;; ++fail_at) {
+        test::throwing_allocator<char> const allocator{0};
+        throwing_string target{"kept", allocator};
+        allocator.arm(fail_at);
+        bool thrown = false;
+        try {
+            BOOST_TEST(codecs::encode(test::letters, key, tokens::assign_to(target)).has_value());
+            BOOST_TEST_EQ(target.size(), 4200U);
+        } catch (std::bad_alloc const&) {
+            thrown = true;
+            BOOST_TEST(holds(target, "kept"));
+        }
+        // Read before the string, which holds the text when the operation succeeded, goes.
+        BOOST_TEST_EQ(allocator.state()->unwiped_deallocations, 0U);
+        BOOST_TEST_EQ(allocator.state()->deallocations, fail_at == 1 ? 0U : 1U);
+        if (!thrown) {
+            BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
+            break;
+        }
+        ++attempts;
+    }
+    BOOST_TEST_EQ(attempts, 2U);
 }
 
 }  // namespace
@@ -373,5 +418,6 @@ int main() {
     a_secret_growth_keeps_its_bytes();
     a_secret_move_between_unequal_allocators_keeps_both();
     the_secret_token_throws_through();
+    a_secret_assign_to_wipes_its_scratch_when_the_target_throws();
     return boost::report_errors();
 }

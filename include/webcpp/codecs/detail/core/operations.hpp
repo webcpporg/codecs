@@ -447,10 +447,11 @@ template <class Pointer>
  Encodes into `token_object`, a concrete token (B6): the checks of the input, then the token's
  `capacity` against the exact size, then one `prepare` with that size, the format's `encode` into
  what it returned (its secret arithmetic when `Secret` and it has one, R7), and one `result`. A
-  token is untouched when a check fails. When the conversion itself fails after `prepare` (a value
+ token is untouched when a check fails. When the conversion itself fails after `prepare` (a value
  codec's own error), a token of codecs' that appends is put back as it was and one that assigns
  has written into its scratch alone; a token of a program's own is left as `prepare` made it. A
- token of codecs' is cut to the count the format wrote.
+ token of codecs' is cut to the count the format wrote, and in a secret operation wipes what it
+ takes back.
 */
 template <bool Secret, class Token, class F, class Input>
 [[nodiscard]] result<typename Token::result_type> encode_to(
@@ -553,8 +554,8 @@ template <bool Secret, class Token, class F, class Text>
  `token_object`, the token of `assign_to`, through a scratch in place of `Bound` elements, wiped
  when `Secret`; the container gets the result only on success, by one copy.
 */
-template <bool Secret, std::size_t Bound, class Container, class Convert>
-[[nodiscard]] result<Container&> assign_in_place(assigning_token<Container>& token_object,
+template <bool Secret, std::size_t Bound, class Container, bool Wiped, class Convert>
+[[nodiscard]] result<Container&> assign_in_place(assigning_token<Container, Wiped>& token_object,
                                                  Convert convert) {
     in_place_scratch<typename Container::value_type, Bound, Secret> scratch;
     auto const written = convert(scratch);
@@ -566,16 +567,24 @@ template <bool Secret, std::size_t Bound, class Container, class Convert>
 }
 
 /**
+ Whether an operation into `assign_to` whose bound is `Bound` converts into a scratch in place: a
+ bound known at compile time and at most `in_place_scratch_limit`.
+*/
+template <std::size_t Bound>
+inline constexpr bool assigns_in_place =
+    Bound != std::dynamic_extent && Bound <= in_place_scratch_limit;
+
+/**
  Encodes into `token`, as it was passed, a token or a tag of `codecs::tokens` the core turns into
- one (B6), under the guard of the public function that calls it; `assign_to` of a static bound
- through a scratch in place.
+ one (B6), under the guard of the public function that calls it; `assign_to` of a static bound of
+ at most `in_place_scratch_limit` through a scratch in place.
 */
 template <bool Secret, class F, class Input, class Token>
 [[nodiscard]] auto encode_into(F const& format_value, Input const& input_value, Token& token) {
-    auto&& concrete_token = detail::concrete_token<encodes_to_bytes<Input, F>()>(token);
+    auto&& concrete_token = detail::concrete_token<encodes_to_bytes<Input, F>(), Secret>(token);
     constexpr std::size_t bound = static_encoded_bound<F, Input>();
     if constexpr (is_assigning_token<std::remove_cvref_t<decltype(concrete_token)>> &&
-                  bound != std::dynamic_extent) {
+                  assigns_in_place<bound>) {
         return assign_in_place<Secret, bound>(concrete_token, [&](auto& scratch) {
             return encode_to<Secret>(format_value, input_value, scratch);
         });
@@ -587,14 +596,14 @@ template <bool Secret, class F, class Input, class Token>
 /**
  Decodes into `token`, as it was passed, a byte token or a tag of `codecs::tokens` the core turns
  into one (B6), under the guard of the public function that calls it; `assign_to` of a text of a
- static size through a scratch in place.
+ static size whose bound is at most `in_place_scratch_limit` through a scratch in place.
 */
 template <bool Secret, class F, class Text, class Token>
 [[nodiscard]] auto decode_into(F const& format_value, Text const& text_value, Token& token) {
-    auto&& concrete_token = detail::concrete_token<true>(token);
+    auto&& concrete_token = detail::concrete_token<true, Secret>(token);
     constexpr std::size_t bound = static_decoded_bound<F, Text>();
     if constexpr (is_assigning_token<std::remove_cvref_t<decltype(concrete_token)>> &&
-                  bound != std::dynamic_extent) {
+                  assigns_in_place<bound>) {
         return assign_in_place<Secret, bound>(concrete_token, [&](auto& scratch) {
             return decode_to<Secret>(format_value, text_value, scratch);
         });
@@ -627,7 +636,8 @@ constexpr bool encode_token_is_noexcept() noexcept {
     } else if constexpr (is_secret_tag<tag_type>) {
         return is_fixed_result<secret_encode_result<F, Input, decltype(tag_type::allocator)>>;
     } else {
-        return token_is_noexcept<concrete_token_t<encodes_to_bytes<Input, F>(), Token>>;
+        return token_is_noexcept<concrete_token_t<encodes_to_bytes<Input, F>(),
+                                                  secret_operation_v<F, Input, Token>, Token>>;
     }
 }
 
@@ -640,7 +650,8 @@ constexpr bool decode_token_is_noexcept() noexcept {
     } else if constexpr (is_secret_tag<tag_type>) {
         return is_fixed_result<secret_decode_result<F, Text, decltype(tag_type::allocator)>>;
     } else {
-        return token_is_noexcept<concrete_token_t<true, Token>>;
+        return token_is_noexcept<
+            concrete_token_t<true, secret_operation_v<F, decoded_bytes, Token>, Token>>;
     }
 }
 
@@ -787,20 +798,22 @@ template <format F, detail::text_input Text>
  input (an input whose encoding does not fit in `std::size_t` is @ref error::input_too_long), then
  the token's `capacity` against the exact size
  (@ref error::output_too_small), then one `prepare` with the exact size, the conversion, one
-  `result`. A token is untouched when a check fails, and a token of codecs' also when the
+ `result`. A token is untouched when a check fails, and a token of codecs' also when the
  conversion fails after `prepare` (an error of a value codec's own): `append_to` is put back as it
- was, and `assign_to` converts into a scratch (in place when the bound is known at compile time,
- else of the container's allocator, wiped of what the container does not get) and assigns only on
- success; a token of a program's own is left as `prepare` made it. A token of codecs' holds what
- the format wrote. The
- forms that allocate are not `noexcept` (an allocator's exception propagates, owner decision 24);
- `fixed<N>` is, and `secret` when its result is in place. The operation is secret (D10) when the
- input's `is_secret_v`, the value codec's `secret` or the token's `secret` says so: it then holds
- secure's timing guard and runs the format's secret arithmetic where it has one, and the result is
- the token's (a secret input into `return_string` gives a `std::string`, as the caller asked). A
- pair that is not @ref encodable stops the build with a message that the format does not convert
- this type, and a token that does not take the pair's encoding (`append_to` of a vector, which is
- for decode) with one that names the token's type.
+ was, and `assign_to` converts into a scratch (in place when the bound is known at compile time
+ and at most 4096 elements, else of the container's allocator) and copies it into the container
+ only on success; a token of a program's own is left as `prepare` made it. A token of codecs'
+ holds what the format wrote. The forms that allocate are not `noexcept` (an allocator's exception
+ propagates, owner decision 24); `fixed<N>` is, and `secret` when its result is in place. The
+ operation is secret (D10) when the input's `is_secret_v`, the value codec's `secret` or the
+ token's `secret` says so: it then holds secure's timing guard and runs the format's secret
+ arithmetic where it has one, and the result is the token's (a secret input into `return_string`
+ gives a `std::string`, as the caller asked); a token of codecs' then wipes, by
+ `secure::erase_secret`, what the caller does not get (what it wrote when the conversion fails,
+ the tail it cuts, its own copy, `assign_to`'s scratch). A pair that is not @ref encodable stops
+ the build with a message that the format does not convert this type, and a token that does not
+ take the pair's encoding (`append_to` of a vector, which is for decode) with one that names the
+ token's type.
 
  @tparam F The format's type.
  @tparam Input The input's type: a byte input, or a value of a value codec.
@@ -831,12 +844,13 @@ template <format F, class Input, class Token>
         }
     } else {
         constexpr bool to_bytes = detail::encodes_to_bytes<Input, F>();
-        using concrete_type = detail::concrete_token_t<to_bytes, Token>;
+        constexpr bool secret = detail::secret_operation_v<F, Input, Token>;
+        using concrete_type = detail::concrete_token_t<to_bytes, secret, Token>;
         if constexpr (!(detail::value_encodable<Input, F> ? detail::byte_token<concrete_type>
                                                           : detail::text_token<concrete_type>)) {
             detail::refuse_token<tag_type, F>();
             return result<std::string>{std::string{}};
-        } else if constexpr (detail::secret_operation_v<F, Input, Token>) {
+        } else if constexpr (secret) {
             secure::timing_guard const timing_scope{true};
             return detail::encode_into<true>(format_value, input_value, token);
         } else {
@@ -859,7 +873,7 @@ template <format F, class Input, class Token>
  `std::size_t` is @ref error::input_too_long, the whole text is checked and its data error with the
  lowest value of @ref error returned, then the token's `capacity` against the exact size (@ref
  error::output_too_small), then one `prepare` with the exact size, the conversion, one `result`. A
-  token is untouched when a check fails, and a token of codecs' also when the conversion fails after
+ token is untouched when a check fails, and a token of codecs' also when the conversion fails after
  `prepare` (see `encode`). The forms that allocate are not `noexcept`; `fixed<N>` is, and `secret`
  when its result is in place. A decode is secret (D10) through its token alone (`secret`, or a token
  whose `secret` is true): it then holds secure's timing guard and runs the format's secret
@@ -895,7 +909,9 @@ template <format F, detail::text_input Text, class Token>
             return detail::decode_as<result_type, true>(
                 format_value, text_value, typename result_type::allocator_type(token.allocator));
         }
-    } else if constexpr (!detail::byte_token<detail::concrete_token_t<true, Token>>) {
+    } else if constexpr (!detail::byte_token<detail::concrete_token_t<
+                             true, detail::secret_operation_v<F, detail::decoded_bytes, Token>,
+                             Token>>) {
         detail::refuse_token<tag_type, F>();
         return result<std::vector<std::uint8_t>>{std::vector<std::uint8_t>{}};
     } else if constexpr (detail::secret_operation_v<F, detail::decoded_bytes, Token>) {

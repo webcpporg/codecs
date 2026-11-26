@@ -6,8 +6,9 @@
 
 // The timing guard of a secret operation (D10, D12, B11): secure's seam, recorded by
 // support/timing_seam.hpp, counts one engaged guard of codecs' for each secret operation, held by
-// the core's public function that runs it, and none for a public operation (the spec's scenario "A
-// secret operation sets DIT through secure", here on the format letters; Task 13 adds hex's).
+// the core's function that runs it, named exactly, and none for a public operation (the spec's
+// scenario "A secret operation sets DIT through secure", here on the format letters; Task 13 adds
+// hex's). A token of the program's own whose secret is true makes its operation secret.
 // Where the guard acts (WEBCPP_SECURE_TIMING_COVERED) and the CPU has DIT, a value codec of the
 // test's own reads DIT set while it encodes a secret, and clear after.
 
@@ -16,6 +17,7 @@
 #include "support/timing_dit.hpp"
 
 #include "support/letters.hpp"
+#include "support/secret_tokens.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/secure/secret.hpp>
@@ -114,10 +116,27 @@ struct value_codec<timing::probe_format_t, timing::dit_probe> {
 namespace timing {
 namespace {
 
-/** Whether the first guard since the last reset is held by `function`, as the compiler names it. */
+/**
+ Whether the first guard since the last reset is held by `function`, a qualified name, as the
+ compiler spells it: the name whole, after a space or at the start, and before its parameters or
+ template arguments (so that `webcpp::codecs::encode` is not `webcpp::codecs::encoded_size`).
+*/
 bool first_guard_in(std::string_view function) {
-    return test::timing_first_entry != nullptr &&
-           std::string_view{test::timing_first_entry}.find(function) != std::string_view::npos;
+    if (test::timing_first_entry == nullptr) {
+        return false;
+    }
+    std::string_view const spelled{test::timing_first_entry};
+    for (std::size_t at = spelled.find(function); at != std::string_view::npos;
+         at = spelled.find(function, at + 1)) {
+        std::size_t const after = at + function.size();
+        bool const starts = at == 0 || spelled[at - 1] == ' ';
+        bool const ends =
+            after < spelled.size() && (spelled[after] == '(' || spelled[after] == '<');
+        if (starts && ends) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /** Forgets the guards entered so far. */
@@ -178,8 +197,14 @@ void a_secret_operation_enters_one_guard() {
         std::array<std::uint8_t, 1> buffer{};
         BOOST_TEST(codecs::encode(probe_format, dit_probe{}, std::span{buffer}).has_value());
     });
-    expect_one_guard("encoded_size",
+    // encoded_size is constexpr, which a guard cannot be: its guard is in the helper it calls.
+    expect_one_guard("webcpp::codecs::detail::secret_encoded_size",
                      [&] { BOOST_TEST_EQ(codecs::encoded_size(test::letters, key), 64U); });
+    // A text token of the program's own whose secret is true.
+    expect_one_guard("webcpp::codecs::encode", [&] {
+        BOOST_TEST(
+            codecs::encode(test::letters, public_bytes, test::secret_text_token{}).has_value());
+    });
 }
 
 void a_secret_decode_enters_one_guard() {
@@ -190,6 +215,11 @@ void a_secret_decode_enters_one_guard() {
     });
     expect_one_guard("webcpp::codecs::decode", [&] {
         BOOST_TEST(codecs::decode(test::letters, text_value, tokens::secret).has_value());
+    });
+    // A byte token of the program's own whose secret is true.
+    expect_one_guard("webcpp::codecs::decode", [&] {
+        BOOST_TEST(
+            codecs::decode(test::letters, text_value, test::secret_byte_token{}).has_value());
     });
     expect_one_guard("webcpp::codecs::decode", [&] {
         BOOST_TEST(codecs::decode<codecs::pmr::secret_byte_vector>(

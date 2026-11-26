@@ -132,8 +132,16 @@ void assign_to_a_pmr_vector() {
     });
     BOOST_TEST_EQ(target.size(), input.size());
     BOOST_TEST(std::equal(input.begin(), input.end(), target.begin()));
-    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    // The scratch (a text of a size known at run time), then the vector's own buffer, which it
+    // lacked: the scratch is copied into the vector and given back.
+    BOOST_TEST_EQ(arena.allocation_count(), 2U);
     BOOST_TEST(arena.owns(target.data()));
+    // A vector that holds the result keeps its buffer: the scratch alone is allocated.
+    std::uint8_t const* const kept_buffer = target.data();
+    std::size_t const before_kept = arena.allocation_count();
+    BOOST_TEST(codecs::decode(test::letters, text_value, tokens::assign_to(target)).has_value());
+    BOOST_TEST_EQ(arena.allocation_count(), before_kept + 1);
+    BOOST_TEST(target.data() == kept_buffer);
     // The same for append_to.
     std::pmr::vector<std::uint8_t> appended{&arena};
     std::size_t const before = arena.allocation_count();
