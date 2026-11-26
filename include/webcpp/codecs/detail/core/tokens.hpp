@@ -277,8 +277,10 @@ public:
      wiped when `Wiped`: it belonged to the old target's operation; `other` keeps its own.
     */
     assigning_token& operator=(assigning_token const& other) noexcept {
-        target_ = other.target_;
-        release_scratch();
+        if (this != &other) {
+            target_ = other.target_;
+            release_scratch();
+        }
         return *this;
     }
 
@@ -290,8 +292,10 @@ public:
 
     /** A move assignment takes the target alone, as the copy assignment does. */
     assigning_token& operator=(assigning_token&& other) noexcept {
-        target_ = other.target_;
-        release_scratch();
+        if (this != &other) {
+            target_ = other.target_;
+            release_scratch();
+        }
         return *this;
     }
 

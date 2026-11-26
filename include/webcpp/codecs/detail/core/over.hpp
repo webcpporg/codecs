@@ -151,7 +151,8 @@ struct over {
      @param other The chain to take.
      @return This chain.
     */
-    constexpr over& operator=(over&& other) {
+    constexpr over& operator=(over&& other) noexcept(std::is_nothrow_move_assignable_v<Outer> &&
+                                                     std::is_nothrow_move_assignable_v<Inner>) {
         if (this != &other) {
             outer = std::move(other.outer);
             inner = std::move(other.inner);
@@ -360,8 +361,9 @@ template <std::size_t Bound, class Intermediate>
                                                  std::size_t count) noexcept {
     std::span<std::uint8_t> const written = intermediate.bytes();
     // A byte is read through a char, which may alias any object.
-    return intermediate_text<Bound>{std::string_view{reinterpret_cast<char const*>(written.data()),
-                                                     std::min(count, written.size())}};
+    auto const* const first_character = reinterpret_cast<char const*>(written.data());
+    return intermediate_text<Bound>{
+        std::string_view{first_character, std::min(count, written.size())}};
 }
 
 /** The intermediate's bytes as the characters the first link of an encode writes. */
@@ -378,7 +380,7 @@ template <class Intermediate>
  exactly then (ruling R3).
 */
 template <bool Secret, class Outer, class Inner, class View>
-[[nodiscard]] constexpr bool over_encode_is_noexcept() noexcept {
+[[nodiscard]] constexpr bool over_encode_is_noexcept() {
     constexpr std::size_t middle_bound = encoded_bound<Inner, view_bound_v<View>>();
     using middle_view = intermediate_bytes<middle_bound>;
     return middle_bound != std::dynamic_extent &&
@@ -390,7 +392,7 @@ template <bool Secret, class Outer, class Inner, class View>
 
 /** Whether a decode of `View` through `Outer` over `Inner` cannot throw, as for an encode. */
 template <bool Secret, class Outer, class Inner, class View>
-[[nodiscard]] constexpr bool over_decode_is_noexcept() noexcept {
+[[nodiscard]] constexpr bool over_decode_is_noexcept() {
     constexpr std::size_t middle_bound = decoded_bound<Outer, view_bound_v<View>>();
     using middle_view = intermediate_text<middle_bound>;
     return middle_bound != std::dynamic_extent &&
@@ -466,8 +468,8 @@ template <bool Secret, class Outer, class Inner, class Allocator, character_view
     if (past_bound<middle_bound>(middle_size.unsafe_value())) {
         return error::input_too_long;
     }
-    over_intermediate<middle_bound, Secret, Allocator> middle{middle_size.unsafe_value(),
-                                                              chain.allocator};
+    std::size_t const middle_count = middle_size.unsafe_value();
+    over_intermediate<middle_bound, Secret, Allocator> middle{middle_count, chain.allocator};
     result<std::size_t> const written =
         codec_decode<Secret>(chain.outer, text_characters, middle.bytes());
     if (!written) {
@@ -493,8 +495,8 @@ template <bool Secret, class Outer, class Inner, class Allocator, character_view
     if (past_bound<middle_bound>(middle_size.unsafe_value())) {
         return error::input_too_long;
     }
-    over_intermediate<middle_bound, Secret, Allocator> middle{middle_size.unsafe_value(),
-                                                              chain.allocator};
+    std::size_t const middle_count = middle_size.unsafe_value();
+    over_intermediate<middle_bound, Secret, Allocator> middle{middle_count, chain.allocator};
     result<std::size_t> const written =
         codec_decode<Secret>(chain.outer, text_characters, middle.bytes());
     if (!written) {
@@ -717,7 +719,7 @@ inline constexpr bool over_value_is_secret =
  calls cannot throw and the intermediate is in place.
 */
 template <bool Secret, class Outer, class Inner, class Value>
-[[nodiscard]] constexpr bool over_value_encode_is_noexcept() noexcept {
+[[nodiscard]] constexpr bool over_value_encode_is_noexcept() {
     using inner_codec = value_codec<Inner, Value>;
     constexpr std::size_t middle_bound = inner_value_bound<Inner, Value>();
     using middle_view = intermediate_bytes<middle_bound>;
@@ -733,7 +735,7 @@ template <bool Secret, class Outer, class Inner, class Value>
 
 /** Whether a decode of `View` into a `Value` through `Outer` over `Inner` cannot throw. */
 template <bool Secret, class Outer, class Inner, class Value, class View>
-[[nodiscard]] constexpr bool over_value_decode_is_noexcept() noexcept {
+[[nodiscard]] constexpr bool over_value_decode_is_noexcept() {
     using inner_codec = value_codec<Inner, Value>;
     constexpr std::size_t middle_bound = decoded_bound<Outer, view_bound_v<View>>();
     using middle_view =
@@ -824,8 +826,8 @@ over_value_decode(over<Outer, Inner, Allocator> const& chain, View text_characte
     if (past_bound<middle_bound>(middle_size.unsafe_value())) {
         return error::input_too_long;
     }
-    over_intermediate<middle_bound, Secret, Allocator> middle{middle_size.unsafe_value(),
-                                                              chain.allocator};
+    std::size_t const middle_count = middle_size.unsafe_value();
+    over_intermediate<middle_bound, Secret, Allocator> middle{middle_count, chain.allocator};
     result<std::size_t> const written =
         codec_decode<Secret>(chain.outer, text_characters, middle.bytes());
     if (!written) {

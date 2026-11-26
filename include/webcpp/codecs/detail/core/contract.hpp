@@ -440,8 +440,8 @@ public:
         : view_(input_bytes) {}
 
     /** The bytes, as the `std::span` a codec takes. */
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
-    // it is a view of a span
+    // A view converts to the span it holds, which is its purpose.
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     constexpr operator std::span<std::uint8_t const>() const noexcept { return view_; }
 
     /** The number of bytes. */
@@ -468,8 +468,8 @@ public:
         : view_(text_characters) {}
 
     /** The characters, as the `std::string_view` a codec takes. */
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
-    // it is a view of a string view
+    // A view converts to the string view it holds, which is its purpose.
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     constexpr operator std::string_view() const noexcept { return view_; }
 
     /** The number of characters. */

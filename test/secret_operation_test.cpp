@@ -647,15 +647,16 @@ void an_assigning_tokens_copy_and_move_take_the_target_alone() {
         wiping_token const copied{prepared};
         wiping_token copy_assigned{target};
         copy_assigned = prepared;
-        // NOLINTNEXTLINE(bugprone-use-after-move): the source of a move keeps its scratch, which
-        // is what the test pins
+        // The source of a move keeps its scratch, which is what the test pins.
+        // NOLINTBEGIN(bugprone-use-after-move)
         wiping_token const moved{std::move(prepared)};
         wiping_token move_assigned{target};
         move_assigned = std::move(prepared);
+        // NOLINTEND(bugprone-use-after-move)
     }
     BOOST_TEST_EQ(test::wipes.count, 0U);
     // The scratch is still the original's: its result is the text it holds, once.
-    // NOLINTNEXTLINE(bugprone-use-after-move): see above
+    // NOLINTNEXTLINE(bugprone-use-after-move)
     BOOST_TEST_EQ(prepared.result().size(), 40U);
     BOOST_TEST_EQ(test::wipes.count, 1U);
     BOOST_TEST(target == std::string(40, 'x'));

@@ -330,7 +330,7 @@ inline constexpr bool decode_is_fixed =
  place and the codec's functions are (ruling R3).
 */
 template <class Value, class F, class Input>
-constexpr bool typed_decode_is_noexcept() noexcept {
+constexpr bool typed_decode_is_noexcept() {
     if constexpr (value_decodable<Value, F>) {
         using value_type = value_codec<F, Value>;
         if constexpr (value_type::output == output_kind::bytes && byte_input<Input>) {

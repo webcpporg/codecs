@@ -202,8 +202,8 @@ struct secret_tag {
 struct any_argument {
     /** Converts to any type, a reference to `const` included. */
     template <class T>
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
-    // the probe's argument converts to anything
+    // The probe's argument converts to anything, which is its purpose.
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     operator T() const noexcept;
 };
 
@@ -305,7 +305,7 @@ constexpr void check_secret_overloads() noexcept {
  the one that is not (ruling R3).
 */
 template <bool Secret, class F, class View>
-[[nodiscard]] constexpr bool codec_encoded_size_is_noexcept() noexcept {
+[[nodiscard]] constexpr bool codec_encoded_size_is_noexcept() {
     if constexpr (Secret && has_secret_encoded_size<F>) {
         return noexcept(
             codec<F>::encoded_size(secret_tag{}, std::declval<F const&>(), std::declval<View>()));
@@ -316,7 +316,7 @@ template <bool Secret, class F, class View>
 
 /** Whether the call @ref codec_decoded_size makes cannot throw, as for @ref codec_encoded_size. */
 template <bool Secret, class F, class View>
-[[nodiscard]] constexpr bool codec_decoded_size_is_noexcept() noexcept {
+[[nodiscard]] constexpr bool codec_decoded_size_is_noexcept() {
     if constexpr (Secret && has_secret_decoded_size<F>) {
         return noexcept(
             codec<F>::decoded_size(secret_tag{}, std::declval<F const&>(), std::declval<View>()));
@@ -327,7 +327,7 @@ template <bool Secret, class F, class View>
 
 /** Whether the call @ref codec_encode makes cannot throw, as for @ref codec_encoded_size. */
 template <bool Secret, class F, class View>
-[[nodiscard]] constexpr bool codec_encode_is_noexcept() noexcept {
+[[nodiscard]] constexpr bool codec_encode_is_noexcept() {
     if constexpr (Secret && has_secret_encode<F>) {
         return noexcept(codec<F>::encode(secret_tag{}, std::declval<F const&>(),
                                          std::declval<View>(), std::declval<std::span<char>>()));
@@ -339,7 +339,7 @@ template <bool Secret, class F, class View>
 
 /** Whether the call @ref codec_decode makes cannot throw, as for @ref codec_encoded_size. */
 template <bool Secret, class F, class View>
-[[nodiscard]] constexpr bool codec_decode_is_noexcept() noexcept {
+[[nodiscard]] constexpr bool codec_decode_is_noexcept() {
     if constexpr (Secret && has_secret_decode<F>) {
         return noexcept(codec<F>::decode(secret_tag{}, std::declval<F const&>(),
                                          std::declval<View>(),

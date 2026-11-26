@@ -87,7 +87,7 @@ template <format F>
  @tparam Secret Whether the operation is secret.
 */
 template <class F, class Input, bool Secret>
-[[nodiscard]] constexpr bool encode_calls_are_noexcept() noexcept {
+[[nodiscard]] constexpr bool encode_calls_are_noexcept() {
     using input_type = std::remove_cvref_t<Input>;
     if constexpr (value_encodable<input_type, F>) {
         using value_type = value_codec<F, input_type>;
@@ -114,7 +114,7 @@ template <class F, class Input, bool Secret>
  @tparam Secret Whether the operation is secret.
 */
 template <class F, class Text, bool Secret>
-[[nodiscard]] constexpr bool decode_calls_are_noexcept() noexcept {
+[[nodiscard]] constexpr bool decode_calls_are_noexcept() {
     if constexpr (has_codec<F>) {
         using view_type = text_view_t<std::remove_cvref_t<Text>>;
         return codec_decoded_size_is_noexcept<Secret, F, view_type>() &&

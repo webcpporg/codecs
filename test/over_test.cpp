@@ -150,7 +150,7 @@ std::string letters_of_letters(std::span<std::uint8_t const> bytes_value) {
 // The name, joined in a static array, and the format's own requirements.
 constexpr auto letters_over_letters = codecs::over{test::letters, test::letters};
 static_assert(codecs::format<std::remove_cv_t<decltype(letters_over_letters)>>);
-static_assert(letters_over_letters.name == "letters over letters");
+static_assert(std::remove_cv_t<decltype(letters_over_letters)>::name == "letters over letters");
 static_assert(codecs::over<test::letters_t, test::be16_t>::name == "letters over be16");
 static_assert(codecs::over<test::letters_t, codecs::over<test::letters_t, test::be16_t>>::name ==
               "letters over letters over be16");
@@ -366,7 +366,7 @@ void the_bounds_and_the_refusals() {
 
 void a_chain_of_chains() {
     constexpr auto three = codecs::over{test::letters, codecs::over{test::letters, test::letters}};
-    static_assert(three.name == "letters over letters over letters");
+    static_assert(std::remove_cv_t<decltype(three)>::name == "letters over letters over letters");
     auto const input = bytes_16();
     auto const encoded = codecs::encode(three, input);
     static_assert(std::is_same_v<decltype(encoded), codecs::result<codecs::text<128>> const>);
