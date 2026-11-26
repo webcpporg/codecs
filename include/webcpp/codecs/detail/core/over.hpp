@@ -534,11 +534,11 @@ struct codec<over<Outer, Inner, Allocator>> {
     /**
      The outer link's bound on the inner link's, saturated at `SIZE_MAX`.
 
-     @param input_size The bytes of the input.
+     @param input_byte_count The bytes of the input.
      @return The bound on the text, `SIZE_MAX` when it does not fit.
     */
-    static constexpr std::size_t max_encoded_size(std::size_t input_size) noexcept {
-        std::size_t const middle_size = codec<Inner>::max_encoded_size(input_size);
+    static constexpr std::size_t max_encoded_size(std::size_t input_byte_count) noexcept {
+        std::size_t const middle_size = codec<Inner>::max_encoded_size(input_byte_count);
         return middle_size == std::numeric_limits<std::size_t>::max()
                    ? middle_size
                    : codec<Outer>::max_encoded_size(middle_size);
@@ -547,11 +547,11 @@ struct codec<over<Outer, Inner, Allocator>> {
     /**
      The inner link's bound on the outer link's, saturated at `SIZE_MAX`.
 
-     @param text_size The characters of the text.
+     @param text_character_count The characters of the text.
      @return The bound on the bytes, `SIZE_MAX` when it does not fit.
     */
-    static constexpr std::size_t max_decoded_size(std::size_t text_size) noexcept {
-        std::size_t const middle_size = codec<Outer>::max_decoded_size(text_size);
+    static constexpr std::size_t max_decoded_size(std::size_t text_character_count) noexcept {
+        std::size_t const middle_size = codec<Outer>::max_decoded_size(text_character_count);
         return middle_size == std::numeric_limits<std::size_t>::max()
                    ? middle_size
                    : codec<Inner>::max_decoded_size(middle_size);

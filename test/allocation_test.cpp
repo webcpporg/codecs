@@ -13,6 +13,7 @@
 #include "support/counting.hpp"
 
 #include "support/be16.hpp"
+#include "support/bookkeeping.hpp"
 #include "support/letters.hpp"
 #include "support/saturating.hpp"
 
@@ -416,6 +417,9 @@ void check_assign_to_scratch() {
     std::vector<std::uint8_t> byte_target;
     byte_target.reserve(8192);
     std::uint8_t const* const byte_buffer = byte_target.data();
+    // The scratch container's own bookkeeping block (support/bookkeeping.hpp) is one more where
+    // the standard library allocates one: the MSVC STL's debug proxy.
+    std::size_t const one_scratch = test::bookkeeping().bytes != 0 ? 2U : 1U;
     bool volatile verdict = false;
     expect_no_allocation("assign_to of a static bound of 4096, in place", [&] {
         verdict =
@@ -433,7 +437,7 @@ void check_assign_to_scratch() {
                                                codecs::tokens::assign_to(text_target))
                                     .has_value();
                   }),
-                  1U);
+                  one_scratch);
     BOOST_TEST(verdict);
     BOOST_TEST_EQ(text_target.size(), 4098U);
     BOOST_TEST_EQ(allocations_of([&] {
@@ -441,7 +445,7 @@ void check_assign_to_scratch() {
                                                codecs::tokens::assign_to(byte_target))
                                     .has_value();
                   }),
-                  1U);
+                  one_scratch);
     BOOST_TEST(verdict);
     BOOST_TEST_EQ(byte_target.size(), 4097U);
     BOOST_TEST_EQ(allocations_of([&] {
@@ -449,7 +453,7 @@ void check_assign_to_scratch() {
                                                codecs::tokens::assign_to(text_target))
                                     .has_value();
                   }),
-                  1U);
+                  one_scratch);
     BOOST_TEST(verdict);
     BOOST_TEST_EQ(text_target.size(), 200U);
     // Each time the target kept its buffer.

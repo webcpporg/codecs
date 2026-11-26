@@ -435,9 +435,9 @@ public:
     /** The most bytes, known at compile time. */
     static constexpr std::size_t bound = Bound;
 
-    /** Views `input_bytes`, which the caller knows to hold at most `Bound` bytes. */
-    explicit constexpr bounded_bytes(std::span<std::uint8_t const> input_bytes) noexcept
-        : view_(input_bytes) {}
+    /** Views `viewed_bytes`, which the caller knows to hold at most `Bound` bytes. */
+    explicit constexpr bounded_bytes(std::span<std::uint8_t const> viewed_bytes) noexcept
+        : view_(viewed_bytes) {}
 
     /** The bytes, as the `std::span` a codec takes. */
     // A view converts to the span it holds, which is its purpose.
@@ -463,9 +463,9 @@ public:
     /** The most characters, known at compile time. */
     static constexpr std::size_t bound = Bound;
 
-    /** Views `text_characters`, which the caller knows to hold at most `Bound` characters. */
-    explicit constexpr bounded_text(std::string_view text_characters) noexcept
-        : view_(text_characters) {}
+    /** Views `viewed_characters`, which the caller knows to hold at most `Bound` characters. */
+    explicit constexpr bounded_text(std::string_view viewed_characters) noexcept
+        : view_(viewed_characters) {}
 
     /** The characters, as the `std::string_view` a codec takes. */
     // A view converts to the string view it holds, which is its purpose.
