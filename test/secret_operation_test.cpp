@@ -44,6 +44,7 @@ namespace test = webcpp::codecs::test;
 namespace tokens = webcpp::codecs::tokens;
 
 namespace secret_operation {
+namespace {
 
 /** A secret type of the test's own: 32 bytes of a constant size, a byte input. */
 class key32 {
@@ -115,6 +116,31 @@ struct secret_values_t {
 /** The format of the secret value codecs. */
 inline constexpr secret_values_t secret_values{};
 
+/** The secret value codec that fails after writing: two bytes, then checksum_mismatch. */
+template <class Failing, bool Bounded>
+struct failing_value_codec {
+    /** Bytes. */
+    static constexpr codecs::output_kind output = codecs::output_kind::bytes;
+    /** The value is secret. */
+    static constexpr bool secret = true;
+
+    /** Two bytes. */
+    static std::size_t encoded_size(secret_values_t const& /*format*/,
+                                    Failing const& /*held_value*/) noexcept {
+        return 2;
+    }
+
+    /** Writes the two bytes, then reports checksum_mismatch. */
+    static codecs::result<std::size_t> encode(secret_values_t const& /*format*/,
+                                              Failing const& held_value,
+                                              std::span<std::uint8_t> output_bytes) noexcept {
+        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
+        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
+        return codecs::error::checksum_mismatch;
+    }
+};
+
+}  // namespace
 }  // namespace secret_operation
 
 namespace webcpp::codecs {
@@ -182,40 +208,16 @@ struct value_codec<secret_operation::secret_values_t, secret_operation::secret_n
     }
 };
 
-/** The secret value codec that fails after writing: two bytes, then checksum_mismatch. */
-template <class Failing, bool Bounded>
-struct failing_value_codec {
-    /** Bytes. */
-    static constexpr output_kind output = output_kind::bytes;
-    /** The value is secret. */
-    static constexpr bool secret = true;
-
-    /** Two bytes. */
-    static std::size_t encoded_size(secret_operation::secret_values_t const& /*format*/,
-                                    Failing const& /*held_value*/) noexcept {
-        return 2;
-    }
-
-    /** Writes the two bytes, then reports checksum_mismatch. */
-    static result<std::size_t> encode(secret_operation::secret_values_t const& /*format*/,
-                                      Failing const& held_value,
-                                      std::span<std::uint8_t> output_bytes) noexcept {
-        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
-        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
-        return error::checksum_mismatch;
-    }
-};
-
 /** The failing secret value codec with no stated bound. */
 template <>
 struct value_codec<secret_operation::secret_values_t, secret_operation::secret_failing_number>
-    : failing_value_codec<secret_operation::secret_failing_number, false> {};
+    : secret_operation::failing_value_codec<secret_operation::secret_failing_number, false> {};
 
 /** The failing secret value codec with a stated bound. */
 template <>
 struct value_codec<secret_operation::secret_values_t,
                    secret_operation::bounded_secret_failing_number>
-    : failing_value_codec<secret_operation::bounded_secret_failing_number, true> {
+    : secret_operation::failing_value_codec<secret_operation::bounded_secret_failing_number, true> {
     /** Two bytes, always. */
     static constexpr std::size_t max_encoded_size = 2;
 };

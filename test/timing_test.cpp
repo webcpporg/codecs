@@ -39,6 +39,7 @@ namespace test = webcpp::codecs::test;
 namespace tokens = webcpp::codecs::tokens;
 
 namespace timing {
+namespace {
 
 /** A secret type of the test's own: 32 bytes of a constant size, a byte input. */
 class key32 {
@@ -71,8 +72,9 @@ inline constexpr probe_format_t probe_format{};
 
 /** Whether DIT read set in the last encode of a dit_probe. */
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the test's record
-inline bool dit_while_encoding = false;
+bool dit_while_encoding = false;
 
+}  // namespace
 }  // namespace timing
 
 namespace webcpp::codecs {
@@ -152,7 +154,6 @@ void a_secret_operation_enters_one_guard() {
                      [&] { BOOST_TEST(codecs::encode(test::letters, key).has_value()); });
     expect_no_guard([&] { BOOST_TEST(codecs::encode(test::letters, public_bytes).has_value()); });
     // Every form of a secret operation, each through one guard of the function that runs it.
-    std::string const text_value(64, 'a');
     secure::secret<32> const secret_key;
     expect_one_guard("webcpp::codecs::encode",
                      [&] { BOOST_TEST(codecs::encode(test::letters, secret_key).has_value()); });
@@ -179,6 +180,11 @@ void a_secret_operation_enters_one_guard() {
     });
     expect_one_guard("encoded_size",
                      [&] { BOOST_TEST_EQ(codecs::encoded_size(test::letters, key), 64U); });
+}
+
+void a_secret_decode_enters_one_guard() {
+    std::string const text_value(64, 'a');
+    std::array<std::uint8_t, 32> const public_bytes{};
     expect_one_guard("webcpp::codecs::decode", [&] {
         BOOST_TEST(codecs::decode<secure::secret<32>>(test::letters, text_value).has_value());
     });
@@ -220,6 +226,7 @@ void dit_is_set_while_a_secret_encodes() {
 
 int main() {
     timing::a_secret_operation_enters_one_guard();
+    timing::a_secret_decode_enters_one_guard();
     timing::dit_is_set_while_a_secret_encodes();
     return boost::report_errors();
 }

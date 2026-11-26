@@ -379,13 +379,13 @@ template <class Target, bool Secret, class F, class Text, class... Allocators>
     auto target_value = make_target<Target>(allocator_values...);
     // A heap secret result wipes its own buffers; a public operation wipes nothing.
     constexpr bool wipes_temporary = Secret && decode_is_fixed<Target>;
-    [[maybe_unused]] temporary_wipe<wipes_temporary, std::uint8_t> const target_wipe{[&] {
+    [[maybe_unused]] temporary_wipe<wipes_temporary, std::uint8_t> const target_wipe([&] {
         if constexpr (wipes_temporary) {
             return fixed_storage(target_value);
         } else {
             return std::span<std::uint8_t>{};
         }
-    }()};
+    }());
     std::span<std::uint8_t> output_span;
     if constexpr (is_fixed_result<Target>) {
         if (byte_count > Target::capacity()) {

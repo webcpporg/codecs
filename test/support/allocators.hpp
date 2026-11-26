@@ -76,7 +76,7 @@ public:
      A move is a copy: the source keeps the shared count and stays equal to what it was, as the
      allocator requirements ask; the implicit move would leave it with none.
     */
-    // NOLINTNEXTLINE(performance-move-constructor-init): the copy is the intent, as above
+    // NOLINTNEXTLINE(cert-oop11-cpp,performance-move-constructor-init): the copy is the intent
     throwing_allocator(throwing_allocator&& other) noexcept : state_(other.state_) {}
 
     /** A copy shares the count. */
@@ -219,7 +219,7 @@ public:
      A move is a copy: the source keeps the shared count and stays equal to what it was, as the
      allocator requirements ask; the implicit move would leave it with none.
     */
-    // NOLINTNEXTLINE(performance-move-constructor-init): the copy is the intent, as above
+    // NOLINTNEXTLINE(cert-oop11-cpp,performance-move-constructor-init): the copy is the intent
     wipe_checking_allocator(wipe_checking_allocator&& other) noexcept : state_(other.state_) {}
 
     /** A copy shares the count. */
