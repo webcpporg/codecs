@@ -12,10 +12,13 @@
 // throwing_allocator (support/bookkeeping.hpp, as document's tests leave it out). A secret heap
 // type whose allocation throws keeps its value, and every buffer it gives back reads zero; so does
 // every buffer of a secret operation through tokens::secret(allocator), and assign_to's scratch
-// of a secret operation. Later tasks add their rows.
+// of a secret operation. buffered and each with the allocator: a send that throws accepts nothing,
+// and the stream converts the same input after the exception; a receive that throws leaves its
+// item pending; a flush that throws leaves the stream resettable. Later tasks add their rows.
 
 #include "support/allocators.hpp"
 #include "support/letters.hpp"
+#include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/secure/secret.hpp>
@@ -471,6 +474,149 @@ void an_over_throws_through_and_wipes_when_secret() {
     BOOST_TEST(thrown);
 }
 
+/** Frames 0 to 19, whose bytes frame_to_bytes writes 2 + index % 3 a frame. */
+std::array<test::frame, 20> twenty_frames() {
+    std::array<test::frame, 20> frames{};
+    for (std::size_t index = 0; index < frames.size(); ++index) {
+        frames[index] = test::make_frame(static_cast<std::uint32_t>(index));
+    }
+    return frames;
+}
+
+/** The bytes of `frames`, the one-shot form. */
+std::vector<std::uint8_t> bytes_of_frames(std::span<test::frame const> frames) {
+    std::vector<std::uint8_t> bytes(4 * frames.size());
+    bytes.resize(test::frame_to_bytes::transform(frames, bytes).value());
+    return bytes;
+}
+
+/**
+ Receives everything `adapter` holds into `received`, one span of up to 5 bytes at a time, while
+ it reports output_pending; a receive that throws is called again, and true is returned when one
+ did: the item stays pending, and the stream delivers it.
+*/
+template <class Adapter>
+bool receive_all(Adapter& adapter, std::vector<std::uint8_t>& received) {
+    std::array<std::uint8_t, 5> output{};
+    bool thrown = false;
+    for (;;) {
+        codecs::result<codecs::step> step_taken = codecs::step{};
+        try {
+            step_taken = adapter.receive(output);
+        } catch (std::bad_alloc const&) {
+            thrown = true;
+            continue;
+        }
+        if (!BOOST_TEST(step_taken.has_value())) {
+            return thrown;
+        }
+        received.insert(received.end(), output.begin(),
+                        output.begin() + static_cast<std::ptrdiff_t>(step_taken->count));
+        if (step_taken->flow != codecs::flow::output_pending) {
+            return thrown;
+        }
+    }
+}
+
+/**
+ buffered with an allocator that throws on its fail_at-th allocation, for every fail_at until the
+ stream needs fewer (Task 10): the frames go in chunks of 3, growing the input, and flush sizes the
+ output. A send that throws accepts nothing: the same chunk sent again gives the right bytes, with
+ no frame twice. A flush that throws leaves the stream resettable: reset, the same frames give the
+ right bytes. Every block is given back.
+*/
+void buffered_throws_through() {
+    auto const frames = twenty_frames();
+    std::vector<std::uint8_t> const expected = bytes_of_frames(frames);
+    std::size_t attempts = 0;
+    for (std::size_t fail_at = 1;; ++fail_at) {
+        test::throwing_allocator<std::uint8_t> const allocator{fail_at};
+        bool thrown = false;
+        {
+            codecs::buffered adapter{test::frame_to_bytes_bounded{}, allocator};
+            auto const send_all = [&] {
+                for (std::size_t first = 0; first < frames.size(); first += 3) {
+                    std::span<test::frame const> const chunk =
+                        std::span{frames}.subspan(first, std::min<std::size_t>(3, 20 - first));
+                    codecs::result<codecs::step> sent = codecs::step{};
+                    try {
+                        sent = adapter.send(chunk);
+                    } catch (std::bad_alloc const&) {
+                        thrown = true;
+                        sent = adapter.send(chunk);
+                    }
+                    BOOST_TEST(sent.has_value() && sent->count == chunk.size());
+                }
+            };
+            send_all();
+            codecs::result<codecs::flow> flushed = codecs::flow::needs_input;
+            try {
+                flushed = adapter.flush();
+            } catch (std::bad_alloc const&) {
+                thrown = true;
+                adapter.reset();
+                send_all();
+                flushed = adapter.flush();
+            }
+            BOOST_TEST(flushed.has_value());
+            std::vector<std::uint8_t> received;
+            static_cast<void>(receive_all(adapter, received));
+            BOOST_TEST(received == expected);
+        }
+        BOOST_TEST_EQ(allocator.state()->deallocations, allocator.allocations() - (thrown ? 1 : 0));
+        if (!thrown) {
+            BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
+            break;
+        }
+        ++attempts;
+    }
+    // The input's growths and the output.
+    BOOST_TEST_GE(attempts, 2U);
+}
+
+/**
+ each with an allocator that throws on its fail_at-th allocation, for every fail_at until the
+ stream needs fewer (Task 10): frame_to_bytes states no bound, so that receive grows the item
+ storage by doubling. A receive that throws leaves the item pending: receiving again delivers it,
+ and the stream gives the right bytes; reset, it converts the frames again. Every block is given
+ back.
+*/
+void each_throws_through() {
+    auto const frames = twenty_frames();
+    std::vector<std::uint8_t> const expected = bytes_of_frames(frames);
+    std::size_t attempts = 0;
+    for (std::size_t fail_at = 1;; ++fail_at) {
+        test::throwing_allocator<std::uint8_t> const allocator{fail_at};
+        bool thrown = false;
+        {
+            codecs::each adapter{test::frame_to_bytes{}, allocator};
+            std::vector<std::uint8_t> received;
+            for (std::size_t index = 0; index < frames.size(); ++index) {
+                auto const sent = adapter.send(std::span{frames}.subspan(index));
+                BOOST_TEST(sent.has_value() && sent->count == 1);
+                thrown = receive_all(adapter, received) || thrown;
+            }
+            BOOST_TEST(received == expected);
+            BOOST_TEST_EQ(adapter.completed_items(), frames.size());
+            adapter.reset();
+            received.clear();
+            for (std::size_t index = 0; index < frames.size(); ++index) {
+                BOOST_TEST(adapter.send(std::span{frames}.subspan(index)).has_value());
+                static_cast<void>(receive_all(adapter, received));
+            }
+            BOOST_TEST(received == expected);
+        }
+        BOOST_TEST_EQ(allocator.state()->deallocations, allocator.allocations() - (thrown ? 1 : 0));
+        if (!thrown) {
+            BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
+            break;
+        }
+        ++attempts;
+    }
+    // The storage's doublings.
+    BOOST_TEST_GE(attempts, 2U);
+}
+
 }  // namespace
 
 int main() {
@@ -485,5 +631,7 @@ int main() {
     the_secret_token_throws_through();
     a_secret_assign_to_wipes_its_scratch_when_the_target_throws();
     an_over_throws_through_and_wipes_when_secret();
+    buffered_throws_through();
+    each_throws_through();
     return boost::report_errors();
 }

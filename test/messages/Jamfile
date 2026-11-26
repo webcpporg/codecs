@@ -26,3 +26,7 @@ build-project refused_secret_value_overload ;
 build-project pipe_incompatible ;
 build-project pipe_one_shot ;
 build-project piped_incompatible ;
+build-project each_capacity_too_small ;
+build-project each_without_bound ;
+build-project buffered_without_bound ;
+build-project buffered_bound_not_constant ;

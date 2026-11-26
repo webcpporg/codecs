@@ -8,7 +8,10 @@
 // their elements (D17, the spec's "A toy media transformer satisfies the contract"): the packet
 // decoder is a stream transformer whose frames come out in index order, the frame held back
 // until the next packet or flush; the frame encoders are one-shot transformers whose outputs are
-// checked for frame 4, and which write nothing into a short output.
+// checked for frame 4, and which write nothing into a short output. Through a pipe and each, the
+// packet decoder and the frame-to-image encoder turn packets into images, allocating nothing.
+
+#include "support/counting.hpp"
 
 #include "support/toy_media.hpp"
 
@@ -20,7 +23,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -251,6 +256,68 @@ void check_one_shot_outputs() {
     BOOST_TEST(no_image.has_value() && *no_image == 0);
 }
 
+/**
+ Five packets through pipe(packets_to_frames, each(frame_to_image, capacity<1>)) into a span of
+ one image at a time give an image of each frame, 0, 4, 5, 6, 8 and 9, in order, each receive
+ giving one, and nothing is allocated once the pipe is made.
+*/
+void packets_to_images() {
+    auto piped = codecs::pipe(test::packets_to_frames{},
+                              codecs::each(test::frame_to_image{}, codecs::capacity<1>));
+    static_assert(std::is_same_v<decltype(piped)::input_type, test::packet>);
+    static_assert(std::is_same_v<decltype(piped)::output_type, test::image>);
+    std::array<test::image, 6> images{};
+    std::size_t received_count = 0;
+    bool protocol_kept = true;
+    std::size_t const before = test::allocations();
+    // Receives one image a receive until the pipe stops reporting output_pending.
+    auto const receive_all = [&] {
+        for (;;) {
+            if (received_count == images.size()) {
+                protocol_kept = false;
+                return;
+            }
+            auto const received = piped.receive(std::span{images}.subspan(received_count, 1));
+            if (!received.has_value()) {
+                protocol_kept = false;
+                return;
+            }
+            received_count += received->count;
+            if (received->flow != codecs::flow::output_pending) {
+                return;
+            }
+        }
+    };
+    for (test::packet const& input_packet : packets) {
+        auto const sent = piped.send(std::span{&input_packet, 1});
+        protocol_kept = protocol_kept && sent.has_value() && sent->count == 1;
+        receive_all();
+    }
+    auto const flushed = piped.flush();
+    protocol_kept = protocol_kept && flushed.has_value();
+    receive_all();
+    auto const finished = piped.receive(std::span<test::image>{});
+    protocol_kept =
+        protocol_kept && finished.has_value() && finished->flow == codecs::flow::finished;
+    std::size_t const allocated = test::allocations() - before;
+    if (allocated != 0) {
+        std::printf("allocated: pipe(packets_to_frames, each(frame_to_image, capacity<1>))\n");
+    }
+    BOOST_TEST_EQ(allocated, 0U);
+    BOOST_TEST(protocol_kept);
+    BOOST_TEST_EQ(received_count, images.size());
+    std::array<std::uint32_t, 6> const expected_indices{0, 4, 5, 6, 8, 9};
+    for (std::size_t index = 0; index < images.size(); ++index) {
+        std::array<test::image, 1> expected{};
+        BOOST_TEST(
+            test::frame_to_image::transform(
+                std::array<test::frame, 1>{test::make_frame(expected_indices[index])}, expected)
+                .has_value());
+        BOOST_TEST_EQ(images[index].index, expected_indices[index]);
+        BOOST_TEST_EQ(images[index].checksum, expected[0].checksum);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -258,5 +325,6 @@ int main() {
     check_packets_to_frames_steps();
     check_packets_to_frames_empty_and_moved();
     check_one_shot_outputs();
+    packets_to_images();
     return boost::report_errors();
 }

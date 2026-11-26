@@ -638,6 +638,81 @@ void check_pipe_and_drain() {
     BOOST_TEST(verdict);
 }
 
+/**
+ each and buffered in place allocate nothing (D21): each made, streamed into spans shorter than an
+ item's output and into spans that take it whole, flushed, moved and reset; buffered made, sent in
+ chunks, flushed, received, moved and reset; and a pipe of packets into each.
+*/
+void check_each_and_buffered() {
+    std::array<test::frame, 5> frames{};
+    for (std::size_t index = 0; index < frames.size(); ++index) {
+        frames[index] = test::make_frame(static_cast<std::uint32_t>(index));
+    }
+    std::array<std::uint8_t, 32> frame_bytes{};
+    std::array<test::image, 8> images{};
+    bool volatile verdict = false;
+    expect_no_allocation("each(frame_to_bytes_bounded, capacity<4>)", [&] {
+        auto adapter = codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<4>);
+        std::size_t total = 0;
+        bool streamed = true;
+        for (std::size_t index = 0; index < frames.size(); ++index) {
+            streamed = streamed && adapter.send(std::span{frames}.subspan(index)).has_value();
+            // Spans of 3, then 4: through the storage, then straight into the span.
+            std::size_t const span_size = index % 2 == 0 ? 3 : 4;
+            for (;;) {
+                auto const received =
+                    adapter.receive(std::span{frame_bytes}.subspan(total, span_size));
+                streamed = streamed && received.has_value();
+                if (!received.has_value()) {
+                    break;
+                }
+                total += received->count;
+                if (received->flow != codecs::flow::output_pending) {
+                    break;
+                }
+            }
+        }
+        streamed = streamed && adapter.flush().has_value();
+        auto moved{std::move(adapter)};
+        moved.reset();
+        verdict = streamed && total == 14 && moved.completed_items() == 0;
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("buffered(frame_to_image, capacity<8>)", [&] {
+        auto adapter = codecs::buffered(test::frame_to_image{}, codecs::capacity<8>);
+        bool streamed = adapter.send(std::span{frames}.first(2)).has_value() &&
+                        adapter.send(std::span{frames}.subspan(2)).has_value() &&
+                        adapter.flush().has_value();
+        auto const received = adapter.receive(images);
+        streamed = streamed && received.has_value() && received->count == 5;
+        auto moved{std::move(adapter)};
+        moved.reset();
+        verdict = streamed && images[4].index == 4;
+    });
+    BOOST_TEST(verdict);
+    std::array<test::packet, 2> const packets{
+        test::packet{.index = 0, .frames = 1},
+        test::packet{.index = 1, .frames = 2},
+    };
+    expect_no_allocation("pipe(packets_to_frames, each(frame_to_image, capacity<1>))", [&] {
+        auto piped = codecs::pipe(test::packets_to_frames{},
+                                  codecs::each(test::frame_to_image{}, codecs::capacity<1>));
+        std::size_t total = 0;
+        bool streamed = true;
+        for (test::packet const& input_packet : packets) {
+            streamed = streamed && piped.send(std::span{&input_packet, 1}).has_value();
+            auto const received = piped.receive(std::span{images}.subspan(total));
+            streamed = streamed && received.has_value();
+            total += received.has_value() ? received->count : 0;
+        }
+        streamed = streamed && piped.flush().has_value();
+        auto const last = piped.receive(std::span{images}.subspan(total));
+        total += last.has_value() ? last->count : 0;
+        verdict = streamed && total == 3 && images[2].index == 3;
+    });
+    BOOST_TEST(verdict);
+}
+
 /** The default and typed forms refuse an input whose bound saturates (Review Focus 2) before they
  allocate anything: the heap results are never built. */
 void check_saturating_refusals() {
@@ -689,6 +764,7 @@ int main() {
     check_over();
     check_transformers();
     check_pipe_and_drain();
+    check_each_and_buffered();
     check_saturating_refusals();
     return boost::report_errors();
 }

@@ -14,6 +14,7 @@
 #define WEBCPP_CODECS_HPP
 
 #include <webcpp/codecs/config.hpp>
+#include <webcpp/codecs/detail/core/adapters.hpp>
 #include <webcpp/codecs/detail/core/contract.hpp>
 #include <webcpp/codecs/detail/core/error.hpp>
 #include <webcpp/codecs/detail/core/operations.hpp>

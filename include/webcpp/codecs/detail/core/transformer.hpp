@@ -77,9 +77,11 @@ concept transformer_types = std::movable<T> && requires {
  may add overloads of its own; the concept requires the span form alone, and assumes no bytes,
  characters, constant time or secrecy.
 
- Optional members, read when present and never required: `max_output_size(std::size_t)`, a bound
- on the output of that many input elements, constexpr where it can be, and `output_size(input)`,
- the exact size; `static constexpr bool constant_time`, read through @ref is_constant_time_v.
+ Optional members, read when present and never required: a static `max_output_size(std::size_t)`,
+ a bound on the output of that many input elements, constexpr where it can be (a bound of the
+ object's own, a non-static member, is not read, and `each` and `buffered` size such a
+ transformer's output by doubling), and `output_size(input)`, the exact size;
+ `static constexpr bool constant_time`, read through @ref is_constant_time_v.
 
  @tparam T The type to check.
 */
@@ -203,19 +205,23 @@ namespace detail {
 template <class From, class To>
 concept compatible_elements = std::same_as<From, To> || (byte_element<From> && byte_element<To>);
 
-/** Whether `T` states a bound on its output, `T::max_output_size(std::size_t)`. */
+/**
+ Whether `T` states a bound on its output, `T::max_output_size(std::size_t)`, a static member: a
+ bound of the object's own (a non-static member, which a configured format's may be) is not one.
+*/
 template <class T>
 concept has_max_output_size = requires(std::size_t input_size) {
     { T::max_output_size(input_size) } -> std::convertible_to<std::size_t>;
 };
 
 /**
- Whether `T` states its bound as a constant expression, which an in-place storage sizes itself by
- (checked at one element).
+ Whether `T` states its bound for `InputSize` input elements as a constant expression, which an
+ in-place storage sizes itself by: `each` reads it at one element, `buffered` at its capacity,
+ where a bound constant at one element may not be.
 */
-template <class T>
+template <class T, std::size_t InputSize = 1>
 concept has_constant_max_output_size = has_max_output_size<T> && requires {
-    typename std::integral_constant<std::size_t, T::max_output_size(1)>;
+    typename std::integral_constant<std::size_t, T::max_output_size(InputSize)>;
 };
 
 }  // namespace detail

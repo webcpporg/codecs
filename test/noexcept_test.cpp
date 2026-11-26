@@ -11,6 +11,7 @@
 #include "support/be16.hpp"
 #include "support/doubler.hpp"
 #include "support/letters.hpp"
+#include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/secure/secret.hpp>
@@ -324,5 +325,78 @@ static_assert(!noexcept(codecs::drain(std::declval<test::doubler&>(), throwing_s
 static_assert(!noexcept(codecs::drain(std::declval<test::doubler&>(), throwing_sink{},
                                       std::span<char>{})));
 static_assert(!noexcept(codecs::drain(std::declval<throwing_doubler&>(), nothrow_sink{})));
+
+// each and buffered (Task 10): in place, every member is noexcept when the transformer's transform
+// is; with an allocator, construction and the calls that allocate are not, and the others are.
+using bytes_in_place = codecs::each<test::frame_to_bytes_bounded, codecs::capacity_t<4>>;
+static_assert(noexcept(codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<4>)));
+static_assert(std::is_nothrow_constructible_v<bytes_in_place, test::frame_to_bytes_bounded>);
+static_assert(std::is_nothrow_move_constructible_v<bytes_in_place>);
+static_assert(std::is_nothrow_move_assignable_v<bytes_in_place>);
+static_assert(noexcept(std::declval<bytes_in_place&>().send(std::span<test::frame const>{})));
+static_assert(noexcept(std::declval<bytes_in_place&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<bytes_in_place&>().flush()));
+static_assert(noexcept(std::declval<bytes_in_place&>().reset()));
+static_assert(noexcept(std::declval<bytes_in_place&>().completed_items()));
+
+using bytes_on_heap = codecs::each<test::frame_to_bytes>;
+static_assert(!noexcept(codecs::each(test::frame_to_bytes{})));
+static_assert(!std::is_nothrow_constructible_v<bytes_on_heap, test::frame_to_bytes>);
+static_assert(std::is_nothrow_move_constructible_v<bytes_on_heap>);
+static_assert(noexcept(std::declval<bytes_on_heap&>().send(std::span<test::frame const>{})));
+static_assert(!noexcept(std::declval<bytes_on_heap&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<bytes_on_heap&>().flush()));
+static_assert(noexcept(std::declval<bytes_on_heap&>().reset()));
+static_assert(noexcept(std::declval<bytes_on_heap&>().get_allocator()));
+
+using images_in_place = codecs::buffered<test::frame_to_image, codecs::capacity_t<8>>;
+static_assert(noexcept(codecs::buffered(test::frame_to_image{}, codecs::capacity<8>)));
+static_assert(std::is_nothrow_constructible_v<images_in_place, test::frame_to_image>);
+static_assert(std::is_nothrow_move_constructible_v<images_in_place>);
+static_assert(std::is_nothrow_move_assignable_v<images_in_place>);
+static_assert(noexcept(std::declval<images_in_place&>().send(std::span<test::frame const>{})));
+static_assert(noexcept(std::declval<images_in_place&>().receive(std::span<test::image>{})));
+static_assert(noexcept(std::declval<images_in_place&>().flush()));
+static_assert(noexcept(std::declval<images_in_place&>().reset()));
+
+using images_on_heap =
+    codecs::buffered<test::frame_to_image, std::pmr::polymorphic_allocator<test::frame>>;
+static_assert(!noexcept(codecs::buffered(test::frame_to_image{})));
+static_assert(!std::is_nothrow_constructible_v<images_on_heap, test::frame_to_image,
+                                               std::pmr::polymorphic_allocator<test::frame>>);
+static_assert(!noexcept(std::declval<images_on_heap&>().send(std::span<test::frame const>{})));
+static_assert(noexcept(std::declval<images_on_heap&>().receive(std::span<test::image>{})));
+static_assert(!noexcept(std::declval<images_on_heap&>().flush()));
+static_assert(noexcept(std::declval<images_on_heap&>().reset()));
+
+/** frame_to_image whose transform may throw, as a transformer that allocates may. */
+struct throwing_frame_to_image {
+    /** The frames read. */
+    using input_type = test::frame;
+    /** The images written. */
+    using output_type = test::image;
+
+    /** One image a frame. */
+    static constexpr std::size_t max_output_size(std::size_t input_size) noexcept {
+        return input_size;
+    }
+
+    /** frame_to_image's transform, not noexcept. */
+    static codecs::result<std::size_t> transform(std::span<test::frame const> input,
+                                                 std::span<test::image> output) {
+        return test::frame_to_image::transform(input, output);
+    }
+};
+
+// A transform that may throw makes the calls that run it not noexcept, in place too, so that its
+// exception propagates; the others stay noexcept.
+using throwing_each = codecs::each<throwing_frame_to_image, codecs::capacity_t<1>>;
+static_assert(noexcept(std::declval<throwing_each&>().send(std::span<test::frame const>{})));
+static_assert(!noexcept(std::declval<throwing_each&>().receive(std::span<test::image>{})));
+static_assert(noexcept(std::declval<throwing_each&>().flush()));
+using throwing_buffered = codecs::buffered<throwing_frame_to_image, codecs::capacity_t<1>>;
+static_assert(noexcept(std::declval<throwing_buffered&>().send(std::span<test::frame const>{})));
+static_assert(noexcept(std::declval<throwing_buffered&>().receive(std::span<test::image>{})));
+static_assert(!noexcept(std::declval<throwing_buffered&>().flush()));
 
 }  // namespace

@@ -12,7 +12,8 @@
 // allocator, is no allocation of an operation: the arena leaves it out (support/bookkeeping.hpp),
 // as document's and trystero's tests do, and it reaches the global operator new never. The secret
 // heap types over the arena, and tokens::secret with the arena's allocator, give it back every
-// buffer wiped. Later tasks add their rows.
+// buffer wiped. each and buffered with the arena's allocator take their storage from it. Later
+// tasks add their rows.
 
 #include "support/counting.hpp"
 
@@ -20,6 +21,7 @@
 #include "support/arena.hpp"
 #include "support/be16.hpp"
 #include "support/letters.hpp"
+#include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
 
@@ -31,6 +33,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory_resource>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -382,6 +385,91 @@ void a_secret_over_gives_its_intermediates_back_wiped() {
     expect_every_block_zero(arena);
 }
 
+/** Frames 0 to `Count - 1`. */
+template <std::size_t Count>
+std::array<test::frame, Count> frames_from_zero() {
+    std::array<test::frame, Count> frames{};
+    for (std::size_t index = 0; index < Count; ++index) {
+        frames[index] = test::make_frame(static_cast<std::uint32_t>(index));
+    }
+    return frames;
+}
+
+/**
+ Streams `frames` through `adapter`, receiving into `output` after each send and after flush, and
+ returns the bytes received, or 0 when a call fails; it allocates nothing of its own.
+*/
+template <class Adapter>
+std::size_t frames_through(Adapter& adapter, std::span<test::frame const> frames,
+                           std::span<std::uint8_t> output) {
+    std::size_t total = 0;
+    auto const receive_all = [&]() -> bool {
+        for (;;) {
+            auto const received = adapter.receive(output);
+            if (!received.has_value()) {
+                return false;
+            }
+            total += received->count;
+            if (received->flow != codecs::flow::output_pending) {
+                return true;
+            }
+        }
+    };
+    std::span<test::frame const> rest = frames;
+    while (!rest.empty()) {
+        auto const sent = adapter.send(rest.first(std::min<std::size_t>(rest.size(), 2)));
+        if (!sent.has_value() || sent->count == 0 || !receive_all()) {
+            return 0;
+        }
+        rest = rest.subspan(sent->count);
+    }
+    if (!adapter.flush().has_value() || !receive_all()) {
+        return 0;
+    }
+    return total;
+}
+
+/**
+ each and buffered with an allocator (Task 10): each over a frame-to-bytes transformer with no
+ constant bound (the spec's scenario "An arena receives every allocation") and buffered over the
+ bounded one take their storage from the arena, rebound to their elements, and the global
+ operator new sees none of it.
+*/
+void each_and_buffered_over_an_arena() {
+    auto const frames = frames_from_zero<5>();
+    std::array<std::uint8_t, 3> small_output{};
+    std::array<std::uint8_t, 64> output{};
+    test::recording_resource each_arena;
+    std::pmr::polymorphic_allocator<std::uint8_t> const each_allocator{&each_arena};
+    std::size_t total = 0;
+    expect_no_global_allocation("each(frame_to_bytes) over an arena", [&] {
+        auto adapter = codecs::each(test::frame_to_bytes{}, each_allocator);
+        total = frames_through(adapter, frames, small_output);
+    });
+    // Frames 0 to 4 are 2, 3, 4, 2 and 3 bytes.
+    BOOST_TEST_EQ(total, 14U);
+    BOOST_TEST_GE(each_arena.allocation_count(), 1U);
+    for (std::size_t index = 0;
+         index < std::min(each_arena.allocation_count(), test::recording_resource::most_records);
+         ++index) {
+        BOOST_TEST(each_arena.owns(each_arena.allocation(index).pointer));
+    }
+    test::recording_resource buffered_arena;
+    std::pmr::polymorphic_allocator<std::uint8_t> const buffered_allocator{&buffered_arena};
+    expect_no_global_allocation("buffered(frame_to_bytes_bounded) over an arena", [&] {
+        auto adapter = codecs::buffered(test::frame_to_bytes_bounded{}, buffered_allocator);
+        total = frames_through(adapter, frames, output);
+    });
+    BOOST_TEST_EQ(total, 14U);
+    // The frames and the bytes, at least one block each.
+    BOOST_TEST_GE(buffered_arena.allocation_count(), 2U);
+    for (std::size_t index = 0; index < std::min(buffered_arena.allocation_count(),
+                                                 test::recording_resource::most_records);
+         ++index) {
+        BOOST_TEST(buffered_arena.owns(buffered_arena.allocation(index).pointer));
+    }
+}
+
 void the_allocators_of_the_tests_own() {
     // non_propagating_allocator: equal only to a copy.
     test::non_propagating_allocator<char> const first_allocator{1};
@@ -426,6 +514,7 @@ int main() {
     the_secret_token_over_an_arena();
     over_takes_its_intermediate_from_its_allocator();
     a_secret_over_gives_its_intermediates_back_wiped();
+    each_and_buffered_over_an_arena();
     the_allocators_of_the_tests_own();
     return boost::report_errors();
 }

@@ -87,6 +87,14 @@ codecs-run pipe : pipe_test.cpp ;
 # drain (D19): the pieces a sink is given, through drain's own buffer, a
 # capacity or the caller's span; a sink's error stops it.
 codecs-run drain : drain_test.cpp ;
+# each (D19, D22): a one-shot transformer as a stream, one input element an item;
+# frames to images and to bytes, in place and from an allocator; an item's
+# error with its item; a moved-from each starts again.
+codecs-run each : each_test.cpp ;
+# buffered (D19, D22): a one-shot transformer as a stream that accumulates until
+# flush, in place and from an allocator; input_too_long past the capacity; the
+# heap form's sizing; a moved-from buffered starts again.
+codecs-run buffered : buffered_test.cpp ;
 # The default result of encode and decode without a token (D9).
 codecs-run default_result : default_result_test.cpp ;
 # The typed decode into fixed byte types, the heap and a value codec's value.
