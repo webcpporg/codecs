@@ -94,8 +94,8 @@ struct counted_letters {
     }
 
     /** letters' encode, counted. */
-    codecs::result<std::size_t> transform(std::span<std::uint8_t const> input,
-                                          std::span<char> output) const noexcept {
+    [[nodiscard]] codecs::result<std::size_t> transform(std::span<std::uint8_t const> input,
+                                                        std::span<char> output) const noexcept {
         ++*calls;
         return codecs::codec<test::letters_t>::encode(test::letters, input, output);
     }
@@ -332,7 +332,7 @@ void protocol_edges() {
 void transformer_error() {
     std::vector<std::uint8_t> input = bytes_of(10);
     input[6] = 0xFF;
-    auto adapter = codecs::buffered(refusing_letters{}, codecs::capacity<16>);
+    auto adapter = codecs::buffered(refusing_letters(), codecs::capacity<16>);
     BOOST_TEST(is_step(adapter.send(input), 10, codecs::flow::needs_input));
     BOOST_TEST(is_error(adapter.flush(), codecs::error::invalid_character));
     std::array<char, 32> output{};
@@ -359,7 +359,8 @@ void heap_form() {
     BOOST_TEST_EQ(stream(adapter, input, 7, 64), expected);
     std::size_t const allocated = arena.allocation_count();
     BOOST_TEST_GE(allocated, 2U);
-    for (std::size_t index = 0; index < std::min(allocated, arena.most_records); ++index) {
+    for (std::size_t index = 0; index < std::min(allocated, test::recording_resource::most_records);
+         ++index) {
         BOOST_TEST(arena.owns(arena.allocation(index).pointer));
     }
     adapter.reset();

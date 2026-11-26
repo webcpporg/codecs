@@ -500,7 +500,8 @@ bool receive_all(Adapter& adapter, std::vector<std::uint8_t>& received) {
     std::array<std::uint8_t, 5> output{};
     bool thrown = false;
     for (;;) {
-        codecs::result<codecs::step> step_taken = codecs::step{};
+        codecs::result<codecs::step> step_taken =
+            codecs::step{.count = 0, .flow = codecs::flow::needs_input};
         try {
             step_taken = adapter.receive(output);
         } catch (std::bad_alloc const&) {
@@ -533,12 +534,13 @@ void buffered_throws_through() {
         test::throwing_allocator<std::uint8_t> const allocator{fail_at};
         bool thrown = false;
         {
-            codecs::buffered adapter{test::frame_to_bytes_bounded{}, allocator};
+            codecs::buffered adapter{test::frame_to_bytes_bounded(), allocator};
             auto const send_all = [&] {
                 for (std::size_t first = 0; first < frames.size(); first += 3) {
                     std::span<test::frame const> const chunk =
                         std::span{frames}.subspan(first, std::min<std::size_t>(3, 20 - first));
-                    codecs::result<codecs::step> sent = codecs::step{};
+                    codecs::result<codecs::step> sent =
+                        codecs::step{.count = 0, .flow = codecs::flow::needs_input};
                     try {
                         sent = adapter.send(chunk);
                     } catch (std::bad_alloc const&) {

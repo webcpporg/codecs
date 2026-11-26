@@ -638,39 +638,52 @@ void check_pipe_and_drain() {
     BOOST_TEST(verdict);
 }
 
-/**
- each and buffered in place allocate nothing (D21): each made, streamed into spans shorter than an
- item's output and into spans that take it whole, flushed, moved and reset; buffered made, sent in
- chunks, flushed, received, moved and reset; and a pipe of packets into each.
-*/
-void check_each_and_buffered() {
+/** Frames 0 to 4, whose bytes number 2, 3, 4, 2 and 3. */
+std::array<test::frame, 5> five_frames() {
     std::array<test::frame, 5> frames{};
     for (std::size_t index = 0; index < frames.size(); ++index) {
         frames[index] = test::make_frame(static_cast<std::uint32_t>(index));
     }
+    return frames;
+}
+
+/**
+ Receives the item `adapter` holds into spans of `span_size` of `output` from `total` on, adding
+ what it receives to `total`; false when a call fails.
+*/
+template <class Adapter>
+bool receive_item(Adapter& adapter, std::span<std::uint8_t> output, std::size_t span_size,
+                  std::size_t& total) {
+    for (;;) {
+        auto const received = adapter.receive(output.subspan(total, span_size));
+        if (!received.has_value()) {
+            return false;
+        }
+        total += received->count;
+        if (received->flow != codecs::flow::output_pending) {
+            return true;
+        }
+    }
+}
+
+/**
+ each and buffered in place allocate nothing (D21): each made, streamed into spans shorter than an
+ item's output and into spans that take it whole, flushed, moved and reset; buffered made, sent in
+ chunks, flushed, received, moved and reset.
+*/
+void check_each_and_buffered() {
+    std::array<test::frame, 5> const frames = five_frames();
     std::array<std::uint8_t, 32> frame_bytes{};
     std::array<test::image, 8> images{};
     bool volatile verdict = false;
     expect_no_allocation("each(frame_to_bytes_bounded, capacity<4>)", [&] {
-        auto adapter = codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<4>);
+        auto adapter = codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<4>);
         std::size_t total = 0;
         bool streamed = true;
         for (std::size_t index = 0; index < frames.size(); ++index) {
-            streamed = streamed && adapter.send(std::span{frames}.subspan(index)).has_value();
             // Spans of 3, then 4: through the storage, then straight into the span.
-            std::size_t const span_size = index % 2 == 0 ? 3 : 4;
-            for (;;) {
-                auto const received =
-                    adapter.receive(std::span{frame_bytes}.subspan(total, span_size));
-                streamed = streamed && received.has_value();
-                if (!received.has_value()) {
-                    break;
-                }
-                total += received->count;
-                if (received->flow != codecs::flow::output_pending) {
-                    break;
-                }
-            }
+            streamed = streamed && adapter.send(std::span{frames}.subspan(index)).has_value() &&
+                       receive_item(adapter, frame_bytes, index % 2 == 0 ? 3 : 4, total);
         }
         streamed = streamed && adapter.flush().has_value();
         auto moved{std::move(adapter)};
@@ -690,6 +703,12 @@ void check_each_and_buffered() {
         verdict = streamed && images[4].index == 4;
     });
     BOOST_TEST(verdict);
+}
+
+/** A pipe of packets_to_frames into each(frame_to_image, capacity<1>) allocates nothing (D21). */
+void check_pipe_of_packets_into_each() {
+    std::array<test::image, 8> images{};
+    bool volatile verdict = false;
     std::array<test::packet, 2> const packets{
         test::packet{.index = 0, .frames = 1},
         test::packet{.index = 1, .frames = 2},
@@ -765,6 +784,7 @@ int main() {
     check_transformers();
     check_pipe_and_drain();
     check_each_and_buffered();
+    check_pipe_of_packets_into_each();
     check_saturating_refusals();
     return boost::report_errors();
 }

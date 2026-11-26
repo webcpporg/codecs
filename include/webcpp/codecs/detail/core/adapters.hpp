@@ -50,9 +50,10 @@ concept has_output_size = requires(T& transformer, std::span<typename T::input_t
 
 /** Whether `T`'s `transform` cannot throw. */
 template <class T>
-inline constexpr bool nothrow_transform_v =
-    noexcept(std::declval<T&>().transform(std::declval<std::span<typename T::input_type const>>(),
-                                          std::declval<std::span<typename T::output_type>>()));
+concept nothrow_transform = requires(T& transformer, std::span<typename T::input_type const> input,
+                                     std::span<typename T::output_type> output) {
+    { transformer.transform(input, output) } noexcept;
+};
 
 /**
  Whether one item's output of `T` fits in `N` elements in place: `T` states `max_output_size(1)` as
@@ -105,7 +106,7 @@ public:
     template <class T>
     [[nodiscard]] result<std::size_t> transform(
         T& transformer,
-        std::span<typename T::input_type const> input) noexcept(nothrow_transform_v<T>) {
+        std::span<typename T::input_type const> input) noexcept(nothrow_transform<T>) {
         return transformer.transform(input, std::span<Element>{elements_});
     }
 
@@ -424,7 +425,7 @@ class each {
 
     /** Whether `receive` cannot throw. */
     static constexpr bool nothrow_receive =
-        in_place && detail::nothrow_transform_v<T> &&
+        in_place && detail::nothrow_transform<T> &&
         std::is_nothrow_copy_assignable_v<typename T::output_type>;
 
 public:
@@ -748,7 +749,7 @@ class buffered {
         std::is_nothrow_copy_assignable_v<typename T::output_type>;
 
     /** Whether `flush` cannot throw. */
-    static constexpr bool nothrow_flush = in_place && detail::nothrow_transform_v<T>;
+    static constexpr bool nothrow_flush = in_place && detail::nothrow_transform<T>;
 
 public:
     /** The elements read: `T`'s. */

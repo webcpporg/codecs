@@ -161,6 +161,31 @@ bool is_invalid_character(Result const& actual) {
 }
 
 /**
+ Receives the item `adapter` holds into spans of `span_size`, appending its bytes to the last of
+ `items`, until it reports needs_input; false when a call fails, makes no progress or the bytes
+ have no room. completed_items() stays `completed_before` and the items before this one.
+*/
+template <class Adapter>
+bool receive_item(Adapter& adapter, std::size_t span_size, std::size_t completed_before,
+                  item_bytes& items) {
+    std::array<std::uint8_t, 64> buffer{};
+    for (;;) {
+        BOOST_TEST_EQ(adapter.completed_items(), completed_before + items.count - 1);
+        auto const received = adapter.receive(std::span{buffer}.first(span_size));
+        if (!BOOST_TEST(received.has_value()) ||
+            !BOOST_TEST(items.append(std::span{buffer}.first(received->count)))) {
+            return false;
+        }
+        if (received->flow != codecs::flow::output_pending) {
+            return BOOST_TEST(received->flow == codecs::flow::needs_input);
+        }
+        if (!BOOST_TEST(received->count > 0)) {
+            return false;
+        }
+    }
+}
+
+/**
  Sends `frames` to `adapter` with every frame left in the span, as a caller does, and receives into
  spans of `span_size` until each item is delivered; returns the bytes of each receive, grouped by
  item. Checks the protocol on the way: one frame accepted a send, every receive of an item but its
@@ -170,7 +195,6 @@ template <class Adapter>
 item_bytes items_through(Adapter& adapter, std::span<test::frame const> frames,
                          std::size_t span_size) {
     item_bytes items;
-    std::array<std::uint8_t, 64> buffer{};
     std::span<test::frame const> rest = frames;
     std::size_t const completed_before = adapter.completed_items();
     while (!rest.empty()) {
@@ -181,20 +205,8 @@ item_bytes items_through(Adapter& adapter, std::span<test::frame const> frames,
         // Output is pending: nothing more is accepted.
         BOOST_TEST(is_step(adapter.send(rest), 0, codecs::flow::output_pending));
         rest = rest.subspan(1);
-        for (;;) {
-            BOOST_TEST_EQ(adapter.completed_items(), completed_before + items.count - 1);
-            auto const received = adapter.receive(std::span{buffer}.first(span_size));
-            if (!BOOST_TEST(received.has_value()) ||
-                !BOOST_TEST(items.append(std::span{buffer}.first(received->count)))) {
-                return items;
-            }
-            if (received->flow != codecs::flow::output_pending) {
-                BOOST_TEST(received->flow == codecs::flow::needs_input);
-                break;
-            }
-            if (!BOOST_TEST(received->count > 0)) {
-                return items;
-            }
+        if (!receive_item(adapter, span_size, completed_before, items)) {
+            return items;
         }
         BOOST_TEST_EQ(adapter.completed_items(), completed_before + items.count);
     }
@@ -210,7 +222,7 @@ void types() {
     static_assert(codecs::stream_transformer<images>);
     static_assert(std::is_same_v<images::input_type, test::frame>);
     static_assert(std::is_same_v<images::output_type, test::image>);
-    using in_place = decltype(codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<64>));
+    using in_place = decltype(codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<64>));
     static_assert(
         std::is_same_v<in_place,
                        codecs::each<test::frame_to_bytes_bounded, codecs::capacity_t<64>>>);
@@ -290,7 +302,7 @@ void per_item_bytes() {
     for (std::size_t const span_size :
          {std::size_t{3}, std::size_t{1}, std::size_t{4}, std::size_t{64}}) {
         expect_no_allocation("each(frame_to_bytes_bounded, capacity<64>)", [&] {
-            auto adapter = codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<64>);
+            auto adapter = codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<64>);
             BOOST_TEST(items_through(adapter, frames, span_size) == expected);
             BOOST_TEST_EQ(adapter.completed_items(), 5U);
             BOOST_TEST(is_flow(adapter.flush(), codecs::flow::finished));
@@ -302,7 +314,7 @@ void per_item_bytes() {
             BOOST_TEST_EQ(adapter.completed_items(), 0U);
             BOOST_TEST(items_through(adapter, frames, span_size) == expected);
         });
-        auto exact = codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<4>);
+        auto exact = codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<4>);
         BOOST_TEST(items_through(exact, frames, span_size) == expected);
     }
 }
@@ -314,7 +326,7 @@ void per_item_bytes() {
 */
 void protocol_edges() {
     std::array<test::frame, 5> const frames = five_frames();
-    auto adapter = codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<8>);
+    auto adapter = codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<8>);
     std::array<std::uint8_t, 8> output{};
     BOOST_TEST(is_step(adapter.receive(output), 0, codecs::flow::needs_input));
     BOOST_TEST(is_step(adapter.send(std::span<test::frame const>{}), 0, codecs::flow::needs_input));
@@ -365,9 +377,9 @@ void refuses_frame_three(Adapter& adapter, std::size_t span_size) {
 
 void item_errors() {
     for (std::size_t const span_size : {std::size_t{3}, std::size_t{64}}) {
-        auto in_place = codecs::each(refusing_frame_three{}, codecs::capacity<4>);
+        auto in_place = codecs::each(refusing_frame_three(), codecs::capacity<4>);
         refuses_frame_three(in_place, span_size);
-        auto heap = codecs::each(refusing_frame_three{});
+        auto heap = codecs::each(refusing_frame_three());
         refuses_frame_three(heap, span_size);
     }
 }
@@ -390,7 +402,8 @@ void heap_form() {
     }
     std::size_t const allocated = arena.allocation_count();
     BOOST_TEST_GE(allocated, 1U);
-    for (std::size_t index = 0; index < std::min(allocated, arena.most_records); ++index) {
+    for (std::size_t index = 0; index < std::min(allocated, test::recording_resource::most_records);
+         ++index) {
         BOOST_TEST(arena.owns(arena.allocation(index).pointer));
     }
     adapter.reset();
@@ -440,12 +453,12 @@ void moved_mid_item(Adapter source, Adapter target) {
 }
 
 void moved_from() {
-    moved_mid_item(codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<8>),
-                   codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<8>));
+    moved_mid_item(codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<8>),
+                   codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<8>));
     moved_mid_item(codecs::each(test::frame_to_bytes{}), codecs::each(test::frame_to_bytes{}));
     // An each that has reported an error: the moved-to one keeps it, the moved-from starts again.
     std::array<test::frame, 5> const frames = five_frames();
-    auto refusing = codecs::each(refusing_frame_three{}, codecs::capacity<4>);
+    auto refusing = codecs::each(refusing_frame_three(), codecs::capacity<4>);
     std::array<std::uint8_t, 4> output{};
     BOOST_TEST(
         is_step(refusing.send(std::span{frames}.subspan(3)), 1, codecs::flow::output_pending));

@@ -513,24 +513,27 @@ void errors() {
         piped.reset();
         BOOST_TEST(is_step(piped.send(std::string_view{"c"}), 1, codecs::flow::output_pending));
     }
-    {
-        // The first part's error in a receive, met while the pipe refills the intermediate: the
-        // receive returns what the second part wrote from the first refill, and the next call the
-        // error.
-        auto piped = codecs::pipe(refusing{}, test::doubler{}, codecs::capacity<2>);
-        BOOST_TEST(is_step(piped.send(std::string_view{"ab!c"}), 4, codecs::flow::output_pending));
-        output.fill('-');
-        BOOST_TEST(is_step(piped.receive(output), 4, codecs::flow::output_pending));
-        BOOST_TEST_EQ((std::string_view{output.data(), 5}), "aabb-");
-        output.fill('-');
-        BOOST_TEST(is_invalid_character(piped.receive(output)));
-        BOOST_TEST_EQ(output[0], '-');
-        BOOST_TEST(is_invalid_character(piped.send(std::string_view{"c"})));
-        BOOST_TEST(is_invalid_character(piped.flush()));
-        // Reset forgets it.
-        piped.reset();
-        BOOST_TEST_EQ(stream(piped, "xyz", 2, 1), repeated("xyz", 2));
-    }
+}
+
+/**
+ The first part's error in a receive, met while the pipe refills the intermediate: the receive
+ returns what the second part wrote from the first refill, and the next call the error.
+*/
+void first_part_error_while_refilling() {
+    std::array<char, 64> output{};
+    auto piped = codecs::pipe(refusing{}, test::doubler{}, codecs::capacity<2>);
+    BOOST_TEST(is_step(piped.send(std::string_view{"ab!c"}), 4, codecs::flow::output_pending));
+    output.fill('-');
+    BOOST_TEST(is_step(piped.receive(output), 4, codecs::flow::output_pending));
+    BOOST_TEST_EQ((std::string_view{output.data(), 5}), "aabb-");
+    output.fill('-');
+    BOOST_TEST(is_invalid_character(piped.receive(output)));
+    BOOST_TEST_EQ(output[0], '-');
+    BOOST_TEST(is_invalid_character(piped.send(std::string_view{"c"})));
+    BOOST_TEST(is_invalid_character(piped.flush()));
+    // Reset forgets it.
+    piped.reset();
+    BOOST_TEST_EQ(stream(piped, "xyz", 2, 1), repeated("xyz", 2));
 }
 
 /**
@@ -635,6 +638,7 @@ int main() {
     constant_time();
     protocol();
     errors();
+    first_part_error_while_refilling();
     moved_from();
     partial_sends();
     return boost::report_errors();

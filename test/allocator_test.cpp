@@ -457,7 +457,7 @@ void each_and_buffered_over_an_arena() {
     test::recording_resource buffered_arena;
     std::pmr::polymorphic_allocator<std::uint8_t> const buffered_allocator{&buffered_arena};
     expect_no_global_allocation("buffered(frame_to_bytes_bounded) over an arena", [&] {
-        auto adapter = codecs::buffered(test::frame_to_bytes_bounded{}, buffered_allocator);
+        auto adapter = codecs::buffered(test::frame_to_bytes_bounded(), buffered_allocator);
         total = frames_through(adapter, frames, output);
     });
     BOOST_TEST_EQ(total, 14U);

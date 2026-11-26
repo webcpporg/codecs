@@ -329,7 +329,7 @@ static_assert(!noexcept(codecs::drain(std::declval<throwing_doubler&>(), nothrow
 // each and buffered (Task 10): in place, every member is noexcept when the transformer's transform
 // is; with an allocator, construction and the calls that allocate are not, and the others are.
 using bytes_in_place = codecs::each<test::frame_to_bytes_bounded, codecs::capacity_t<4>>;
-static_assert(noexcept(codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<4>)));
+static_assert(noexcept(codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<4>)));
 static_assert(std::is_nothrow_constructible_v<bytes_in_place, test::frame_to_bytes_bounded>);
 static_assert(std::is_nothrow_move_constructible_v<bytes_in_place>);
 static_assert(std::is_nothrow_move_assignable_v<bytes_in_place>);
