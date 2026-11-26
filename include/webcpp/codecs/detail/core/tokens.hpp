@@ -102,6 +102,7 @@ struct return_string_t {
     /**
      A tag that gives the string over `other`, which is used through `std::allocator_traits`.
 
+     @tparam Other The type of the allocator.
      @param other The allocator.
      @return The tag.
     */
@@ -116,8 +117,9 @@ struct return_string_t {
 inline constexpr return_string_t<> return_string{};
 
 /**
- The tag that gives `N` elements in place: `text<N>` from `encode`, `bytes<N>` from `decode`
- (a value codec of bytes encodes into `bytes<N>`). A result that does not fit is
+ The tag that gives `N` elements in place: `text<N>` from `encode`, `bytes<N>` from `decode`.
+
+ A value codec of bytes encodes into `bytes<N>`. A result that does not fit is
  @ref error::output_too_small.
 
  @tparam N The most elements.
@@ -311,10 +313,14 @@ inline constexpr bool token_is_noexcept =
 namespace tokens {
 
 /**
- The tag that appends the result to `target`, a string of any traits and allocator, used with the
- string's own allocator. The operation returns `target` by reference, as Boost.URL's does; the
- bytes of a decode are appended as characters. The input must not be a part of `target`.
+ The tag that appends the result to `target`, a string of any traits and allocator.
 
+ The string's own allocator is used. The operation returns `target` by reference, as Boost.URL's
+ does; the bytes of a decode are appended as characters. The input must not be a part of
+ `target`.
+
+ @tparam Traits The string's character traits.
+ @tparam Allocator The string's allocator.
  @param target The string to append to.
  @return The token.
 */
@@ -324,9 +330,11 @@ template <class Traits, class Allocator>
 }
 
 /**
- The tag that appends the bytes of a decode to `target`, a vector of any allocator, used with the
- vector's own allocator; decode only. The operation returns `target` by reference.
+ The tag that appends the bytes of a decode to `target`, a vector of any allocator; decode only.
 
+ The vector's own allocator is used. The operation returns `target` by reference.
+
+ @tparam Allocator The vector's allocator.
  @param target The vector to append to.
  @return The token.
 */
@@ -337,9 +345,13 @@ template <class Allocator>
 
 /**
  The tag that replaces the content of `target`, a string of any traits and allocator, with the
- result, used with the string's own allocator. The operation returns `target` by reference. The
- input must not be a part of `target`.
+ result.
 
+ The string's own allocator is used. The operation returns `target` by reference. The input must
+ not be a part of `target`.
+
+ @tparam Traits The string's character traits.
+ @tparam Allocator The string's allocator.
  @param target The string to assign to.
  @return The token.
 */
@@ -350,9 +362,11 @@ template <class Traits, class Allocator>
 
 /**
  The tag that replaces the content of `target`, a vector of any allocator, with the bytes of a
- decode, used with the vector's own allocator; decode only. The operation returns `target` by
- reference.
+ decode; decode only.
 
+ The vector's own allocator is used. The operation returns `target` by reference.
+
+ @tparam Allocator The vector's allocator.
  @param target The vector to assign to.
  @return The token.
 */

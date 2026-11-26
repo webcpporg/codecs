@@ -48,16 +48,32 @@ public:
     /** Constructs a text of size 0 whose `N` characters are zero. */
     constexpr text() noexcept = default;
 
-    /** The number of characters, at most `N`. */
+    /**
+     The number of characters, at most `N`.
+
+     @return The size.
+    */
     [[nodiscard]] constexpr std::size_t size() const noexcept { return text_size_; }
 
-    /** The characters, `N` of them, those past `size()` zero. */
+    /**
+     The characters, `N` of them, those past `size()` zero.
+
+     @return A pointer to the first character.
+    */
     [[nodiscard]] constexpr char const* data() const noexcept { return characters_.data(); }
 
-    /** The most characters it holds, `N`. */
+    /**
+     The most characters it holds, `N`.
+
+     @return `N`.
+    */
     [[nodiscard]] static constexpr std::size_t capacity() noexcept { return N; }
 
-    /** The first `size()` characters, valid while this text is. */
+    /**
+     The first `size()` characters, valid while this text is.
+
+     @return A view of the characters.
+    */
     [[nodiscard]] constexpr std::string_view view() const& noexcept {
         return {characters_.data(), text_size_};
     }
@@ -65,7 +81,11 @@ public:
     /** Deleted on an rvalue: the view would dangle. */
     [[nodiscard]] std::string_view view() const&& = delete;
 
-    /** The first `size()` characters; implicit, on an lvalue only (B8). */
+    /**
+     The first `size()` characters; implicit, on an lvalue only (B8).
+
+     @return A view of the characters.
+    */
     // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     constexpr operator std::string_view() const& noexcept { return view(); }
 
@@ -73,7 +93,13 @@ public:
     // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     operator std::string_view() const&& = delete;
 
-    /** Whether two texts hold the same characters. */
+    /**
+     Whether two texts hold the same characters.
+
+     @param first_text A text.
+     @param second_text Another text.
+     @return Whether their characters are the same.
+    */
     friend constexpr bool operator==(text const& first_text, text const& second_text) noexcept {
         return first_text.view() == second_text.view();
     }
@@ -101,16 +127,32 @@ public:
     /** Constructs bytes of size 0 whose `N` bytes are zero. */
     constexpr bytes() noexcept = default;
 
-    /** The number of bytes, at most `N`. */
+    /**
+     The number of bytes, at most `N`.
+
+     @return The size.
+    */
     [[nodiscard]] constexpr std::size_t size() const noexcept { return bytes_size_; }
 
-    /** The bytes, `N` of them, those past `size()` zero. */
+    /**
+     The bytes, `N` of them, those past `size()` zero.
+
+     @return A pointer to the first byte.
+    */
     [[nodiscard]] constexpr std::uint8_t const* data() const noexcept { return held_bytes_.data(); }
 
-    /** The most bytes it holds, `N`. */
+    /**
+     The most bytes it holds, `N`.
+
+     @return `N`.
+    */
     [[nodiscard]] static constexpr std::size_t capacity() noexcept { return N; }
 
-    /** The first `size()` bytes, valid while these bytes are. */
+    /**
+     The first `size()` bytes, valid while these bytes are.
+
+     @return A view of the bytes.
+    */
     [[nodiscard]] constexpr std::span<std::uint8_t const> view() const& noexcept {
         return {held_bytes_.data(), bytes_size_};
     }
@@ -118,7 +160,11 @@ public:
     /** Deleted on an rvalue: the view would dangle. */
     [[nodiscard]] std::span<std::uint8_t const> view() const&& = delete;
 
-    /** The first `size()` bytes; implicit, on an lvalue only (B8). */
+    /**
+     The first `size()` bytes; implicit, on an lvalue only (B8).
+
+     @return A view of the bytes.
+    */
     // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     constexpr operator std::span<std::uint8_t const>() const& noexcept { return view(); }
 
@@ -126,7 +172,13 @@ public:
     // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     operator std::span<std::uint8_t const>() const&& = delete;
 
-    /** Whether two values hold the same bytes. */
+    /**
+     Whether two values hold the same bytes.
+
+     @param first_bytes Bytes.
+     @param second_bytes Other bytes.
+     @return Whether their bytes are the same.
+    */
     friend constexpr bool operator==(bytes const& first_bytes, bytes const& second_bytes) noexcept {
         return std::ranges::equal(first_bytes.view(), second_bytes.view());
     }

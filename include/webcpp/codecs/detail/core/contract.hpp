@@ -113,9 +113,11 @@ template <std::size_t N>
 class bytes;
 
 /**
- Lets a library's fixed type be the target of a typed decode: a specialization has
- `static constexpr std::size_t size` and `static std::span<std::uint8_t, size> writable(T&)
- noexcept`, and the decode fills exactly `size` bytes. Declared by the core, never defined.
+ Lets a library's fixed type be the target of a typed decode.
+
+ A specialization has `static constexpr std::size_t size` and
+ `static std::span<std::uint8_t, size> writable(T&) noexcept`, and the decode fills exactly `size`
+ bytes. Declared by the core, never defined.
 
  @tparam T The library's fixed type.
 */
