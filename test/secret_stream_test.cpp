@@ -13,9 +13,9 @@
 // drain of a secret transformer wipes its own buffer. Where the guard acts
 // (WEBCPP_SECURE_TIMING_COVERED) and the CPU has DIT, dit_probe, a secret transformer of the
 // test's own, finds DIT set in each conversion call of a pipe, an each and a buffered of it, and
-// DIT is clear after each call (D15, ruling R4). The spec's scenario "A secret stream's state is
-// wiped", here on letters (Task 16 adds base64's); every moved-from secret transformer converts a
-// new input from the start (Review Focus 5).
+// DIT is clear after each call (D15, ruling R4); the program prints whether DIT applies. The spec's
+// scenario "A secret stream's state is wiped", here on letters (Task 16 adds base64's); every
+// moved-from secret transformer converts a new input from the start (Review Focus 5).
 
 #include "support/timing_seam.hpp"
 
@@ -35,6 +35,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <initializer_list>
 #include <optional>
@@ -510,6 +511,9 @@ void dit_is_set_in_every_call_of_a_secret_composition() {
     auto heap_buffered = codecs::buffered(dit_probe{});
     BOOST_TEST(bytes_of(heap_buffered, input, 64) == expected);
 
+    // Printed, so that a lane's log shows whether the DIT checks ran on its target.
+    std::printf("secret_stream: DIT %s; dit_probe calls %zu, with DIT set %zu\n",
+                applies ? "applies" : "does not apply", dit_seen.calls, dit_seen.calls_with_dit);
     BOOST_TEST_GT(dit_seen.calls, 40U);
     BOOST_TEST_EQ(dit_seen.calls_with_dit, applies ? dit_seen.calls : 0U);
     BOOST_TEST(!secure::dit_is_set());
