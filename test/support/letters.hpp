@@ -6,12 +6,19 @@
 
 // letters, a format of the tests' own: every byte is written as two letters `a` to `p`, its high
 // half then its low half, so that the contract is proven before any real format exists. Its codec
-// is the six functions of D3 and nothing else; it is not constant time.
+// is the six functions of D3 and nothing else; it is not constant time. `letters(true)` is the
+// format with a fault of its configuration, which every form reports as `invalid_prefix` before
+// any data (B23). Its stream codec (D20) keeps the protocol's error rules (D18, B44): the encoder
+// holds the one letter its output had no room for, the decoder one letter of a pair and the lowest
+// data error seen. whole_letters is letters' codec under another name, with no stream codec, so
+// that its transformers are one-shot alone.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_LETTERS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_LETTERS_HPP
 
 #include <webcpp/codecs.hpp>
+
+#include <boost/system/error_code.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -24,10 +31,27 @@ namespace webcpp::codecs::test {
 struct letters_t {
     /** The format's name. */
     static constexpr std::string_view name = "letters";
+
+    /** Whether the format's configuration is at fault, which every form reports first. */
+    bool configured_fault = false;
+
+    /** The format, its configuration at fault when `fault` is true. */
+    [[nodiscard]] constexpr letters_t operator()(bool fault) const noexcept {
+        return letters_t{.configured_fault = fault};
+    }
 };
 
 /** The format letters: byte `b` as `'a' + (b >> 4)` then `'a' + (b & 15)`. */
 inline constexpr letters_t letters{};
+
+/** The type of the format whole_letters: letters, with no stream codec. */
+struct whole_letters_t {
+    /** The format's name. */
+    static constexpr std::string_view name = "whole_letters";
+};
+
+/** The format whole_letters, whose transformers are one-shot alone. */
+inline constexpr whole_letters_t whole_letters{};
 
 }  // namespace webcpp::codecs::test
 
@@ -56,11 +80,15 @@ struct codec<test::letters_t> {
     }
 
     /**
-     The bytes of a text: `invalid_character` for a character outside `a` to `p`, else
-     `invalid_length` for an odd length (the lowest value wins, B23).
+     The bytes of a text: `invalid_prefix` for a format whose configuration is at fault, else
+     `invalid_character` for a character outside `a` to `p`, else `invalid_length` for an odd
+     length (the lowest value wins, B23).
     */
-    static result<std::size_t> decoded_size(test::letters_t const& /*format*/,
+    static result<std::size_t> decoded_size(test::letters_t const& format_value,
                                             std::string_view text_characters) noexcept {
+        if (format_value.configured_fault) {
+            return error::invalid_prefix;
+        }
         for (char const text_character : text_characters) {
             // Read as an unsigned byte first: a signed char from 0x80 up is negative.
             auto const character_value = static_cast<std::uint8_t>(text_character);
@@ -75,10 +103,16 @@ struct codec<test::letters_t> {
         return text_characters.size() / 2;
     }
 
-    /** Writes two letters a byte into `output_characters`, which must hold them. */
+    /**
+     Writes two letters a byte into `output_characters`, which must hold them; `invalid_prefix`
+     first for a format whose configuration is at fault.
+    */
     static result<std::size_t> encode(test::letters_t const& format_value,
                                       std::span<std::uint8_t const> input_bytes,
                                       std::span<char> output_characters) noexcept {
+        if (format_value.configured_fault) {
+            return error::invalid_prefix;
+        }
         std::size_t const written_size = encoded_size(format_value, input_bytes);
         if (output_characters.size() < written_size) {
             return error::output_too_small;
@@ -117,6 +151,419 @@ struct codec<test::letters_t> {
         }
         return byte_count;
     }
+};
+
+/** The codec of whole_letters: letters', forwarded. */
+template <>
+struct codec<test::whole_letters_t> {
+    /** letters branches on its data. */
+    static constexpr bool constant_time = false;
+
+    /** The letters of `input_size` bytes. */
+    static constexpr std::size_t max_encoded_size(std::size_t input_size) noexcept {
+        return codec<test::letters_t>::max_encoded_size(input_size);
+    }
+
+    /** The bytes of `text_size` letters. */
+    static constexpr std::size_t max_decoded_size(std::size_t text_size) noexcept {
+        return codec<test::letters_t>::max_decoded_size(text_size);
+    }
+
+    /** The letters of `input_bytes`. */
+    static constexpr std::size_t encoded_size(test::whole_letters_t const& /*format*/,
+                                              std::span<std::uint8_t const> input_bytes) noexcept {
+        return codec<test::letters_t>::encoded_size(test::letters, input_bytes);
+    }
+
+    /** The bytes of `text_characters`, as letters checks them. */
+    static result<std::size_t> decoded_size(test::whole_letters_t const& /*format*/,
+                                            std::string_view text_characters) noexcept {
+        return codec<test::letters_t>::decoded_size(test::letters, text_characters);
+    }
+
+    /** Writes the letters of `input_bytes`. */
+    static result<std::size_t> encode(test::whole_letters_t const& /*format*/,
+                                      std::span<std::uint8_t const> input_bytes,
+                                      std::span<char> output_characters) noexcept {
+        return codec<test::letters_t>::encode(test::letters, input_bytes, output_characters);
+    }
+
+    /** Writes the bytes of `text_characters`. */
+    static result<std::size_t> decode(test::whole_letters_t const& /*format*/,
+                                      std::string_view text_characters,
+                                      std::span<std::uint8_t> output_bytes) noexcept {
+        return codec<test::letters_t>::decode(test::letters, text_characters, output_bytes);
+    }
+};
+
+/** The stream codec of letters (D20): an encoder and a decoder of the protocol's rules. */
+template <>
+struct stream_codec<test::letters_t> {
+    /**
+     The stream encoder: two letters a borrowed byte, written straight into the caller's span; the
+     low letter of a byte whose high letter filled the span waits for the next `receive`.
+
+     @tparam Options The stream's options.
+    */
+    template <stream_options Options>
+    class encoder {
+    public:
+        /** The bytes read. */
+        using input_type = std::uint8_t;
+        /** The letters written. */
+        using output_type = char;
+
+        /** An encoder of `format_value` in `needs_input`. */
+        explicit encoder(test::letters_t const& format_value) noexcept
+            : configured_fault_(format_value.configured_fault) {}
+
+        /** A copy of the state, borrowing what `other` borrows. */
+        encoder(encoder const&) noexcept = default;
+        /** A copy of the state, borrowing what `other` borrows. */
+        encoder& operator=(encoder const&) noexcept = default;
+
+        /** Takes `other`'s state and leaves `other` as `reset` does. */
+        encoder(encoder&& other) noexcept
+            : borrowed_(other.borrowed_),
+              position_(other.position_),
+              pending_(other.pending_),
+              has_pending_(other.has_pending_),
+              flushed_(other.flushed_),
+              configured_fault_(other.configured_fault_),
+              error_(other.error_) {
+            other.reset();
+        }
+
+        /** Takes `other`'s state and leaves `other` as `reset` does. */
+        encoder& operator=(encoder&& other) noexcept {
+            if (this != &other) {
+                borrowed_ = other.borrowed_;
+                position_ = other.position_;
+                pending_ = other.pending_;
+                has_pending_ = other.has_pending_;
+                flushed_ = other.flushed_;
+                configured_fault_ = other.configured_fault_;
+                error_ = other.error_;
+                other.reset();
+            }
+            return *this;
+        }
+
+        ~encoder() = default;
+
+        /** Borrows all of `input` in `needs_input`. */
+        result<step> send(std::span<std::uint8_t const> input) noexcept {
+            if (failed()) {
+                return error_;
+            }
+            if (state() != flow::needs_input) {
+                return step{.count = 0, .flow = state()};
+            }
+            borrowed_ = input;
+            position_ = 0;
+            return step{.count = input.size(), .flow = state()};
+        }
+
+        /** Writes the waiting letter, then two letters a borrowed byte, as `output` has room. */
+        result<step> receive(std::span<char> output) noexcept {
+            if (failed()) {
+                return error_;
+            }
+            std::size_t written = 0;
+            if (has_pending_ && written < output.size()) {
+                output[written++] = pending_;
+                has_pending_ = false;
+            }
+            while (position_ < borrowed_.size() && written < output.size()) {
+                std::uint8_t const input_byte = borrowed_[position_++];
+                output[written++] = static_cast<char>('a' + (input_byte >> 4U));
+                auto const low_letter = static_cast<char>('a' + (input_byte & 15U));
+                if (written < output.size()) {
+                    output[written++] = low_letter;
+                } else {
+                    pending_ = low_letter;
+                    has_pending_ = true;
+                }
+            }
+            if (position_ == borrowed_.size()) {
+                borrowed_ = {};
+                position_ = 0;
+            }
+            return step{.count = written, .flow = state()};
+        }
+
+        /** Ends the input: letters has no data fault to find. */
+        result<flow> flush() noexcept {
+            if (failed()) {
+                return error_;
+            }
+            flushed_ = true;
+            return state();
+        }
+
+        /** Back to `needs_input`, nothing borrowed or pending, the error forgotten. */
+        void reset() noexcept {
+            borrowed_ = {};
+            position_ = 0;
+            pending_ = 0;
+            has_pending_ = false;
+            flushed_ = false;
+            error_.clear();
+        }
+
+    private:
+        /** Whether a call reports an error: the configuration's fault comes first. */
+        [[nodiscard]] bool failed() noexcept {
+            if (configured_fault_ && !error_) {
+                error_ = error::invalid_prefix;
+            }
+            return static_cast<bool>(error_);
+        }
+
+        /** The state the next call sees. */
+        [[nodiscard]] flow state() const noexcept {
+            if (has_pending_ || position_ < borrowed_.size()) {
+                return flow::output_pending;
+            }
+            return flushed_ ? flow::finished : flow::needs_input;
+        }
+
+        /** The bytes `send` accepted. */
+        std::span<std::uint8_t const> borrowed_;
+        /** The next borrowed byte to read. */
+        std::size_t position_ = 0;
+        /** The low letter the output had no room for. */
+        char pending_ = 0;
+        /** Whether `pending_` waits. */
+        bool has_pending_ = false;
+        /** Whether `flush` ended the input. */
+        bool flushed_ = false;
+        /** Whether the format's configuration is at fault. */
+        bool configured_fault_ = false;
+        /** The error every call returns until `reset`. */
+        boost::system::error_code error_;
+    };
+
+    /**
+     The stream decoder: a byte for each pair of letters, written straight into the caller's span;
+     the first letter of a pair whose second is not borrowed yet is held. Every letter's verdict
+     is accumulated, and reported after `flush` by the call that reads the end of the input, which
+     runs it over everything still borrowed before it writes (B44).
+
+     @tparam Options The stream's options.
+    */
+    template <stream_options Options>
+    class decoder {
+    public:
+        /** The letters read. */
+        using input_type = char;
+        /** The bytes written. */
+        using output_type = std::uint8_t;
+
+        /** A decoder of `format_value` in `needs_input`. */
+        explicit decoder(test::letters_t const& format_value) noexcept
+            : configured_fault_(format_value.configured_fault) {}
+
+        /** A copy of the state, borrowing what `other` borrows. */
+        decoder(decoder const&) noexcept = default;
+        /** A copy of the state, borrowing what `other` borrows. */
+        decoder& operator=(decoder const&) noexcept = default;
+
+        /** Takes `other`'s state and leaves `other` as `reset` does. */
+        decoder(decoder&& other) noexcept
+            : borrowed_(other.borrowed_),
+              position_(other.position_),
+              held_(other.held_),
+              has_held_(other.has_held_),
+              invalid_seen_(other.invalid_seen_),
+              flushed_(other.flushed_),
+              verdict_passed_(other.verdict_passed_),
+              configured_fault_(other.configured_fault_),
+              error_(other.error_) {
+            other.reset();
+        }
+
+        /** Takes `other`'s state and leaves `other` as `reset` does. */
+        decoder& operator=(decoder&& other) noexcept {
+            if (this != &other) {
+                borrowed_ = other.borrowed_;
+                position_ = other.position_;
+                held_ = other.held_;
+                has_held_ = other.has_held_;
+                invalid_seen_ = other.invalid_seen_;
+                flushed_ = other.flushed_;
+                verdict_passed_ = other.verdict_passed_;
+                configured_fault_ = other.configured_fault_;
+                error_ = other.error_;
+                other.reset();
+            }
+            return *this;
+        }
+
+        ~decoder() = default;
+
+        /** Borrows all of `input` in `needs_input`; a lone letter is held at once. */
+        result<step> send(std::span<char const> input) noexcept {
+            if (failed()) {
+                return error_;
+            }
+            if (state() != flow::needs_input) {
+                return step{.count = 0, .flow = state()};
+            }
+            borrowed_ = input;
+            position_ = 0;
+            hold_lone_letter();
+            return step{.count = input.size(), .flow = state()};
+        }
+
+        /**
+         Writes a byte for each pair of letters, as `output` has room. After `flush`, the first call
+         runs the verdict over what is still borrowed and returns its error, writing nothing.
+        */
+        result<step> receive(std::span<std::uint8_t> output) noexcept {
+            if (failed()) {
+                return error_;
+            }
+            if (flushed_ && !verdict_passed_ && !pass_verdict()) {
+                return error_;
+            }
+            std::size_t written = 0;
+            while (written < output.size()) {
+                if (!has_held_) {
+                    if (borrowed_.size() - position_ < 2) {
+                        break;
+                    }
+                    take_held(borrowed_[position_++]);
+                }
+                if (position_ == borrowed_.size()) {
+                    break;
+                }
+                char const low_letter = borrowed_[position_++];
+                invalid_seen_ = invalid_seen_ || !is_letter(low_letter);
+                output[written++] =
+                    static_cast<std::uint8_t>((half_of(held_) << 4U) | half_of(low_letter));
+                has_held_ = false;
+            }
+            hold_lone_letter();
+            if (position_ == borrowed_.size()) {
+                borrowed_ = {};
+                position_ = 0;
+            }
+            return step{.count = written, .flow = state()};
+        }
+
+        /**
+         Ends the input; with nothing borrowed, it runs the verdict, and reports its error, itself.
+        */
+        result<flow> flush() noexcept {
+            if (failed()) {
+                return error_;
+            }
+            if (!flushed_) {
+                flushed_ = true;
+                if (position_ == borrowed_.size() && !pass_verdict()) {
+                    return error_;
+                }
+            }
+            return state();
+        }
+
+        /** Back to `needs_input`, nothing borrowed or held, the verdict and the error forgotten. */
+        void reset() noexcept {
+            borrowed_ = {};
+            position_ = 0;
+            held_ = 0;
+            has_held_ = false;
+            invalid_seen_ = false;
+            flushed_ = false;
+            verdict_passed_ = false;
+            error_.clear();
+        }
+
+    private:
+        /** Whether `letter` is one of `a` to `p`, read as an unsigned byte. */
+        [[nodiscard]] static bool is_letter(char letter) noexcept {
+            auto const letter_value = static_cast<std::uint8_t>(letter);
+            return letter_value >= static_cast<std::uint8_t>('a') &&
+                   letter_value <= static_cast<std::uint8_t>('p');
+        }
+
+        /** The half a letter stands for; any four bits for a character that is no letter. */
+        [[nodiscard]] static unsigned half_of(char letter) noexcept {
+            return static_cast<unsigned>(static_cast<std::uint8_t>(letter) -
+                                         static_cast<std::uint8_t>('a')) &
+                   15U;
+        }
+
+        /** Holds `letter`, the first of a pair, its verdict accumulated. */
+        void take_held(char letter) noexcept {
+            invalid_seen_ = invalid_seen_ || !is_letter(letter);
+            held_ = letter;
+            has_held_ = true;
+        }
+
+        /** Holds the last borrowed letter when it is alone, which frees the borrow. */
+        void hold_lone_letter() noexcept {
+            if (!has_held_ && borrowed_.size() - position_ == 1) {
+                take_held(borrowed_[position_++]);
+            }
+        }
+
+        /**
+         The verdict over the whole input, what is still borrowed included: `invalid_character`,
+         else `invalid_length` for a letter with no pair (the lowest value wins, B23).
+        */
+        [[nodiscard]] bool pass_verdict() noexcept {
+            bool invalid = invalid_seen_;
+            for (char const letter : borrowed_.subspan(position_)) {
+                invalid = invalid || !is_letter(letter);
+            }
+            std::size_t const letter_count =
+                (has_held_ ? std::size_t{1} : std::size_t{0}) + (borrowed_.size() - position_);
+            if (invalid) {
+                error_ = error::invalid_character;
+            } else if (letter_count % 2 != 0) {
+                error_ = error::invalid_length;
+            }
+            verdict_passed_ = !error_;
+            return verdict_passed_;
+        }
+
+        /** Whether a call reports an error: the configuration's fault comes first. */
+        [[nodiscard]] bool failed() noexcept {
+            if (configured_fault_ && !error_) {
+                error_ = error::invalid_prefix;
+            }
+            return static_cast<bool>(error_);
+        }
+
+        /** The state the next call sees. */
+        [[nodiscard]] flow state() const noexcept {
+            if (position_ < borrowed_.size()) {
+                return flow::output_pending;
+            }
+            return flushed_ ? flow::finished : flow::needs_input;
+        }
+
+        /** The letters `send` accepted. */
+        std::span<char const> borrowed_;
+        /** The next borrowed letter to read. */
+        std::size_t position_ = 0;
+        /** The first letter of a pair whose second is not read yet. */
+        char held_ = 0;
+        /** Whether `held_` waits. */
+        bool has_held_ = false;
+        /** Whether a character that is no letter was read. */
+        bool invalid_seen_ = false;
+        /** Whether `flush` ended the input. */
+        bool flushed_ = false;
+        /** Whether the verdict over the whole input passed. */
+        bool verdict_passed_ = false;
+        /** Whether the format's configuration is at fault. */
+        bool configured_fault_ = false;
+        /** The error every call returns until `reset`. */
+        boost::system::error_code error_;
+    };
 };
 
 }  // namespace webcpp::codecs

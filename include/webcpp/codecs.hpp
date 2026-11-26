@@ -17,6 +17,7 @@
 #include <webcpp/codecs/detail/core/adapters.hpp>
 #include <webcpp/codecs/detail/core/contract.hpp>
 #include <webcpp/codecs/detail/core/error.hpp>
+#include <webcpp/codecs/detail/core/format_transformer.hpp>
 #include <webcpp/codecs/detail/core/operations.hpp>
 #include <webcpp/codecs/detail/core/over.hpp>
 #include <webcpp/codecs/detail/core/pipe.hpp>

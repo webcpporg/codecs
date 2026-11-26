@@ -638,6 +638,64 @@ void check_pipe_and_drain() {
     BOOST_TEST(verdict);
 }
 
+/**
+ A format's transformers allocate nothing in a stream call (D21): letters' encoder and decoder,
+ sent in chunks, received into short spans, flushed, drained, moved and reset, their one-shot
+ transform, and over's stream, a pipe of its links' streams.
+*/
+void check_format_transformers() {
+    std::array<std::uint8_t, 6> const bytes{0x01, 0x23, 0x45, 0x67, 0x89, 0xab};
+    std::array<char, 12> text{};
+    std::array<std::uint8_t, 6> decoded{};
+    bool volatile verdict = false;
+    expect_no_allocation("encoder(letters) and decoder(letters)", [&] {
+        auto encoder = codecs::encoder(test::letters);
+        bool streamed = encoder.send(std::span{bytes}.first(2)).has_value();
+        auto const first = encoder.receive(std::span{text}.first(3));
+        auto const second = encoder.receive(std::span{text}.subspan(3, 1));
+        streamed = streamed && first.has_value() && second.has_value() &&
+                   encoder.send(std::span{bytes}.subspan(2)).has_value() &&
+                   encoder.flush().has_value();
+        std::size_t written = 4;
+        auto sink = [&](std::span<char const> piece) noexcept {
+            std::ranges::copy(piece, text.begin() + static_cast<std::ptrdiff_t>(written));
+            written += piece.size();
+        };
+        streamed = streamed && codecs::drain(encoder, sink, codecs::capacity<5>).has_value();
+        auto moved{std::move(encoder)};
+        moved.reset();
+        auto decoder = codecs::decoder(test::letters);
+        streamed = streamed && written == text.size() &&
+                   decoder.send(std::span<char const>{text}.first(5)).has_value() &&
+                   decoder.receive(decoded).has_value() &&
+                   decoder.send(std::span<char const>{text}.subspan(5)).has_value() &&
+                   decoder.flush().has_value();
+        auto const last = decoder.receive(std::span{decoded}.subspan(2));
+        auto moved_decoder{std::move(decoder)};
+        moved_decoder.reset();
+        auto const transformed = moved.transform(bytes, text);
+        verdict = streamed && last.has_value() && last->flow == codecs::flow::finished &&
+                  decoded == bytes && transformed.has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("encoder(over{letters, letters}) as a stream", [&] {
+        std::array<char, 24> chain_text{};
+        auto encoder = codecs::encoder(codecs::over{test::letters, test::letters});
+        bool streamed = encoder.send(bytes).has_value() && encoder.flush().has_value();
+        auto const received = encoder.receive(chain_text);
+        auto decoder = codecs::decoder(codecs::over{test::letters, test::letters});
+        streamed = streamed && received.has_value() && received->count == chain_text.size() &&
+                   decoder.send(std::span<char const>{chain_text}).has_value() &&
+                   decoder.flush().has_value();
+        auto const decoded_chain = decoder.receive(decoded);
+        auto moved{std::move(decoder)};
+        moved.reset();
+        verdict = streamed && decoded_chain.has_value() &&
+                  decoded_chain->flow == codecs::flow::finished && decoded == bytes;
+    });
+    BOOST_TEST(verdict);
+}
+
 /** Frames 0 to 4, whose bytes number 2, 3, 4, 2 and 3. */
 std::array<test::frame, 5> five_frames() {
     std::array<test::frame, 5> frames{};
@@ -783,6 +841,7 @@ int main() {
     check_over();
     check_transformers();
     check_pipe_and_drain();
+    check_format_transformers();
     check_each_and_buffered();
     check_pipe_of_packets_into_each();
     check_saturating_refusals();

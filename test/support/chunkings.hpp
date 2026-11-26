@@ -1,0 +1,192 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+// The chunkings a stream test sends an input in (D15, "every chunking equals the one-shot form"):
+// for_each_chunking calls back with the input whole, every split into two chunks and into three,
+// chunks of one element, and 32 random chunkings, some of their chunks empty, drawn from
+// std::mt19937_64{20261126} so that every lane sees the same. Of an input longer than
+// every_cut_limit elements the three-chunk splits are those whose two cuts are each at one of the
+// first and last cut_edge positions or on a grid of cut_steps steps between, so that 1000 elements
+// give hundreds of splits and not half a million, every boundary near the ends included.
+// stream_whole sends the chunks to a stream transformer, receiving into spans of a given size after
+// each, flushes and receives until it finishes, and checks that a call that reports an error wrote
+// nothing (B44).
+
+#ifndef WEBCPP_CODECS_TEST_SUPPORT_CHUNKINGS_HPP
+#define WEBCPP_CODECS_TEST_SUPPORT_CHUNKINGS_HPP
+
+#include <webcpp/codecs.hpp>
+
+#include <boost/core/lightweight_test.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <random>
+#include <span>
+#include <vector>
+
+namespace webcpp::codecs::test {
+
+/** Up to this many elements, an input is split into three chunks at every pair of cuts. */
+inline constexpr std::size_t every_cut_limit = 64;
+/** Past `every_cut_limit`, the cuts at each end of the input that a three-chunk split takes. */
+inline constexpr std::size_t cut_edge = 8;
+/** Past `every_cut_limit`, the steps of the grid of cuts between the ends. */
+inline constexpr std::size_t cut_steps = 16;
+
+namespace chunkings_detail {
+
+/** The cut positions of the three-chunk splits of an input of `size` elements. */
+inline std::vector<std::size_t> three_chunk_cuts(std::size_t size) {
+    std::vector<std::size_t> cuts;
+    if (size <= every_cut_limit) {
+        for (std::size_t cut = 0; cut <= size; ++cut) {
+            cuts.push_back(cut);
+        }
+        return cuts;
+    }
+    std::size_t const step = size / cut_steps;
+    for (std::size_t cut = 0; cut <= size; ++cut) {
+        if (cut <= cut_edge || cut >= size - cut_edge || cut % step == 0) {
+            cuts.push_back(cut);
+        }
+    }
+    return cuts;
+}
+
+}  // namespace chunkings_detail
+
+/**
+ Calls `callback(std::span<std::span<T const> const>)` with each chunking of `input`: the input
+ whole, every split into two chunks and into three (on a grid past `every_cut_limit`), chunks of
+ one element, and 32 random chunkings.
+*/
+template <class T, class Callback>
+void for_each_chunking(std::span<T const> input, Callback callback) {
+    using chunk = std::span<T const>;
+    std::vector<chunk> chunks;
+    auto const call_back = [&] { callback(std::span<chunk const>{chunks}); };
+
+    chunks = {input};
+    call_back();
+    for (std::size_t cut = 0; cut <= input.size(); ++cut) {
+        chunks = {input.first(cut), input.subspan(cut)};
+        call_back();
+    }
+    std::vector<std::size_t> const cuts = chunkings_detail::three_chunk_cuts(input.size());
+    for (std::size_t const first_cut : cuts) {
+        for (std::size_t const second_cut : cuts) {
+            if (second_cut < first_cut) {
+                continue;
+            }
+            chunks = {input.first(first_cut), input.subspan(first_cut, second_cut - first_cut),
+                      input.subspan(second_cut)};
+            call_back();
+        }
+    }
+    chunks.clear();
+    for (std::size_t index = 0; index < input.size(); ++index) {
+        chunks.push_back(input.subspan(index, 1));
+    }
+    call_back();
+
+    std::mt19937_64 generator{20261126};
+    std::uniform_int_distribution<std::size_t> chunk_size{
+        0, std::max<std::size_t>(4, input.size() / 8)};
+    for (int chunking = 0; chunking < 32; ++chunking) {
+        chunks.clear();
+        std::size_t position = 0;
+        while (position < input.size()) {
+            std::size_t const size = std::min(chunk_size(generator), input.size() - position);
+            chunks.push_back(input.subspan(position, size));
+            position += size;
+        }
+        call_back();
+    }
+}
+
+namespace chunkings_detail {
+
+/** The value a span is filled with before a receive, to see that a failing call wrote nothing. */
+template <class Element>
+inline constexpr Element untouched = static_cast<Element>(0x5a);
+
+/**
+ Receives from `transformer` into spans of `span_size` elements until it reports another state
+ than `flow::output_pending`, appending to `output`; a receive that fails must have written nothing.
+*/
+template <class Transformer>
+result<flow> receive_all(Transformer& transformer,
+                         std::vector<typename Transformer::output_type>& output,
+                         std::vector<typename Transformer::output_type>& span_buffer) {
+    using output_type = Transformer::output_type;
+    for (;;) {
+        std::ranges::fill(span_buffer, untouched<output_type>);
+        auto const received = transformer.receive(std::span{span_buffer});
+        if (!received) {
+            BOOST_TEST(std::ranges::all_of(span_buffer, [](output_type element) {
+                return element == untouched<output_type>;
+            }));
+            return received.error();
+        }
+        output.insert(output.end(), span_buffer.begin(),
+                      span_buffer.begin() + static_cast<std::ptrdiff_t>(received->count));
+        if (received->flow != flow::output_pending) {
+            return received->flow;
+        }
+    }
+}
+
+}  // namespace chunkings_detail
+
+/**
+ Streams `chunks` through `transformer`: sends each, receiving into spans of `output_span_size`
+ elements until the transformer needs input, then flushes and receives until it finishes.
+
+ @return Everything received, or the first error.
+*/
+template <class Transformer>
+result<std::vector<typename Transformer::output_type>> stream_whole(
+    Transformer& transformer,
+    std::span<std::span<typename Transformer::input_type const> const> chunks,
+    std::size_t output_span_size) {
+    using output_type = Transformer::output_type;
+    std::vector<output_type> output;
+    std::vector<output_type> span_buffer(output_span_size);
+    for (auto const chunk : chunks) {
+        std::size_t sent = 0;
+        do {
+            auto const accepted = transformer.send(chunk.subspan(sent));
+            if (!accepted) {
+                return accepted.error();
+            }
+            sent += accepted->count;
+            if (auto const received =
+                    chunkings_detail::receive_all(transformer, output, span_buffer);
+                !received) {
+                return received.error();
+            }
+        } while (sent < chunk.size());
+    }
+    auto const flushed = transformer.flush();
+    if (!flushed) {
+        return flushed.error();
+    }
+    if (flushed.value() == flow::output_pending) {
+        auto const received = chunkings_detail::receive_all(transformer, output, span_buffer);
+        if (!received) {
+            return received.error();
+        }
+        BOOST_TEST(received.value() == flow::finished);
+    } else {
+        BOOST_TEST(flushed.value() == flow::finished);
+    }
+    return output;
+}
+
+}  // namespace webcpp::codecs::test
+
+#endif  // WEBCPP_CODECS_TEST_SUPPORT_CHUNKINGS_HPP

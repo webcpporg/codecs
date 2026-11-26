@@ -456,4 +456,50 @@ static_assert(!std::is_nothrow_constructible_v<
 static_assert(std::is_nothrow_constructible_v<codecs::each<careful_copy>, careful_copy>);
 static_assert(std::is_nothrow_constructible_v<codecs::buffered<careful_copy>, careful_copy>);
 
+// The formats as transformers (Task 11): making them and every call allocates nothing and is
+// noexcept, but over's transform and sizes over a heap intermediate, which allocate.
+using letters_encoder = decltype(codecs::encoder(test::letters));
+using letters_decoder = decltype(codecs::decoder(test::letters));
+static_assert(noexcept(codecs::encoder(test::letters)));
+static_assert(noexcept(codecs::encoder(test::letters, codecs::secret_operation)));
+static_assert(noexcept(codecs::decoder(test::letters)));
+static_assert(noexcept(codecs::decoder(test::letters, codecs::secret_operation)));
+static_assert(std::is_nothrow_move_constructible_v<letters_encoder>);
+static_assert(std::is_nothrow_move_assignable_v<letters_encoder>);
+static_assert(std::is_nothrow_move_constructible_v<letters_decoder>);
+static_assert(std::is_nothrow_move_assignable_v<letters_decoder>);
+static_assert(noexcept(std::declval<letters_encoder const&>().transform(
+    std::span<std::uint8_t const>{}, std::span<char>{})));
+static_assert(
+    noexcept(std::declval<letters_encoder const&>().output_size(std::span<std::uint8_t const>{})));
+static_assert(noexcept(std::declval<letters_encoder&>().send(std::span<std::uint8_t const>{})));
+static_assert(noexcept(std::declval<letters_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<letters_encoder&>().flush()));
+static_assert(noexcept(std::declval<letters_encoder&>().reset()));
+static_assert(noexcept(std::declval<letters_decoder const&>().transform(
+    std::span<char const>{}, std::span<std::uint8_t>{})));
+static_assert(
+    noexcept(std::declval<letters_decoder const&>().output_size(std::span<char const>{})));
+static_assert(noexcept(std::declval<letters_decoder&>().send(std::span<char const>{})));
+static_assert(noexcept(std::declval<letters_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<letters_decoder&>().flush()));
+static_assert(noexcept(std::declval<letters_decoder&>().reset()));
+using chain_encoder = decltype(codecs::encoder(codecs::over{test::letters, test::letters}));
+using chain_decoder = decltype(codecs::decoder(codecs::over{test::letters, test::letters}));
+using letters_chain = codecs::over<test::letters_t, test::letters_t>;
+static_assert(noexcept(codecs::encoder(std::declval<letters_chain const&>())));
+static_assert(noexcept(codecs::decoder(std::declval<letters_chain const&>())));
+static_assert(std::is_nothrow_move_constructible_v<chain_encoder>);
+static_assert(noexcept(std::declval<chain_encoder&>().send(std::span<std::uint8_t const>{})));
+static_assert(noexcept(std::declval<chain_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<chain_encoder&>().flush()));
+static_assert(noexcept(std::declval<chain_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(!noexcept(std::declval<chain_encoder const&>().transform(
+    std::span<std::uint8_t const>{}, std::span<char>{})));
+static_assert(
+    !noexcept(std::declval<chain_encoder const&>().output_size(std::span<std::uint8_t const>{})));
+static_assert(!noexcept(std::declval<chain_decoder const&>().transform(std::span<char const>{},
+                                                                       std::span<std::uint8_t>{})));
+static_assert(!noexcept(std::declval<chain_decoder const&>().output_size(std::span<char const>{})));
+
 }  // namespace

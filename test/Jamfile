@@ -95,6 +95,11 @@ codecs-run each : each_test.cpp ;
 # flush, in place and from an allocator; input_too_long past the capacity; the
 # heap form's sizing; a moved-from buffered starts again.
 codecs-run buffered : buffered_test.cpp ;
+# The formats as transformers (D20): encoder and decoder, one-shot always and
+# streaming through stream_codec, on letters; every chunking equals the
+# one-shot form; the protocol's error rules (D18, B23, B44); over's stream
+# through a pipe of its links; a moved-from transformer restarts.
+codecs-run format_transformer : format_transformer_test.cpp ;
 # The default result of encode and decode without a token (D9).
 codecs-run default_result : default_result_test.cpp ;
 # The typed decode into fixed byte types, the heap and a value codec's value.

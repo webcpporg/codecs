@@ -156,6 +156,31 @@ template <bool Secret, format F, byte_input Input>
     return codec_encode<Secret>(format_value, input_view, output_buffer.first(text_size));
 }
 
+/**
+ Decodes `text_value` into `output_buffer`, with the format's secret arithmetic where `Secret` and
+ the format has one (R7): the buffer form's checks, the whole text checked, then the conversion.
+*/
+template <bool Secret, format F, text_input Text>
+[[nodiscard]] result<std::size_t> decode_into_buffer(
+    F const& format_value, Text const& text_value,
+    std::span<std::uint8_t> output_buffer) noexcept(decode_calls_are_noexcept<F, Text, Secret>()) {
+    auto const text_characters = bounded_text_view(text_value);
+    if (auto const size_fault = text_size_fault(format_value, text_characters.size())) {
+        return *size_fault;
+    }
+    result<std::size_t> const byte_count =
+        codec_decoded_size<Secret>(format_value, text_characters);
+    if (!byte_count) {
+        return byte_count;
+    }
+    // Read unchecked: the error was returned above.
+    std::size_t const bytes_size = byte_count.unsafe_value();
+    if (output_buffer.size() < bytes_size) {
+        return error::output_too_small;
+    }
+    return codec_decode<Secret>(format_value, text_characters, output_buffer.first(bytes_size));
+}
+
 }  // namespace detail
 
 /**
@@ -285,22 +310,7 @@ template <format F, detail::text_input Text>
     std::span<std::uint8_t>
         output_buffer) noexcept(detail::decode_calls_are_noexcept<F, Text, false>()) {
     if constexpr (detail::has_codec<F>) {
-        auto const text_characters = detail::bounded_text_view(text_value);
-        if (auto const size_fault = detail::text_size_fault(format_value, text_characters.size())) {
-            return *size_fault;
-        }
-        result<std::size_t> const byte_count =
-            detail::codec_decoded_size<false>(format_value, text_characters);
-        if (!byte_count) {
-            return byte_count;
-        }
-        // Read unchecked: the error was returned above.
-        std::size_t const bytes_size = byte_count.unsafe_value();
-        if (output_buffer.size() < bytes_size) {
-            return error::output_too_small;
-        }
-        return detail::codec_decode<false>(format_value, text_characters,
-                                           output_buffer.first(bytes_size));
+        return detail::decode_into_buffer<false>(format_value, text_value, output_buffer);
     } else {
         detail::refuse<detail::decoded_bytes, F>();
         return std::size_t{0};
