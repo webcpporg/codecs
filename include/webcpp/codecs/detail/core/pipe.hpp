@@ -117,7 +117,8 @@ inline constexpr bool nothrow_movable_v = (std::is_nothrow_move_constructible_v<
  pipe in the state `reset` leaves, so that it converts a new input from the start. Between a
  `receive` that reports `flow::output_pending` and the next call that reports `flow::needs_input`
  or `flow::finished`, `Second` may still borrow the intermediate, which a move would carry away
- from it: the pipe must not be moved in that window.
+ from it: the pipe must not be moved in that window, unless the pipe has reported an error (it
+ calls `Second` no more until `reset`).
 
  @tparam First The first transformer, whose input is the pipe's.
  @tparam Second The second transformer, whose output is the pipe's.
@@ -126,6 +127,13 @@ inline constexpr bool nothrow_movable_v = (std::is_nothrow_move_constructible_v<
 template <stream_transformer First, stream_transformer Second, std::size_t Capacity>
 class piped {
     static_assert(Capacity > 0, "webcpp::codecs: a pipe's intermediate holds at least one element");
+    // pipe() refuses incompatible elements first; this check stops a piped named directly, whose
+    // Second would otherwise read the intermediate's elements as wider ones. Through the element
+    // pair, so that the requirement clang prints names both element types in full (ruling R2).
+    static_assert(detail::elements_compatible(detail::element_pair<typename First::output_type,
+                                                                   typename Second::input_type>{}),
+                  "webcpp::codecs: the first transformer's output_type is not the second's "
+                  "input_type");
 
     /** The elements between the parts. */
     using intermediate_type = First::output_type;
@@ -173,7 +181,7 @@ public:
      Takes `other`'s parts, state and the intermediate's elements that `Second` has not taken, and
      leaves `other` as `reset` does.
 
-     `other`'s `Second` must not borrow its intermediate.
+     `other`'s `Second` must not borrow its intermediate, unless `other` has reported an error.
 
      @param other The pipe moved from.
     */
@@ -186,7 +194,7 @@ public:
      Takes `other`'s parts, state and the intermediate's elements that `Second` has not taken, and
      leaves `other` as `reset` does.
 
-     `other`'s `Second` must not borrow its intermediate.
+     `other`'s `Second` must not borrow its intermediate, unless `other` has reported an error.
 
      @param other The pipe moved from.
      @return This pipe.
@@ -412,8 +420,9 @@ private:
      moved already, and leaves `other` as `reset` does.
     */
     void take_state(piped& other) noexcept(nothrow_moves) {
-        // Second's borrow of the intermediate cannot follow it to another object.
-        BOOST_ASSERT(!other.lent_);
+        // Second's borrow of the intermediate cannot follow it to another object; a pipe that has
+        // reported an error never calls Second again before reset, which ends the borrow.
+        BOOST_ASSERT(!other.lent_ || other.error_);
         std::span<intermediate_type> const unsent_elements =
             std::span{other.intermediate_}.subspan(other.sent_, other.size_ - other.sent_);
         std::ranges::move(unsent_elements, intermediate_.begin());
@@ -524,14 +533,18 @@ constexpr bool nothrow_pipe_of_many() noexcept {
  The pipe of three or more stream transformers, from the left: `pipe(a, b, c)` is
  `pipe(pipe(a, b), c)`, each intermediate of the default capacity.
 
+ A `codecs::capacity<N>` after the last transformer, `pipe(a, b, c, codecs::capacity<N>)`, is
+ `pipe(pipe(a, b), c, codecs::capacity<N>)`: it sets the last intermediate's capacity alone, and
+ the others keep the default.
+
  @tparam First The first transformer's type.
  @tparam Second The second transformer's type.
  @tparam Third The third transformer's type.
- @tparam Rest The types of the transformers after the third.
+ @tparam Rest The types of the transformers after the third, and of a last capacity tag.
  @param first The first transformer.
  @param second The second transformer.
  @param third The third transformer.
- @param rest The transformers after the third.
+ @param rest The transformers after the third, and optionally a `codecs::capacity<N>` last.
  @return A @ref piped whose first part is the pipe of the transformers before the last.
 */
 template <class First, class Second, class Third, class... Rest>

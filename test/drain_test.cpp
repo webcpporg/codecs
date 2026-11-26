@@ -6,9 +6,11 @@
 
 // drain (D19): receives from a stream transformer until it reports needs_input or finished and
 // gives each non-empty piece to a sink, through its own buffer in place, one of capacity<N>, or
-// the caller's span; a sink's error stops it and is returned (the spec's scenario).
+// the caller's span; a sink's error stops it and is returned (the spec's scenario), and so does the
+// transformer's own.
 
 #include "support/doubler.hpp"
+#include "support/failing.hpp"
 
 #include <webcpp/codecs.hpp>
 
@@ -173,6 +175,38 @@ void pipes_and_temporaries() {
 }
 
 /**
+ A transformer's own error stops the drain, which returns it: a pipe whose second part fails at
+ its flush gives the sink the output written before the error, and then the error; drained after
+ a flush that has already reported it, the drain returns it at once and calls no sink.
+*/
+void transformer_error() {
+    {
+        auto piped = codecs::pipe(test::doubler{}, test::failing{});
+        collector sink;
+        BOOST_TEST(piped.send(std::string_view{"ab"}).has_value());
+        auto const flushed = piped.flush();
+        BOOST_TEST(is_flow(flushed, codecs::flow::output_pending));
+        auto const drained = codecs::drain(piped, sink);
+        BOOST_TEST(!drained.has_value());
+        BOOST_TEST(drained.error() == codecs::error::invalid_character);
+        BOOST_TEST_EQ(sink.joined(), "aabb");
+    }
+    {
+        auto piped = codecs::pipe(test::doubler{}, test::failing{});
+        collector sink;
+        BOOST_TEST(piped.send(std::string_view{"ab"}).has_value());
+        BOOST_TEST(is_flow(codecs::drain(piped, sink), codecs::flow::needs_input));
+        auto const flushed = piped.flush();
+        BOOST_TEST(!flushed.has_value() && flushed.error() == codecs::error::invalid_character);
+        auto const drained = codecs::drain(piped, sink);
+        BOOST_TEST(!drained.has_value());
+        BOOST_TEST(drained.error() == codecs::error::invalid_character);
+        BOOST_TEST_EQ(sink.joined(), "aabb");
+        BOOST_TEST_EQ(sink.pieces.size(), 1U);
+    }
+}
+
+/**
  A buffer of no element cannot take output that is pending: drain reports output_too_small rather
  than calling forever; with nothing pending, it returns the state.
 */
@@ -196,6 +230,7 @@ int main() {
     span_pieces();
     sink_error();
     pipes_and_temporaries();
+    transformer_error();
     empty_buffer();
     return boost::report_errors();
 }

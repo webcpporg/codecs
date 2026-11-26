@@ -251,6 +251,8 @@ using doubled = codecs::piped<test::doubler, test::doubler, 512>;
 static_assert(noexcept(codecs::pipe(test::doubler{}, test::doubler{})));
 static_assert(noexcept(codecs::pipe(test::doubler{}, test::doubler{}, codecs::capacity<1>)));
 static_assert(noexcept(codecs::pipe(test::doubler{}, test::doubler{}, test::doubler{})));
+static_assert(noexcept(codecs::pipe(test::doubler{}, test::doubler{}, test::doubler{},
+                                    codecs::capacity<3>)));
 static_assert(std::is_nothrow_constructible_v<doubled, test::doubler, test::doubler>);
 static_assert(std::is_nothrow_move_constructible_v<doubled>);
 static_assert(std::is_nothrow_move_assignable_v<doubled>);

@@ -12,6 +12,7 @@
 // (Review Focus 5).
 
 #include "support/doubler.hpp"
+#include "support/failing.hpp"
 
 #include <webcpp/codecs.hpp>
 
@@ -133,39 +134,47 @@ using byte_echo = echo<std::uint8_t, std::numeric_limits<std::size_t>::max()>;
 /** Every character it is sent, taking two a send. */
 using two_at_a_time = echo<char, 2>;
 
-/** Echoes the characters it is sent, and reports `invalid_character` at `flush`. */
-class failing {
+/**
+ Echoes the characters it is sent and refuses `!`: a `receive` whose next character is `!` reports
+ `invalid_character` and writes nothing, a fault met in the middle of the stream, as a decoder of
+ other data may meet one in a packet; every call returns it until `reset`.
+*/
+class refusing {
 public:
     /** The characters read. */
     using input_type = char;
     /** The characters written. */
     using output_type = char;
 
-    /** A failing transformer in `needs_input`. */
-    failing() noexcept = default;
+    /** A refusing transformer in `needs_input`. */
+    refusing() noexcept = default;
     /** Copies are not needed. */
-    failing(failing const&) = delete;
+    refusing(refusing const&) = delete;
     /** Copies are not needed. */
-    failing& operator=(failing const&) = delete;
+    refusing& operator=(refusing const&) = delete;
 
     /** Takes `other`'s state and leaves `other` as `reset` does. */
-    failing(failing&& other) noexcept
-        : borrowed_(other.borrowed_), position_(other.position_), failed_(other.failed_) {
+    refusing(refusing&& other) noexcept
+        : borrowed_(other.borrowed_),
+          position_(other.position_),
+          flushed_(other.flushed_),
+          failed_(other.failed_) {
         other.reset();
     }
 
     /** Takes `other`'s state and leaves `other` as `reset` does. */
-    failing& operator=(failing&& other) noexcept {
+    refusing& operator=(refusing&& other) noexcept {
         if (this != &other) {
             borrowed_ = other.borrowed_;
             position_ = other.position_;
+            flushed_ = other.flushed_;
             failed_ = other.failed_;
             other.reset();
         }
         return *this;
     }
 
-    ~failing() = default;
+    ~refusing() = default;
 
     /** Borrows all of `input` in `needs_input`. */
     codecs::result<codecs::step> send(std::span<char const> input) noexcept {
@@ -180,13 +189,15 @@ public:
         return codecs::step{.count = input.size(), .flow = state()};
     }
 
-    /** Writes the borrowed characters. */
+    /** Writes the borrowed characters up to a `!`, or refuses the `!` that comes next. */
     codecs::result<codecs::step> receive(std::span<char> output) noexcept {
-        if (failed_) {
+        if (failed_ || (position_ < borrowed_.size() && borrowed_[position_] == '!')) {
+            failed_ = true;
             return codecs::error::invalid_character;
         }
         std::size_t written = 0;
-        while (position_ < borrowed_.size() && written < output.size()) {
+        while (position_ < borrowed_.size() && written < output.size() &&
+               borrowed_[position_] != '!') {
             output[written++] = borrowed_[position_++];
         }
         if (position_ == borrowed_.size()) {
@@ -196,37 +207,46 @@ public:
         return codecs::step{.count = written, .flow = state()};
     }
 
-    /** Reports the error, and every call returns it until `reset`. */
+    /** Ends the input. */
     codecs::result<codecs::flow> flush() noexcept {
-        failed_ = true;
-        return codecs::error::invalid_character;
+        if (failed_) {
+            return codecs::error::invalid_character;
+        }
+        flushed_ = true;
+        return state();
     }
 
     /** Back to `needs_input`, the error forgotten. */
     void reset() noexcept {
         borrowed_ = {};
         position_ = 0;
+        flushed_ = false;
         failed_ = false;
     }
 
 private:
     /** The state the next call sees. */
     [[nodiscard]] codecs::flow state() const noexcept {
-        return position_ < borrowed_.size() ? codecs::flow::output_pending
-                                            : codecs::flow::needs_input;
+        if (position_ < borrowed_.size()) {
+            return codecs::flow::output_pending;
+        }
+        return flushed_ ? codecs::flow::finished : codecs::flow::needs_input;
     }
 
     /** The input `send` accepted. */
     std::span<char const> borrowed_;
     /** The next borrowed character to read. */
     std::size_t position_ = 0;
-    /** Whether `flush` reported the error. */
+    /** Whether `flush` ended the input. */
+    bool flushed_ = false;
+    /** Whether a `!` was refused. */
     bool failed_ = false;
 };
 
 static_assert(codecs::stream_transformer<byte_echo>);
 static_assert(codecs::stream_transformer<two_at_a_time>);
-static_assert(codecs::stream_transformer<failing>);
+static_assert(codecs::stream_transformer<test::failing>);
+static_assert(codecs::stream_transformer<refusing>);
 
 /** Every character of `text` written `times` times. */
 std::string repeated(std::string_view text, std::size_t times) {
@@ -343,6 +363,28 @@ void three_links() {
     // Four links.
     auto four = codecs::pipe(test::doubler{}, test::doubler{}, test::doubler{}, test::doubler{});
     BOOST_TEST_EQ(stream(four, "ab", 1, 5), repeated("ab", 16));
+    // A capacity after the last link sets the last intermediate's alone; the others keep the
+    // default.
+    using three_with_capacity = decltype(codecs::pipe(test::doubler{}, test::doubler{},
+                                                      test::doubler{}, codecs::capacity<3>));
+    static_assert(
+        std::is_same_v<
+            three_with_capacity,
+            codecs::piped<codecs::piped<test::doubler, test::doubler, 512>, test::doubler, 3>>);
+    using four_with_capacity = decltype(codecs::pipe(
+        test::doubler{}, test::doubler{}, test::doubler{}, test::doubler{}, codecs::capacity<5>));
+    static_assert(
+        std::is_same_v<four_with_capacity,
+                       codecs::piped<codecs::piped<codecs::piped<test::doubler, test::doubler, 512>,
+                                                   test::doubler, 512>,
+                                     test::doubler, 5>>);
+    for (std::size_t const chunk_size : {std::size_t{1}, std::size_t{7}}) {
+        for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
+            auto piped = codecs::pipe(test::doubler{}, test::doubler{}, test::doubler{},
+                                      codecs::capacity<3>);
+            BOOST_TEST_EQ(stream(piped, sentence, chunk_size, span_size), expected);
+        }
+    }
 }
 
 /** One-byte element types meet through the intermediate: a char is read as a std::uint8_t. */
@@ -427,7 +469,7 @@ void errors() {
     std::array<char, 64> output{};
     {
         // The error at the pipe's flush, which flushes the second part at once.
-        auto piped = codecs::pipe(test::doubler{}, failing{});
+        auto piped = codecs::pipe(test::doubler{}, test::failing{});
         BOOST_TEST(is_step(piped.send(std::string_view{"ab"}), 2, codecs::flow::output_pending));
         BOOST_TEST(is_step(piped.receive(output), 4, codecs::flow::needs_input));
         BOOST_TEST_EQ((std::string_view{output.data(), 4}), "aabb");
@@ -446,7 +488,7 @@ void errors() {
     {
         // The error in a receive that has written output: that receive returns its output, and
         // the next call returns the error, so a call that reports it writes nothing.
-        auto piped = codecs::pipe(test::doubler{}, failing{});
+        auto piped = codecs::pipe(test::doubler{}, test::failing{});
         BOOST_TEST(is_step(piped.send(std::string_view{"ab"}), 2, codecs::flow::output_pending));
         auto const flushed = piped.flush();
         BOOST_TEST(flushed.has_value() && flushed.value() == codecs::flow::output_pending);
@@ -463,13 +505,31 @@ void errors() {
     }
     {
         // The first part's error.
-        auto piped = codecs::pipe(failing{}, test::doubler{});
+        auto piped = codecs::pipe(test::failing{}, test::doubler{});
         BOOST_TEST(is_step(piped.send(std::string_view{"ab"}), 2, codecs::flow::output_pending));
         BOOST_TEST(is_step(piped.receive(output), 4, codecs::flow::needs_input));
         BOOST_TEST(is_invalid_character(piped.flush()));
         BOOST_TEST(is_invalid_character(piped.receive(output)));
         piped.reset();
         BOOST_TEST(is_step(piped.send(std::string_view{"c"}), 1, codecs::flow::output_pending));
+    }
+    {
+        // The first part's error in a receive, met while the pipe refills the intermediate: the
+        // receive returns what the second part wrote from the first refill, and the next call the
+        // error.
+        auto piped = codecs::pipe(refusing{}, test::doubler{}, codecs::capacity<2>);
+        BOOST_TEST(is_step(piped.send(std::string_view{"ab!c"}), 4, codecs::flow::output_pending));
+        output.fill('-');
+        BOOST_TEST(is_step(piped.receive(output), 4, codecs::flow::output_pending));
+        BOOST_TEST_EQ((std::string_view{output.data(), 5}), "aabb-");
+        output.fill('-');
+        BOOST_TEST(is_invalid_character(piped.receive(output)));
+        BOOST_TEST_EQ(output[0], '-');
+        BOOST_TEST(is_invalid_character(piped.send(std::string_view{"c"})));
+        BOOST_TEST(is_invalid_character(piped.flush()));
+        // Reset forgets it.
+        piped.reset();
+        BOOST_TEST_EQ(stream(piped, "xyz", 2, 1), repeated("xyz", 2));
     }
 }
 
@@ -532,6 +592,25 @@ void moved_from() {
         BOOST_TEST_EQ(rest, "bbccdd");
         // NOLINTNEXTLINE(bugprone-use-after-move,hicpp-invalid-access-moved): the case under test
         BOOST_TEST_EQ(stream(piped, "xyz", 1, 3), repeated("xyz", 2));
+    }
+    {
+        // A pipe that has reported an error while its second part borrows the intermediate may
+        // be moved: it never calls that part again before reset. The moved-to pipe keeps the
+        // error; the moved-from one starts again.
+        auto piped = codecs::pipe(test::doubler{}, refusing{});
+        std::array<char, 64> output{};
+        BOOST_TEST(is_step(piped.send(std::string_view{"a!"}), 2, codecs::flow::output_pending));
+        BOOST_TEST(
+            is_step(piped.receive(std::span{output}.first(1)), 1, codecs::flow::output_pending));
+        // The second part borrows "aa!!" and refuses the first "!" after writing the second "a".
+        BOOST_TEST(is_step(piped.receive(output), 1, codecs::flow::output_pending));
+        auto moved{std::move(piped)};
+        BOOST_TEST(is_invalid_character(moved.receive(output)));
+        BOOST_TEST(is_invalid_character(moved.flush()));
+        moved.reset();
+        BOOST_TEST_EQ(stream(moved, "xyz", 2, 1), repeated("xyz", 2));
+        // NOLINTNEXTLINE(bugprone-use-after-move,hicpp-invalid-access-moved): the case under test
+        BOOST_TEST_EQ(stream(piped, "xyz", 7, 1024), repeated("xyz", 2));
     }
 }
 
