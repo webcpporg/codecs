@@ -1,0 +1,58 @@
+{
+    "boundaries": [
+        {
+            "headers": [
+                "include/webcpp/codecs.hpp",
+                "include/webcpp/codecs/detail/core/*.hpp"
+            ],
+            "must-not-include": [
+                "webcpp/codecs/hex",
+                "webcpp/codecs/base32",
+                "webcpp/codecs/base58",
+                "webcpp/codecs/base64",
+                "webcpp/codecs/bech32",
+                "webcpp/codecs/percent",
+                "webcpp/codecs/armor",
+                "webcpp/codecs/detail/formats",
+                "boost/url"
+            ],
+            "why": "the core registers no format and needs no Boost.URL"
+        },
+        {
+            "headers": [
+                "include/webcpp/codecs.hpp",
+                "include/webcpp/codecs/*.hpp",
+                "include/webcpp/codecs/detail/core/*.hpp"
+            ],
+            "must-not-include": [
+                "boost/url"
+            ],
+            "why": "only percent depends on Boost.URL"
+        },
+        {
+            "headers": [
+                "include/webcpp/codecs.hpp",
+                "include/webcpp/codecs/*.hpp",
+                "include/webcpp/codecs/detail/core/*.hpp"
+            ],
+            "must-not-include": [
+                "webcpp/asio",
+                "webcpp/beast",
+                "webcpp/cobalt",
+                "webcpp/crypto",
+                "webcpp/document",
+                "webcpp/hash",
+                "webcpp/idna",
+                "webcpp/lexical",
+                "webcpp/pratt",
+                "webcpp/trystero",
+                "webcpp/wasi",
+                "webcpp/webrtc",
+                "webcpp/xactor",
+                "webcpp/xstate",
+                "webcpp/test"
+            ],
+            "why": "codecs depends on config and secure alone"
+        }
+    ]
+}

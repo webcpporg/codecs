@@ -1,0 +1,25 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+# codecs: one contract for converting bytes and values to text and back, and
+# any data through streams; a program names /webcpp/codecs//codecs, and
+# /webcpp/codecs//percent for percent-encoding:
+#
+#     exe app : app.cpp /webcpp/codecs//codecs ;
+
+import webcpp-target ;
+
+project /webcpp/codecs ;
+
+# tag::codecs[]
+alias codecs : : : : <include>include <library>/boost//headers <library>/webcpp/config//config
+    <library>/webcpp/secure//secure ;
+# end::codecs[]
+# percent.hpp adapts Boost.URL's percent-encoding: a program that includes it
+# names this target, which links Boost.URL built from Boost's sources.
+# tag::percent[]
+alias percent : : : : <library>codecs <library>/webcpp//boost_url ;
+# end::percent[]

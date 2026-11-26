@@ -1,0 +1,10 @@
+{
+    "key": "codecs",
+    "name": "codecs",
+    "authors": ["R"],
+    "description": "One contract for converting bytes and typed values to text and back, and any data through one-shot and stream transformers, with hex, base32, base58, base64, bech32, percent-encoding and RFC 7468's armor.",
+    "category": ["String", "Cryptography"],
+    "maintainers": ["R <github.overboard312@passmail.net>"],
+    "cxxstd": "20",
+    "port-of": null
+}
