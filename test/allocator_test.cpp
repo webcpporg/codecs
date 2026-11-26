@@ -257,7 +257,8 @@ void the_secret_token_over_an_arena() {
             std::is_same_v<decltype(encoded), codecs::result<codecs::pmr::secret_string> const>);
         BOOST_TEST(encoded.value().view() == text_value);
         BOOST_TEST(arena.owns(encoded.value().data()));
-        BOOST_TEST(encoded.value().get_allocator().resource() == &arena);
+        auto const& encoded_secret = encoded.value();
+        BOOST_TEST(encoded_secret.get_allocator().resource() == &arena);
     });
     BOOST_TEST_EQ(arena.allocation_count(), 1U);
     BOOST_TEST_EQ(arena.deallocation_count(), 1U);

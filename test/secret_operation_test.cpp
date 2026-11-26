@@ -395,8 +395,9 @@ void secures_secret_is_secret() {
     test::clear_wipes();
     auto const decoded = codecs::decode<secure::secret<32>>(test::letters, encoded.value().view());
     BOOST_TEST(decoded.has_value());
-    BOOST_TEST(std::ranges::equal(decoded.value().bytes(), key_bytes()));
-    BOOST_TEST(wiped_elsewhere(decoded.value().bytes().data(), 32));
+    auto const& decoded_secret = decoded.value();
+    BOOST_TEST(std::ranges::equal(decoded_secret.bytes(), key_bytes()));
+    BOOST_TEST(wiped_elsewhere(decoded_secret.bytes().data(), 32));
     // The errors reach the caller.
     BOOST_TEST(codecs::decode<secure::secret<32>>(test::letters, "abq").error() ==
                codecs::error::invalid_character);

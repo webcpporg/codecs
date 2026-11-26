@@ -206,19 +206,26 @@ void a_secret_decode_enters_one_guard() {
     });
 }
 
-void dit_is_set_while_a_secret_encodes() {
+/** Whether the guard acts here (WEBCPP_SECURE_TIMING_COVERED) and the CPU has DIT. */
+bool dit_applies() {
 #ifdef WEBCPP_SECURE_TIMING_COVERED
-    if (!secure::cpu_has_dit()) {
-        return;
-    }
+    return secure::cpu_has_dit();
+#else
+    return false;
+#endif
+}
+
+void dit_is_set_while_a_secret_encodes() {
+    // DIT reads set inside a secret encode where the guard acts and the CPU has DIT, and clear
+    // after it; elsewhere it never reads set.
+    bool const applies = dit_applies();
     test::force_dit(false);
     BOOST_TEST(!secure::dit_is_set());
-    dit_while_encoding = false;
+    dit_while_encoding = !applies;
     auto const encoded = codecs::encode(probe_format, dit_probe{.value = 7});
     BOOST_TEST(encoded.has_value());
-    BOOST_TEST(dit_while_encoding);
+    BOOST_TEST_EQ(dit_while_encoding, applies);
     BOOST_TEST(!secure::dit_is_set());
-#endif
 }
 
 }  // namespace
