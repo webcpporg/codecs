@@ -39,7 +39,8 @@ namespace webcpp::codecs {
 
  `encoder(format, codecs::secret_operation)` and `decoder(format, codecs::secret_operation)` set
  `secret`; `decoder(format, codecs::capacity<N>)` sets `capacity`, the hold of a decoder that holds
- its input (bech32's, in characters, B47).
+ its input (bech32's, in characters, B47), which is 1 or more: `codecs::capacity<0>` stops the
+ build, as 0 here is the decoder's default.
 */
 struct stream_options {
     /** Whether the stream is secret: its state wiped, its calls under secure's timing guard. */
@@ -179,6 +180,24 @@ constexpr void refuse_value_format() noexcept {
     static_assert(has_codec<F>,
                   "webcpp::codecs: a value codec's format has no transformer; typed values are "
                   "converted whole by codecs::encode and codecs::decode");
+}
+
+/** The requirement of the refusal of a hold of 0: false for the `N` it is asked for, 0. */
+template <std::size_t N>
+inline constexpr bool hold_of_one_or_more = N != 0;
+
+/**
+ Stops the build: `codecs::capacity<0>` was given to a decoder, whose hold is 1 or more; 0 in
+ @ref stream_options is the decoder's default, which `decoder(format)` gives. `Tags` are the tags
+ of the call, so that each overload that takes a capacity refuses in its own instantiation.
+*/
+template <std::size_t N, class... Tags>
+constexpr void refuse_hold_of_zero() noexcept {
+    // Qualified, so that the compiler's message names the requirement as the core's.
+    static_assert(webcpp::codecs::detail::hold_of_one_or_more<N>,
+                  "webcpp::codecs: codecs::capacity<N> sets the hold of a decoder that holds its "
+                  "input, and a hold is 1 or more; for the decoder's default hold, call "
+                  "codecs::decoder(format) without a capacity");
 }
 
 /**
@@ -876,17 +895,22 @@ template <format F>
  The transformer of `format`'s decoding whose stream decoder holds `N` elements of its input
  (bech32's, in characters, B47).
 
- A format whose decoder holds nothing stops the build with a message that says so.
+ A format whose decoder holds nothing stops the build with a message that says so, and so does
+ `codecs::capacity<0>`: a hold is 1 or more.
 
  @tparam F The format's type.
- @tparam N The hold.
+ @tparam N The hold, 1 or more.
  @param format_value The format.
  @return The format's decoder, of the hold `N`.
 */
 template <format F, std::size_t N>
 [[nodiscard]] auto decoder(F const& format_value, capacity_t<N> /*hold*/) noexcept(
     detail::nothrow_decoder<F, stream_options{.capacity = N}>()) {
-    return detail::make_decoder<stream_options{.capacity = N}, true>(format_value);
+    if constexpr (N == 0) {
+        detail::refuse_hold_of_zero<N, capacity_t<N>>();
+    } else {
+        return detail::make_decoder<stream_options{.capacity = N}, true>(format_value);
+    }
 }
 
 /**
@@ -894,7 +918,7 @@ template <format F, std::size_t N>
  input, as `decoder(format, codecs::capacity<N>)` with `codecs::secret_operation`.
 
  @tparam F The format's type.
- @tparam N The hold.
+ @tparam N The hold, 1 or more.
  @param format_value The format.
  @return The format's secret decoder, of the hold `N`.
 */
@@ -902,7 +926,12 @@ template <format F, std::size_t N>
 [[nodiscard]] auto
 decoder(F const& format_value, secret_operation_t /*secret*/, capacity_t<N> /*hold*/) noexcept(
     detail::nothrow_decoder<F, stream_options{.secret = true, .capacity = N}>()) {
-    return detail::make_decoder<stream_options{.secret = true, .capacity = N}, true>(format_value);
+    if constexpr (N == 0) {
+        detail::refuse_hold_of_zero<N, secret_operation_t, capacity_t<N>>();
+    } else {
+        return detail::make_decoder<stream_options{.secret = true, .capacity = N}, true>(
+            format_value);
+    }
 }
 
 /**
@@ -910,7 +939,7 @@ decoder(F const& format_value, secret_operation_t /*secret*/, capacity_t<N> /*ho
  input: the tags in the other order.
 
  @tparam F The format's type.
- @tparam N The hold.
+ @tparam N The hold, 1 or more.
  @param format_value The format.
  @return The format's secret decoder, of the hold `N`.
 */
@@ -918,7 +947,12 @@ template <format F, std::size_t N>
 [[nodiscard]] auto
 decoder(F const& format_value, capacity_t<N> /*hold*/, secret_operation_t /*secret*/) noexcept(
     detail::nothrow_decoder<F, stream_options{.secret = true, .capacity = N}>()) {
-    return detail::make_decoder<stream_options{.secret = true, .capacity = N}, true>(format_value);
+    if constexpr (N == 0) {
+        detail::refuse_hold_of_zero<N, capacity_t<N>, secret_operation_t>();
+    } else {
+        return detail::make_decoder<stream_options{.secret = true, .capacity = N}, true>(
+            format_value);
+    }
 }
 
 }  // namespace webcpp::codecs

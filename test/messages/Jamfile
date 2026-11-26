@@ -34,4 +34,5 @@ build-project buffered_bound_not_constant ;
 build-project encoder_of_value_format ;
 build-project encoder_of_value_over ;
 build-project capacity_without_hold ;
+build-project capacity_of_zero ;
 build-project drain_of_one_shot ;

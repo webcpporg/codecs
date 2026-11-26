@@ -6,12 +6,15 @@
 
 // letters, a format of the tests' own: every byte is written as two letters `a` to `p`, its high
 // half then its low half, so that the contract is proven before any real format exists. Its codec
-// is the six functions of D3 and nothing else; it is not constant time. `letters(true)` is the
-// format with a fault of its configuration, which every form reports as `invalid_prefix` before
-// any data (B23). Its stream codec (D20) keeps the protocol's error rules (D18, B44): the encoder
-// holds the one letter its output had no room for, the decoder one letter of a pair and the lowest
-// data error seen. whole_letters is letters' codec under another name, with no stream codec, so
-// that its transformers are one-shot alone.
+// is the six functions of D3 and the optional configuration_fault; it is not constant time.
+// `letters(true)` is the format with a fault of its configuration, which its codec's
+// configuration_fault gives as `invalid_prefix` and nothing else checks: the core reports it first
+// in every form (B23). Its stream codec (D20) keeps the protocol's error rules (D18, B44): the
+// encoder holds the one letter its output had no room for, the decoder one letter of a pair and the
+// lowest data error seen. whole_letters is letters' codec under another name, with no stream codec
+// and no configuration, so that its transformers are one-shot alone. holding_letters is
+// whole_letters' codec with letters' streams, its decoder declaring that it holds its input and
+// giving what it read, as bech32's and the armor's do.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_LETTERS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_LETTERS_HPP
@@ -53,6 +56,18 @@ struct whole_letters_t {
 
 /** The format whole_letters, whose transformers are one-shot alone. */
 inline constexpr whole_letters_t whole_letters{};
+
+/**
+ The type of the format holding_letters: whole_letters' codec, and a stream decoder that holds its
+ input and gives what it read.
+*/
+struct holding_letters_t : whole_letters_t {
+    /** The format's name. */
+    static constexpr std::string_view name = "holding_letters";
+};
+
+/** The format holding_letters. */
+inline constexpr holding_letters_t holding_letters{};
 
 }  // namespace webcpp::codecs::test
 
@@ -546,6 +561,43 @@ struct stream_codec<test::letters_t> {
         bool verdict_passed_ = false;
         /** The error every call returns until `reset`. */
         boost::system::error_code error_;
+    };
+};
+
+/** The codec of holding_letters: whole_letters', which takes it as its base. */
+template <>
+struct codec<test::holding_letters_t> : codec<test::whole_letters_t> {};
+
+/** The stream codec of holding_letters: letters', its decoder holding and giving its parts. */
+template <>
+struct stream_codec<test::holding_letters_t> {
+    /** letters' encoder. */
+    template <stream_options Options>
+    class encoder : public stream_codec<test::letters_t>::encoder<Options> {
+    public:
+        /** letters' encoder. */
+        explicit encoder(test::holding_letters_t const& /*format*/) noexcept
+            : stream_codec<test::letters_t>::encoder<Options>(test::letters) {}
+    };
+
+    /** letters' decoder, which says that it holds `Options.capacity` letters. */
+    template <stream_options Options>
+    class decoder : public stream_codec<test::letters_t>::decoder<Options> {
+    public:
+        /** The decoder holds its input. */
+        static constexpr bool holds = true;
+        /** Its hold: the capacity, or 90 letters. */
+        static constexpr std::size_t hold = Options.capacity == 0 ? 90 : Options.capacity;
+
+        /** letters' decoder. */
+        explicit decoder(test::holding_letters_t const& /*format*/) noexcept
+            : stream_codec<test::letters_t>::decoder<Options>(test::letters) {}
+
+        /** The human-readable part it read. */
+        [[nodiscard]] std::string_view human_readable_part() const noexcept { return "hl"; }
+
+        /** The label it read. */
+        [[nodiscard]] std::string_view label() const noexcept { return "HOLDING"; }
     };
 };
 
