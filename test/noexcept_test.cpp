@@ -502,4 +502,13 @@ static_assert(!noexcept(std::declval<chain_decoder const&>().transform(std::span
                                                                        std::span<std::uint8_t>{})));
 static_assert(!noexcept(std::declval<chain_decoder const&>().output_size(std::span<char const>{})));
 
+// The fault of a format's configuration is asked by the core in every form, and cannot throw:
+// letters' codec's, a chain's (its links'), and the probe of a format with none.
+static_assert(noexcept(codecs::codec<test::letters_t>::configuration_fault(test::letters)));
+static_assert(noexcept(
+    codecs::codec<letters_chain>::configuration_fault(std::declval<letters_chain const&>())));
+static_assert(noexcept(codecs::detail::configuration_fault_of(test::be16)));
+static_assert(noexcept(codecs::encoder(test::letters(true))));
+static_assert(noexcept(codecs::decoder(test::letters(true))));
+
 }  // namespace

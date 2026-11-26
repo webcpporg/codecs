@@ -694,6 +694,18 @@ void check_format_transformers() {
                   decoded_chain->flow == codecs::flow::finished && decoded == bytes;
     });
     BOOST_TEST(verdict);
+    expect_no_allocation("a fault of the configuration, in every stream call", [&] {
+        auto encoder = codecs::encoder(codecs::over{test::letters, test::letters(true)});
+        bool faulted = !encoder.send(bytes).has_value() && !encoder.receive(text).has_value() &&
+                       !encoder.flush().has_value();
+        encoder.reset();
+        auto decoder = codecs::decoder(test::letters(true));
+        faulted = faulted && !decoder.send(std::span<char const>{text}).has_value() &&
+                  !decoder.receive(decoded).has_value() && !decoder.flush().has_value() &&
+                  !decoder.transform(std::span<char const>{text}, decoded).has_value();
+        verdict = faulted;
+    });
+    BOOST_TEST(verdict);
 }
 
 /** Frames 0 to 4, whose bytes number 2, 3, 4, 2 and 3. */
