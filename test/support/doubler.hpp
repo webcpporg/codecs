@@ -66,11 +66,11 @@ public:
     /** Borrows all of `input` in `needs_input`; accepts nothing in another state. */
     result<step> send(std::span<char const> input) noexcept {
         if (state() != flow::needs_input) {
-            return step{0, state()};
+            return step{.count = 0, .flow = state()};
         }
         borrowed_ = input;
         position_ = 0;
-        return step{input.size(), state()};
+        return step{.count = input.size(), .flow = state()};
     }
 
     /** Writes the held character, then each borrowed one twice, as far as `output` has room. */
@@ -95,7 +95,7 @@ public:
             borrowed_ = {};
             position_ = 0;
         }
-        return step{written, state()};
+        return step{.count = written, .flow = state()};
     }
 
     /** Ends the input: `output_pending` while output remains, else `finished`. */

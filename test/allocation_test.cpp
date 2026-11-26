@@ -549,7 +549,11 @@ void check_over() {
 /** The transformers of the tests' own, a stream and the one-shots of the toy media, convert in the
  caller's spans and allocate nothing (D17, D18). */
 void check_transformers() {
-    std::array<test::packet, 3> const packets{{{0, 1}, {1, 2}, {2, 0}}};
+    std::array<test::packet, 3> const packets{{
+        {.index = 0, .frames = 1},
+        {.index = 1, .frames = 2},
+        {.index = 2, .frames = 0},
+    }};
     std::array<test::frame, 4> frames{};
     std::array<std::uint8_t, 16> frame_bytes{};
     std::array<test::image, 4> images{};

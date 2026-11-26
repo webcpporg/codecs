@@ -49,7 +49,13 @@ static_assert(!codecs::is_constant_time_v<test::frame_to_bytes>);
 static_assert(!codecs::is_constant_time_v<test::frame_to_image>);
 
 /** Five packets of 1, 0, 2, 1 and 2 frames. */
-constexpr std::array<test::packet, 5> packets{{{0, 1}, {1, 0}, {2, 2}, {3, 1}, {4, 2}}};
+constexpr std::array<test::packet, 5> packets{{
+    {.index = 0, .frames = 1},
+    {.index = 1, .frames = 0},
+    {.index = 2, .frames = 2},
+    {.index = 3, .frames = 1},
+    {.index = 4, .frames = 2},
+}};
 
 /** Whether `actual` is a value of `expected_count` elements and `expected_flow`. */
 bool is_step(codecs::result<codecs::step> const& actual, std::size_t expected_count,
@@ -57,14 +63,18 @@ bool is_step(codecs::result<codecs::step> const& actual, std::size_t expected_co
     return actual.has_value() && actual->count == expected_count && actual->flow == expected_flow;
 }
 
+/** Whether `actual` is the value `expected_flow`. */
+bool is_flow(codecs::result<codecs::flow> const& actual, codecs::flow expected_flow) {
+    return actual.has_value() && *actual == expected_flow;
+}
+
 /** Whether `actual` is frame `expected_index`, its pixels the index and the three that follow. */
 bool is_frame(test::frame const& actual, std::uint32_t expected_index) {
-    return actual.index == expected_index &&
-           actual.pixels ==
-               std::array<std::uint16_t, 4>{static_cast<std::uint16_t>(expected_index),
-                                            static_cast<std::uint16_t>(expected_index + 1),
-                                            static_cast<std::uint16_t>(expected_index + 2),
-                                            static_cast<std::uint16_t>(expected_index + 3)};
+    bool same = actual.index == expected_index;
+    for (std::size_t pixel = 0; pixel < actual.pixels.size(); ++pixel) {
+        same = same && actual.pixels[pixel] == static_cast<std::uint16_t>(expected_index + pixel);
+    }
+    return same;
 }
 
 /** Sends one packet a send and receives one frame a receive, until each send's needs_input. */
@@ -99,17 +109,15 @@ void check_packets_to_frames() {
 
     // The hold-back delays frame 9 until flush.
     test::frame received{};
-    auto const flushed = decoder.flush();
-    BOOST_TEST(flushed.has_value() && *flushed == codecs::flow::output_pending);
+    BOOST_TEST(is_flow(decoder.flush(), codecs::flow::output_pending));
     BOOST_TEST(is_step(decoder.receive(std::span{&received, 1}), 1, codecs::flow::finished));
     BOOST_TEST(is_frame(received, 9));
     BOOST_TEST(is_step(decoder.receive(std::span{&received, 1}), 0, codecs::flow::finished));
     BOOST_TEST(is_step(decoder.send(std::span{packets}.first(1)), 0, codecs::flow::finished));
 }
 
-/** The steps one by one: a packet of one frame gives nothing until the next packet. */
-void check_packets_to_frames_steps() {
-    test::packets_to_frames decoder;
+/** Packets 0 to 3 one by one: a packet of one frame gives nothing until the next packet. */
+void step_through_first_packets(test::packets_to_frames& decoder) {
     std::array<test::frame, 4> output{};
     std::span<test::packet const> const all{packets};
 
@@ -128,23 +136,35 @@ void check_packets_to_frames_steps() {
     BOOST_TEST(is_step(decoder.receive(output), 1, codecs::flow::needs_input));
     BOOST_TEST(is_frame(output[0], 4));
     BOOST_TEST(is_step(decoder.send(all.subspan(3)), 1, codecs::flow::output_pending));
+}
+
+/** Packet 4 and flush, after step_through_first_packets: frames 5, 6, 8, then 9 after flush. */
+void step_through_last_packet(test::packets_to_frames& decoder) {
+    std::array<test::frame, 4> output{};
+    std::span<test::packet const> const last = std::span{packets}.subspan(4);
+
     // Packet 4 before frame 5 is received is refused; then it releases 6 and gives 8, holding 9.
-    BOOST_TEST(is_step(decoder.send(all.subspan(4)), 0, codecs::flow::output_pending));
+    BOOST_TEST(is_step(decoder.send(last), 0, codecs::flow::output_pending));
     BOOST_TEST(is_step(decoder.receive(output), 1, codecs::flow::needs_input));
     BOOST_TEST(is_frame(output[0], 5));
-    BOOST_TEST(is_step(decoder.send(all.subspan(4)), 1, codecs::flow::output_pending));
+    BOOST_TEST(is_step(decoder.send(last), 1, codecs::flow::output_pending));
     BOOST_TEST(is_step(decoder.receive(output), 2, codecs::flow::needs_input));
     BOOST_TEST(is_frame(output[0], 6));
     BOOST_TEST(is_frame(output[1], 8));
     // flush releases 9; a second flush returns the state.
-    auto const flushed = decoder.flush();
-    BOOST_TEST(flushed.has_value() && *flushed == codecs::flow::output_pending);
-    auto const flushed_again = decoder.flush();
-    BOOST_TEST(flushed_again.has_value() && *flushed_again == codecs::flow::output_pending);
+    BOOST_TEST(is_flow(decoder.flush(), codecs::flow::output_pending));
+    BOOST_TEST(is_flow(decoder.flush(), codecs::flow::output_pending));
     BOOST_TEST(is_step(decoder.receive(output), 1, codecs::flow::finished));
     BOOST_TEST(is_frame(output[0], 9));
+}
 
-    // reset: the stream starts again.
+/** The steps one by one, then reset, after which the stream starts again. */
+void check_packets_to_frames_steps() {
+    test::packets_to_frames decoder;
+    step_through_first_packets(decoder);
+    step_through_last_packet(decoder);
+
+    std::array<test::frame, 1> output{};
     decoder.reset();
     BOOST_TEST(is_step(decoder.receive(output), 0, codecs::flow::needs_input));
     std::vector<test::frame> const again = decode_one_by_one(decoder);
@@ -155,8 +175,7 @@ void check_packets_to_frames_steps() {
 void check_packets_to_frames_empty_and_moved() {
     test::packets_to_frames decoder;
     std::array<test::frame, 2> output{};
-    auto const flushed = decoder.flush();
-    BOOST_TEST(flushed.has_value() && *flushed == codecs::flow::finished);
+    BOOST_TEST(is_flow(decoder.flush(), codecs::flow::finished));
     BOOST_TEST(is_step(decoder.receive(output), 0, codecs::flow::finished));
 
     test::packets_to_frames source;
@@ -176,8 +195,11 @@ void check_packets_to_frames_empty_and_moved() {
 
 /** The one-shot transformers' outputs for frame 4, and frames 5 and 6 for each byte count. */
 void check_one_shot_outputs() {
-    std::array<test::frame, 3> const frames{test::make_frame(4), test::make_frame(5),
-                                            test::make_frame(6)};
+    std::array<test::frame, 3> const frames{
+        test::make_frame(4),
+        test::make_frame(5),
+        test::make_frame(6),
+    };
 
     // frame_to_bytes: frame 4 writes 2 + 4 % 3 = 3 bytes, its index's low byte, then two pixels.
     std::array<std::uint8_t, 16> bytes{};
@@ -190,15 +212,14 @@ void check_one_shot_outputs() {
     auto const all_written = test::frame_to_bytes::transform(frames, bytes);
     BOOST_TEST(all_written.has_value() && *all_written == 9);
     std::array<std::uint8_t, 9> const expected_bytes{4, 4, 5, 5, 5, 6, 7, 6, 6};
-    BOOST_TEST(std::equal(expected_bytes.begin(), expected_bytes.end(), bytes.begin()));
+    BOOST_TEST(std::ranges::equal(expected_bytes, std::span{bytes}.first(expected_bytes.size())));
 
     // A short output: output_too_small, nothing written.
     std::array<std::uint8_t, 8> short_bytes{};
     short_bytes.fill(0xAA);
     auto const refused = test::frame_to_bytes::transform(frames, short_bytes);
     BOOST_TEST(!refused.has_value() && refused.error() == codecs::error::output_too_small);
-    BOOST_TEST(std::all_of(short_bytes.begin(), short_bytes.end(),
-                           [](std::uint8_t value) { return value == 0xAA; }));
+    BOOST_TEST(std::ranges::all_of(short_bytes, [](std::uint8_t value) { return value == 0xAA; }));
 
     // The bounded one writes the same.
     std::array<std::uint8_t, test::frame_to_bytes_bounded::max_output_size(1)> bounded{};

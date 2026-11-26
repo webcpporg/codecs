@@ -68,13 +68,13 @@ struct both_kinds {
     /** Accepts nothing. */
     static webcpp::codecs::result<webcpp::codecs::step> send(
         std::span<std::uint8_t const> /*input*/) noexcept {
-        return webcpp::codecs::step{0, webcpp::codecs::flow::needs_input};
+        return webcpp::codecs::step{.count = 0, .flow = webcpp::codecs::flow::needs_input};
     }
 
     /** Writes nothing. */
     static webcpp::codecs::result<webcpp::codecs::step> receive(
         std::span<std::uint8_t> /*output*/) noexcept {
-        return webcpp::codecs::step{0, webcpp::codecs::flow::needs_input};
+        return webcpp::codecs::step{.count = 0, .flow = webcpp::codecs::flow::needs_input};
     }
 
     /** Ends at once. */
@@ -96,7 +96,7 @@ struct throwing_reset : both_kinds {
 struct wrong_flush : both_kinds {
     /** The wrong type. */
     static webcpp::codecs::result<webcpp::codecs::step> flush() noexcept {
-        return webcpp::codecs::step{0, webcpp::codecs::flow::finished};
+        return webcpp::codecs::step{.count = 0, .flow = webcpp::codecs::flow::finished};
     }
 };
 

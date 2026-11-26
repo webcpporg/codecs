@@ -60,10 +60,11 @@ struct image {
 
 /** The frame of index `frame_index`, whose pixels are `frame_index` and the three that follow. */
 constexpr frame make_frame(std::uint32_t frame_index) noexcept {
-    return frame{
-        frame_index,
-        {static_cast<std::uint16_t>(frame_index), static_cast<std::uint16_t>(frame_index + 1),
-         static_cast<std::uint16_t>(frame_index + 2), static_cast<std::uint16_t>(frame_index + 3)}};
+    frame made{.index = frame_index, .pixels = {}};
+    for (std::size_t pixel = 0; pixel < made.pixels.size(); ++pixel) {
+        made.pixels[pixel] = static_cast<std::uint16_t>(frame_index + pixel);
+    }
+    return made;
 }
 
 /** Decodes packets into frames, as a stream, holding the last frame back. */
@@ -113,25 +114,25 @@ public:
     */
     result<step> send(std::span<packet const> input) noexcept {
         if (state() != flow::needs_input || input.empty()) {
-            return step{0, state()};
+            return step{.count = 0, .flow = state()};
         }
         packet const accepted = input.front();
         auto const frame_count = std::min<std::size_t>(accepted.frames, most_frames);
         for (std::size_t rank = 0; rank < frame_count; ++rank) {
             queued_[queued_count_++] =
-                make_frame(static_cast<std::uint32_t>((accepted.index * 2U) + rank));
+                make_frame((accepted.index * 2U) + static_cast<std::uint32_t>(rank));
         }
         // The next packet releases the frame held back, even a packet of no frame; this packet's
         // last frame is held back in its turn.
         ready_count_ = frame_count == 0 ? queued_count_ : queued_count_ - 1;
-        return step{1, state()};
+        return step{.count = 1, .flow = state()};
     }
 
     /** Writes the frames that are not held back, as far as `output` has room. */
     result<step> receive(std::span<frame> output) noexcept {
         std::size_t const written = std::min(ready_count_, output.size());
         if (written == 0) {
-            return step{0, state()};
+            return step{.count = 0, .flow = state()};
         }
         std::copy_n(queued_.begin(), written, output.begin());
         // The frames left move to the front: a copy to the left, which std::copy allows.
@@ -139,7 +140,7 @@ public:
                   queued_.begin() + static_cast<std::ptrdiff_t>(queued_count_), queued_.begin());
         queued_count_ -= written;
         ready_count_ -= written;
-        return step{written, state()};
+        return step{.count = written, .flow = state()};
     }
 
     /** Ends the input, which releases the frame held back. */
@@ -247,7 +248,7 @@ struct frame_to_image {
             for (std::size_t pixel = 0; pixel < input_frame.pixels.size(); ++pixel) {
                 checksum |= std::uint64_t{input_frame.pixels[pixel]} << (16U * pixel);
             }
-            output[written++] = image{input_frame.index, checksum};
+            output[written++] = image{.index = input_frame.index, .checksum = checksum};
         }
         return written;
     }
