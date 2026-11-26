@@ -7,10 +7,12 @@
 // The chunkings a stream test sends an input in (D15, "every chunking equals the one-shot form"):
 // for_each_chunking calls back with the input whole, every split into two chunks and into three,
 // chunks of one element, and 32 random chunkings, some of their chunks empty, drawn from
-// std::mt19937_64{20261126} so that every lane sees the same. Of an input longer than
-// every_cut_limit elements the three-chunk splits are those whose two cuts are each at one of the
-// first and last cut_edge positions or on a grid of cut_steps steps between, so that 1000 elements
-// give hundreds of splits and not half a million, every boundary near the ends included.
+// std::mt19937_64{20261126} so that every lane sees the same. Up to every_cut_limit elements, 128,
+// the three-chunk splits are exhaustive, every pair of cuts, so that BIP-173's and BIP-350's
+// vectors (up to 90 characters) are split everywhere. Of a longer input they are sampled: the
+// splits whose two cuts are each at one of the first and last cut_edge positions or on a grid of
+// cut_steps steps between, so that 1000 elements give hundreds of splits and not half a million,
+// every boundary near the ends included.
 // stream_whole sends the chunks to a stream transformer, receiving into spans of a given size after
 // each, flushes and receives until it finishes, and checks that a call that reports an error wrote
 // nothing (B44).
@@ -30,8 +32,11 @@
 
 namespace webcpp::codecs::test {
 
-/** Up to this many elements, an input is split into three chunks at every pair of cuts. */
-inline constexpr std::size_t every_cut_limit = 64;
+/**
+ Up to this many elements, an input is split into three chunks at every pair of cuts (BIP-173's
+ and BIP-350's vectors, up to 90 characters, among them); past it, the cuts are sampled.
+*/
+inline constexpr std::size_t every_cut_limit = 128;
 /** Past `every_cut_limit`, the cuts at each end of the input that a three-chunk split takes. */
 inline constexpr std::size_t cut_edge = 8;
 /** Past `every_cut_limit`, the steps of the grid of cuts between the ends. */
