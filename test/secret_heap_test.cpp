@@ -99,6 +99,8 @@ static_assert(std::is_nothrow_default_constructible_v<codecs::secret_string>);
 static_assert(std::is_nothrow_default_constructible_v<codecs::pmr::secret_byte_vector>);
 static_assert(!std::is_convertible_v<std::allocator<char>, codecs::secret_string>);
 static_assert(!std::is_convertible_v<std::allocator<std::uint8_t>, codecs::secret_byte_vector>);
+// An allocator that has no default constructor gives none.
+static_assert(!std::is_default_constructible_v<separate_bytes>);
 
 /** An aggregate whose members are made by `{}`, a copy-list-initialization. */
 struct secret_pair {

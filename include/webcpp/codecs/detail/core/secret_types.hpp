@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -539,9 +540,12 @@ public:
      it holds a character.
 
      It is not `explicit`, as the standard containers' default constructor (LWG 2193), so that
-     `return {};` and a member initialized by `{}` make one.
+     `return {};` and a member initialized by `{}` make one; it exists when the allocator is
+     default-constructible.
     */
-    basic_secret_string() noexcept(noexcept(Allocator())) : basic_secret_string(Allocator()) {}
+    basic_secret_string() noexcept(std::is_nothrow_default_constructible_v<Allocator>)
+        requires std::default_initializable<Allocator>
+        : basic_secret_string(Allocator()) {}
 
     /**
      Constructs an empty string, which allocates nothing until it holds a character.
@@ -741,9 +745,11 @@ public:
      hold a byte.
 
      It is not `explicit`, as the standard containers' default constructor (LWG 2193), so that
-     `return {};` and a member initialized by `{}` make one.
+     `return {};` and a member initialized by `{}` make one; it exists when the allocator is
+     default-constructible.
     */
-    basic_secret_byte_vector() noexcept(noexcept(Allocator()))
+    basic_secret_byte_vector() noexcept(std::is_nothrow_default_constructible_v<Allocator>)
+        requires std::default_initializable<Allocator>
         : basic_secret_byte_vector(Allocator()) {}
 
     /**
