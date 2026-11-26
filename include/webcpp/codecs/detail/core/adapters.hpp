@@ -734,8 +734,8 @@ each(T, Allocator) -> each<T, Allocator>;
 
  It is constant time when `T` is. A move takes the input, the output and the state, and leaves the
  moved-from `buffered` in the state `reset` leaves, so that it converts a new input from the start,
- provided that a moved-from `T` still transforms (a requirement of @ref one_shot_transformer): it
- keeps calling the `T` the move left it.
+ provided that a moved-from `T` still transforms (a requirement of @ref one_shot_transformer), since
+ it keeps calling the `T` the move left it.
 
  @tparam T The one-shot transformer.
  @tparam Storage `codecs::capacity_t<N>`, the storage in place, or an allocator.
