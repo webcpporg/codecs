@@ -367,13 +367,17 @@ struct configuration_probe {
     */
     [[nodiscard]] static constexpr std::optional<error> fault(
         [[maybe_unused]] F const& format_value) noexcept {
+        // One return a branch, so that no return is unreachable (MSVC's C4702 at /W4).
         if constexpr (has_codec<F>) {
             check_configuration_fault<F>();
             if constexpr (has_configuration_fault<F>) {
                 return codec<F>::configuration_fault(format_value);
+            } else {
+                return std::nullopt;
             }
+        } else {
+            return std::nullopt;
         }
-        return std::nullopt;
     }
 };
 
