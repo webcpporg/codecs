@@ -163,6 +163,7 @@ struct static_input_size<std::array<Element, N>> : std::integral_constant<std::s
 /** An array of bytes other than `char`: its size; a `char` array is read as a text (B5). */
 template <class Element, std::size_t N>
     requires(byte_element<Element> && !std::same_as<std::remove_cv_t<Element>, char>)
+// NOLINTNEXTLINE(modernize-avoid-c-arrays): an array of bytes is one of the inputs (D7)
 struct static_input_size<Element[N]> : std::integral_constant<std::size_t, N> {};
 
 /** A span of bytes of a static extent: its extent. */
@@ -310,8 +311,9 @@ template <text_input Text>
 [[nodiscard]] constexpr std::string_view text_view(Text const& text) noexcept {
     if constexpr (std::is_array_v<Text>) {
         auto const characters_end = std::ranges::find(text, '\0');
-        return {std::ranges::data(text), static_cast<std::size_t>(std::ranges::distance(
-                                             std::ranges::begin(text), characters_end))};
+        auto const character_count = static_cast<std::size_t>(
+            std::ranges::distance(std::ranges::begin(text), characters_end));
+        return {std::ranges::data(text), character_count};
     } else {
         return text;
     }
@@ -334,8 +336,9 @@ template <byte_input Input>
         return {std::ranges::data(input), std::ranges::size(input)};
     } else {
         // A std::byte or a char is read through an unsigned char, which may alias any object.
-        return {reinterpret_cast<std::uint8_t const*>(std::ranges::data(input)),
-                std::ranges::size(input)};
+        auto const* const first_byte =
+            reinterpret_cast<std::uint8_t const*>(std::ranges::data(input));
+        return {first_byte, std::ranges::size(input)};
     }
 }
 

@@ -42,13 +42,13 @@ webcpp.compile config_developer_defined : config_test.cpp
 # The errors: eight fixed values, the category webcpp.codecs, their messages.
 codecs-run error : error_test.cpp ;
 
-# The concepts: formats, byte and text inputs, static sizes, the pairs that convert.
+# The concepts: formats, inputs, static sizes, the pairs that convert.
 codecs-run contract : contract_test.cpp ;
-# The sizes and the buffer forms: B23's order, nothing written on an error, bounds.
+# The sizes and the buffer forms: B23's order, nothing written on an error.
 codecs-run sizes : sizes_test.cpp ;
 # The forms that allocate nothing leave a counting operator new where it was.
 codecs-run allocation : allocation_test.cpp ;
-# Every form that allocates nothing is noexcept, and every form that allocates is not.
+# Every form that allocates nothing is noexcept, and one that allocates is not.
 codecs-compile noexcept : noexcept_test.cpp ;
 
 # The refusals and a forgotten format header stop the build with their messages.

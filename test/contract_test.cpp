@@ -58,6 +58,7 @@ static_assert(codecs::format<unregistered_t>);
 
 // The sizes known at compile time: a static extent, an array of bytes, secure's secret.
 static_assert(codecs::static_input_size_v<std::array<std::uint8_t, 32>> == 32);
+// NOLINTNEXTLINE(modernize-avoid-c-arrays): the kind of input under test
 static_assert(codecs::static_input_size_v<std::uint8_t[32]> == 32);
 static_assert(codecs::static_input_size_v<std::span<std::byte const, 32>> == 32);
 static_assert(codecs::static_input_size_v<webcpp::secure::secret<32>> == 32);
@@ -71,6 +72,7 @@ static_assert(codecs::static_input_size_v<std::span<std::uint8_t const>> == std:
 // Byte inputs and text inputs (D7).
 static_assert(codecs::detail::byte_input<std::vector<std::uint8_t>>);
 static_assert(codecs::detail::byte_input<std::array<std::byte, 4>>);
+// NOLINTNEXTLINE(modernize-avoid-c-arrays): the kind of input under test
 static_assert(codecs::detail::byte_input<unsigned char[3]>);
 static_assert(codecs::detail::byte_input<std::string>);
 static_assert(codecs::detail::byte_input<webcpp::secure::secret<16>>);
@@ -78,6 +80,7 @@ static_assert(!codecs::detail::byte_input<int>);
 static_assert(!codecs::detail::byte_input<std::vector<int>>);
 static_assert(codecs::detail::text_input<std::string_view>);
 static_assert(codecs::detail::text_input<std::string>);
+// NOLINTNEXTLINE(modernize-avoid-c-arrays): the kind of input under test
 static_assert(codecs::detail::text_input<char[4]>);
 static_assert(!codecs::detail::text_input<std::vector<std::uint8_t>>);
 

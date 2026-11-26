@@ -104,16 +104,18 @@ struct codec<test::letters_t> {
         if (!decoded_count) {
             return decoded_count;
         }
-        if (output_bytes.size() < *decoded_count) {
+        // Read unchecked: the error was returned above.
+        std::size_t const byte_count = decoded_count.unsafe_value();
+        if (output_bytes.size() < byte_count) {
             return error::output_too_small;
         }
-        for (std::size_t byte_index = 0; byte_index < *decoded_count; ++byte_index) {
+        for (std::size_t byte_index = 0; byte_index < byte_count; ++byte_index) {
             auto const high_half = static_cast<unsigned>(text_characters[2 * byte_index] - 'a');
             auto const low_half =
                 static_cast<unsigned>(text_characters[(2 * byte_index) + 1] - 'a');
             output_bytes[byte_index] = static_cast<std::uint8_t>((high_half << 4U) | low_half);
         }
-        return *decoded_count;
+        return byte_count;
     }
 };
 

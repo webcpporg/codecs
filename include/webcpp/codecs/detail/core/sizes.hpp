@@ -196,10 +196,12 @@ template <format F, detail::text_input Text>
         if (!byte_count) {
             return byte_count;
         }
-        if (output.size() < *byte_count) {
+        // Read unchecked: the error was returned above.
+        std::size_t const bytes_size = byte_count.unsafe_value();
+        if (output.size() < bytes_size) {
             return error::output_too_small;
         }
-        return codec<F>::decode(format, text_characters, output.first(*byte_count));
+        return codec<F>::decode(format, text_characters, output.first(bytes_size));
     } else {
         detail::refuse<std::span<std::uint8_t>, F>();
         return std::size_t{0};

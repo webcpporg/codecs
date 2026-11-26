@@ -49,9 +49,9 @@ static_assert(codecs::detail::saturating_add(size_maximum - 1, 1) == size_maximu
 static_assert(codecs::detail::saturating_add(3, 4) == 7);
 
 // A bound that saturates means "does not fit", and the input is refused before it is read.
-static_assert(codecs::codec<test::letters_t>::max_encoded_size(size_maximum / 2 + 1) ==
+static_assert(codecs::codec<test::letters_t>::max_encoded_size((size_maximum / 2) + 1) ==
               size_maximum);
-static_assert(codecs::detail::input_size_fault(test::letters, size_maximum / 2 + 1) ==
+static_assert(codecs::detail::input_size_fault(test::letters, (size_maximum / 2) + 1) ==
               codecs::error::input_too_long);
 static_assert(!codecs::detail::input_size_fault(test::letters, size_maximum / 4).has_value());
 static_assert(!codecs::detail::input_size_fault(test::letters, 0).has_value());
