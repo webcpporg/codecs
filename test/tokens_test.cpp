@@ -80,7 +80,7 @@ struct byte_vector_token {
     }
 
     /** The bytes. */
-    result_type result() const { return storage; }
+    [[nodiscard]] result_type result() const { return storage; }
 
     /** The calls of `prepare`. */
     int prepare_calls = 0;
@@ -100,7 +100,7 @@ struct std_byte_token {
     }
 
     /** The bytes. */
-    result_type result() const { return storage; }
+    [[nodiscard]] result_type result() const { return storage; }
 
     /** The bytes. */
     std::vector<std::byte> storage;

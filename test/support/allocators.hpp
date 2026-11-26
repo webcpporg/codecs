@@ -52,8 +52,7 @@ public:
 
     /** Constructs the allocator of another element type that shares this one's count. */
     template <class Other>
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
-    // rebinding
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     throwing_allocator(throwing_allocator<Other> const& other) noexcept : state_(other.state()) {}
 
     /** Allocates `count` elements, or throws on the allocation that is to fail. */
@@ -117,8 +116,7 @@ public:
 
     /** Constructs the allocator of another element type with this one's number. */
     template <class Other>
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
-    // rebinding
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     non_propagating_allocator(non_propagating_allocator<Other> const& other) noexcept
         : identity_(other.identity()) {}
 
@@ -165,8 +163,7 @@ public:
 
     /** Constructs the allocator of another element type that shares this one's count. */
     template <class Other>
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
-    // rebinding
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
     wipe_checking_allocator(wipe_checking_allocator<Other> const& other) noexcept
         : state_(other.state()) {}
 

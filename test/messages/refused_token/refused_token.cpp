@@ -35,7 +35,7 @@ struct bytes_only_token {
     }
 
     /** The bytes. */
-    result_type result() const { return storage; }
+    [[nodiscard]] result_type result() const { return storage; }
 
     /** The bytes. */
     std::vector<std::uint8_t> storage;
