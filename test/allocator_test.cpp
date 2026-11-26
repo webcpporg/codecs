@@ -11,7 +11,8 @@
 // standard container's own block, which the MSVC STL's debug containers allocate through their
 // allocator, is no allocation of an operation: the arena leaves it out (support/bookkeeping.hpp),
 // as document's and trystero's tests do, and it reaches the global operator new never. The secret
-// heap types over the arena give it back every buffer wiped. Later tasks add their rows.
+// heap types over the arena, and tokens::secret with the arena's allocator, give it back every
+// buffer wiped. Later tasks add their rows.
 
 #include "support/counting.hpp"
 
@@ -242,6 +243,44 @@ void secret_types_over_an_arena() {
     BOOST_TEST(defaulted.get_allocator().resource() == std::pmr::get_default_resource());
 }
 
+/** tokens::secret with an allocator (Task 6): a secret result on the arena, both ways, its buffers
+ given back wiped, and a typed decode into a pmr secret type likewise. */
+void the_secret_token_over_an_arena() {
+    test::recording_resource arena;
+    std::vector<std::uint8_t> const input(40, 0x5a);  // a size known at run time: the heap
+    std::string const text_value =
+        codecs::encode(test::letters, input, tokens::return_string).value();
+    std::pmr::polymorphic_allocator<char> const allocator{&arena};
+    expect_no_global_allocation("tokens::secret over an arena, encode", [&] {
+        auto const encoded = codecs::encode(test::letters, input, tokens::secret(allocator));
+        static_assert(
+            std::is_same_v<decltype(encoded), codecs::result<codecs::pmr::secret_string> const>);
+        BOOST_TEST(encoded.value().view() == text_value);
+        BOOST_TEST(arena.owns(encoded.value().data()));
+        BOOST_TEST(encoded.value().get_allocator().resource() == &arena);
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    BOOST_TEST_EQ(arena.deallocation_count(), 1U);
+    // The decode rebinds the allocator to the bytes.
+    expect_no_global_allocation("tokens::secret over an arena, decode", [&] {
+        auto const decoded = codecs::decode(test::letters, text_value, tokens::secret(allocator));
+        static_assert(std::is_same_v<decltype(decoded),
+                                     codecs::result<codecs::pmr::secret_byte_vector> const>);
+        BOOST_TEST(std::ranges::equal(decoded.value().view(), input));
+        BOOST_TEST(arena.owns(decoded.value().data()));
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 2U);
+    expect_no_global_allocation("a typed decode into a pmr secret", [&] {
+        auto const decoded = codecs::decode<codecs::pmr::secret_byte_vector>(
+            test::letters, text_value, std::pmr::polymorphic_allocator<std::uint8_t>{&arena});
+        BOOST_TEST(std::ranges::equal(decoded.value().view(), input));
+        BOOST_TEST(arena.owns(decoded.value().data()));
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 3U);
+    BOOST_TEST_EQ(arena.deallocation_count(), 3U);
+    expect_every_block_zero(arena);
+}
+
 void the_allocators_of_the_tests_own() {
     // non_propagating_allocator: equal only to a copy.
     test::non_propagating_allocator<char> const first_allocator{1};
@@ -283,6 +322,7 @@ int main() {
     assign_to_a_pmr_vector();
     a_typed_decode_with_an_allocator();
     secret_types_over_an_arena();
+    the_secret_token_over_an_arena();
     the_allocators_of_the_tests_own();
     return boost::report_errors();
 }

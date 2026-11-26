@@ -59,6 +59,16 @@ codecs-run secret_fixed : secret_fixed_test.cpp
 # std::allocator_traits; the approved spellings.
 codecs-run secret_heap : secret_heap_test.cpp
   : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# Secret operations (D10): by the value, the value codec, the token or the
+# requested type; D9's secret column; a format's secret_tag overloads (R7);
+# every temporary of the core wiped, as secure's wipe seam records it; the fixed
+# secret forms allocate nothing.
+codecs-run secret_operation : secret_operation_test.cpp
+  : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# The timing guard of a secret operation: one guard of codecs' for each, none
+# for a public one, as secure's timing seam records it; DIT set inside where the
+# CPU has it.
+codecs-run timing : timing_test.cpp ;
 # The default result of encode and decode without a token (D9).
 codecs-run default_result : default_result_test.cpp ;
 # The typed decode into fixed byte types, the heap and a value codec's value.

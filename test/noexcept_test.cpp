@@ -12,6 +12,7 @@
 #include "support/letters.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/secure/secret.hpp>
 
 #include <array>
 #include <cstdint>
@@ -132,6 +133,32 @@ static_assert(!noexcept(std::declval<codecs::secret_byte_vector const&>().clone(
 static_assert(!noexcept(std::declval<codecs::secret_string&>().append(std::string_view{})));
 static_assert(!noexcept(std::declval<codecs::secret_string&>().reserve(1)));
 static_assert(!noexcept(std::declval<codecs::secret_string const&>().clone()));
+
+// The secret operations (Task 6): a secret result in place is noexcept, a heap one is not.
+static_assert(noexcept(codecs::encode(test::letters, std::declval<webcpp::secure::secret<32>>())));
+static_assert(noexcept(codecs::encode(test::letters, std::array<std::uint8_t, 32>{},
+                                      tokens::secret)));
+static_assert(noexcept(codecs::encode(test::letters, std::array<std::uint8_t, 32>{},
+                                      tokens::secret(std::pmr::polymorphic_allocator<char>{}))));
+static_assert(noexcept(codecs::decode<webcpp::secure::secret<32>>(test::letters, "ab")));
+static_assert(noexcept(codecs::decode<codecs::secret_bytes<32>>(test::letters, "ab")));
+static_assert(noexcept(codecs::decode(test::letters, codecs::text<64>{}, tokens::secret)));
+static_assert(noexcept(codecs::encode(test::letters, std::declval<webcpp::secure::secret<32>>(),
+                                      std::span<char>{})));
+static_assert(noexcept(codecs::encoded_size(test::letters,
+                                            std::declval<webcpp::secure::secret<32>>())));
+static_assert(!noexcept(codecs::encode(test::letters, std::vector<std::uint8_t>{},
+                                       tokens::secret)));
+static_assert(!noexcept(codecs::decode(test::letters, std::string_view{}, tokens::secret)));
+static_assert(!noexcept(codecs::decode<codecs::secret_byte_vector>(test::letters, "ab")));
+static_assert(!noexcept(codecs::decode<codecs::pmr::secret_string>(
+    test::letters, "ab", std::pmr::polymorphic_allocator<char>{})));
+// The heap secret types' swap, as the standard containers': noexcept when the allocator
+// propagates on swap or is always equal.
+static_assert(
+    noexcept(std::declval<codecs::secret_string&>().swap(std::declval<codecs::secret_string&>())));
+static_assert(!noexcept(std::declval<codecs::pmr::secret_byte_vector&>().swap(
+    std::declval<codecs::pmr::secret_byte_vector&>())));
 
 // append_to of a vector is for decode, and a vector token is no text token.
 static_assert(!codecs::detail::text_token<

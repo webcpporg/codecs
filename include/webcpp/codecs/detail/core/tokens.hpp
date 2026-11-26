@@ -117,6 +117,40 @@ struct return_string_t {
 inline constexpr return_string_t<> return_string{};
 
 /**
+ The tag that makes the operation secret (D10) and gives D9's secret result: `secret_text<N>` from
+ `encode` (`secret_bytes<N>` for a value codec of bytes) and `secret_bytes<N>` from `decode` when
+ the bound is known at compile time, ignoring the allocator, and otherwise
+ `basic_secret_string<A>` (`basic_secret_byte_vector<A>` for bytes), `A` the allocator rebound to
+ the element; also callable with an allocator that it keeps (B40).
+
+ @tparam Allocator The allocator of a heap result, `std::allocator<char>` for the object `secret`.
+*/
+template <class Allocator = std::allocator<char>>
+struct secret_t {
+    /** The operation is secret (D8). */
+    static constexpr bool secret = true;
+
+    /** The allocator a heap result is constructed with, rebound to its element. */
+    Allocator allocator;
+
+    /**
+     A tag that gives a heap result over `other`, which is used through `std::allocator_traits`.
+
+     @tparam Other The type of the allocator.
+     @param other The allocator.
+     @return The tag.
+    */
+    template <class Other>
+        requires requires { typename std::allocator_traits<Other>::value_type; }
+    [[nodiscard]] constexpr secret_t<Other> operator()(Other const& other) const noexcept {
+        return secret_t<Other>{other};
+    }
+};
+
+/** The tag `secret`: a secret result, or with an allocator `secret(allocator)`. */
+inline constexpr secret_t<> secret{};
+
+/**
  The tag that gives `N` elements in place: `text<N>` from `encode`, `bytes<N>` from `decode`.
 
  A value codec of bytes encodes into `bytes<N>`. A result that does not fit is
@@ -260,9 +294,18 @@ inline constexpr bool is_fixed_tag = false;
 template <std::size_t N>
 inline constexpr bool is_fixed_tag<tokens::fixed<N>> = true;
 
+/** Whether `T` is a `tokens::secret_t`. */
+template <class T>
+inline constexpr bool is_secret_tag = false;
+
+/** A `tokens::secret_t`. */
+template <class Allocator>
+inline constexpr bool is_secret_tag<tokens::secret_t<Allocator>> = true;
+
 /** A tag of `codecs::tokens` that is no token of itself: the core makes the token of it. */
 template <class T>
-concept token_tag = std::same_as<T, tokens::automatic> || is_return_string<T> || is_fixed_tag<T>;
+concept token_tag = std::same_as<T, tokens::automatic> || is_return_string<T> || is_fixed_tag<T> ||
+                    is_secret_tag<T>;
 
 /** What `encode` and `decode` take as a token: a tag, or an object of the token contract. */
 template <class T>

@@ -17,6 +17,7 @@
 #include "support/saturating.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/secure/secret.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 
@@ -367,6 +368,28 @@ void check_secret_results() {
     BOOST_TEST(verdict);
 }
 
+/** The fixed secret operations (Task 6) allocate nothing: the secret results in place, secure's
+ secret as a decode's target, tokens::secret of a static bound. */
+void check_secret_operations() {
+    webcpp::secure::secret<2> const key;
+    std::array<std::uint8_t, 2> const input{0x01, 0xff};
+    bool volatile verdict = false;
+    expect_no_allocation("the fixed secret operations", [&] {
+        auto const encoded = codecs::encode(test::letters, key);
+        auto const through_token = codecs::encode(test::letters, input, codecs::tokens::secret);
+        auto const decoded = codecs::decode<webcpp::secure::secret<2>>(test::letters, "abpp");
+        auto const into_bytes = codecs::decode<codecs::secret_bytes<2>>(test::letters, "abpp");
+        auto const fixed_back =
+            codecs::decode(test::letters, codecs::text<4>{}, codecs::tokens::secret);
+        std::array<char, 4> buffer{};
+        auto const buffered = codecs::encode(test::letters, key, std::span{buffer});
+        verdict = encoded.has_value() && through_token.has_value() && decoded.has_value() &&
+                  into_bytes.has_value() && fixed_back.has_value() && buffered.has_value() &&
+                  codecs::encoded_size(test::letters, key) == 4;
+    });
+    BOOST_TEST(verdict);
+}
+
 /** The default and typed forms refuse an input whose bound saturates (Review Focus 2) before they
  allocate anything: the heap results are never built. */
 void check_saturating_refusals() {
@@ -413,6 +436,7 @@ int main() {
     check_fixed_results();
     check_fixed_tokens();
     check_secret_results();
+    check_secret_operations();
     check_saturating_refusals();
     return boost::report_errors();
 }

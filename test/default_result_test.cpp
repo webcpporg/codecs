@@ -50,7 +50,8 @@ static_assert(returns<codecs::result<codecs::text<64>>,
                                               std::declval<std::span<std::uint8_t const, 32>>()))>);
 static_assert(returns<codecs::result<codecs::text<64>>,
                       decltype(codecs::encode(test::letters, std::declval<byte_c_array_32&>()))>);
-static_assert(returns<codecs::result<codecs::text<64>>,
+// secure's secret is secret (D10): the same bound, in D9's secret column.
+static_assert(returns<codecs::result<codecs::secret_text<64>>,
                       decltype(codecs::encode(test::letters,
                                               std::declval<webcpp::secure::secret<32> const&>()))>);
 static_assert(

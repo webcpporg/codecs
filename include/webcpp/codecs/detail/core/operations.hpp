@@ -7,7 +7,9 @@
 /**
  The operations of webcpp::codecs that return their result: `encode` and `decode` with the default
  result, the typed `decode` into the type the caller names, and the buffer forms of `encode` for a
- value codec.
+ value codec. A secret operation (D10) holds secure's timing guard in the function that runs it,
+ returns D9's secret column, runs the format's secret arithmetic where it has one (R7) and wipes
+ every temporary of the core.
 */
 #ifndef WEBCPP_CODECS_DETAIL_CORE_OPERATIONS_HPP
 #define WEBCPP_CODECS_DETAIL_CORE_OPERATIONS_HPP
@@ -17,14 +19,18 @@
 #include <webcpp/codecs/detail/core/contract.hpp>
 #include <webcpp/codecs/detail/core/error.hpp>
 #include <webcpp/codecs/detail/core/results.hpp>
+#include <webcpp/codecs/detail/core/secrecy.hpp>
+#include <webcpp/codecs/detail/core/secret_types.hpp>
 #include <webcpp/codecs/detail/core/sizes.hpp>
 #include <webcpp/codecs/detail/core/tokens.hpp>
+#include <webcpp/secure/timing_guard.hpp>
 
 #include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -36,9 +42,20 @@ namespace webcpp::codecs {
 
 namespace detail {
 
-/** Whether `T` is `text<N>` or `bytes<N>`: a result that holds its elements in place. */
+/**
+ Whether `T` holds its elements in place: `text<N>`, `bytes<N>`, `secret_text<N>` or
+ `secret_bytes<N>`.
+*/
 template <class T>
 inline constexpr bool is_fixed_result = fixed_result_type<T>::value;
+
+/** A `secret_text<N>`. */
+template <std::size_t N>
+inline constexpr bool is_fixed_result<secret_text<N>> = true;
+
+/** A `secret_bytes<N>`. */
+template <std::size_t N>
+inline constexpr bool is_fixed_result<secret_bytes<N>> = true;
 
 /** Whether `Codec`, a value codec, states `max_encoded_size`: its result is a fixed one. */
 template <class Codec>
@@ -46,68 +63,251 @@ concept has_encoded_bound = requires {
     { Codec::max_encoded_size } -> std::convertible_to<std::size_t>;
 };
 
+/** Whether `Input` is a value that a value codec of `F` encodes into bytes. */
+template <class Input, class F>
+constexpr bool encodes_to_bytes() noexcept {
+    if constexpr (value_encodable<Input, F>) {
+        return value_codec<F, std::remove_cvref_t<Input>>::output == output_kind::bytes;
+    } else {
+        return false;
+    }
+}
+
 /**
- The type `encode` returns, without a token, for `Input` in `F` (D9): `text<M>` or `bytes<M>`
- when the size is known at compile time, `std::string` or `std::vector<std::uint8_t>` otherwise.
- A pair that is not `encodable` gets `std::string`, which its refusal never returns.
+ The bound on the encoding of `Input` in `F` when it is known at compile time (D9): the value
+ codec's `max_encoded_size`, or the format's bound for an input of a static size; else
+ `std::dynamic_extent`, also for a bound that saturates, which is no size to hold in place (the
+ run-time path refuses such an input).
 */
 template <class F, class Input>
-constexpr auto default_encode_type() noexcept {
+constexpr std::size_t static_encoded_bound() noexcept {
     if constexpr (value_encodable<Input, F>) {
         using value_type = value_codec<F, std::remove_cvref_t<Input>>;
-        constexpr bool writes_bytes = value_type::output == output_kind::bytes;
         if constexpr (has_encoded_bound<value_type>) {
-            constexpr std::size_t bound = value_type::max_encoded_size;
-            if constexpr (writes_bytes) {
-                return std::type_identity<bytes<bound>>{};
-            } else {
-                return std::type_identity<text<bound>>{};
-            }
-        } else if constexpr (writes_bytes) {
-            return std::type_identity<std::vector<std::uint8_t>>{};
+            return value_type::max_encoded_size;
         } else {
-            return std::type_identity<std::string>{};
+            return std::dynamic_extent;
         }
     } else if constexpr (byte_input<Input> && has_codec<F> &&
                          static_input_size_v<Input> != std::dynamic_extent) {
         constexpr std::size_t bound = codec<F>::max_encoded_size(static_input_size_v<Input>);
-        // A bound that saturates is no size to hold in place: the run-time path refuses the input.
         if constexpr (bound != std::numeric_limits<std::size_t>::max()) {
-            return std::type_identity<text<bound>>{};
+            return bound;
         } else {
-            return std::type_identity<std::string>{};
+            return std::dynamic_extent;
         }
     } else {
-        return std::type_identity<std::string>{};
+        return std::dynamic_extent;
     }
 }
 
-/** The type `encode` returns for `Input` in `F`, without a token. */
+/**
+ The bound on the bytes of the text `Text` in `F` when the text's size is known at compile time
+ (`text<N>`, a `std::array<char, N>`), else `std::dynamic_extent`, also for a bound that saturates.
+*/
+template <class F, class Text>
+constexpr std::size_t static_decoded_bound() noexcept {
+    if constexpr (has_codec<F> && static_input_size_v<Text> != std::dynamic_extent) {
+        constexpr std::size_t bound = codec<F>::max_decoded_size(static_input_size_v<Text>);
+        if constexpr (bound != std::numeric_limits<std::size_t>::max()) {
+            return bound;
+        } else {
+            return std::dynamic_extent;
+        }
+    } else {
+        return std::dynamic_extent;
+    }
+}
+
+/**
+ The result of D9's table: in place when `Bound` is known (`text<Bound>` or `bytes<Bound>`, or
+ `secret_text<Bound>` or `secret_bytes<Bound>` when `Secret`), else on the heap with `Allocator`
+ rebound to the element (`std::basic_string` or `std::vector<std::uint8_t>`, or
+ `basic_secret_string` or `basic_secret_byte_vector` when `Secret`).
+
+ @tparam Bytes Whether the result holds bytes rather than characters.
+ @tparam Secret Whether the operation is secret.
+ @tparam Bound The most elements, or `std::dynamic_extent` when not known at compile time.
+ @tparam Allocator The allocator of a heap result, rebound to its element.
+*/
+template <bool Bytes, bool Secret, std::size_t Bound, class Allocator>
+constexpr auto table_result_type() noexcept {
+    if constexpr (Bound != std::dynamic_extent) {
+        if constexpr (Secret && Bytes) {
+            return std::type_identity<secret_bytes<Bound>>{};
+        } else if constexpr (Secret) {
+            return std::type_identity<secret_text<Bound>>{};
+        } else if constexpr (Bytes) {
+            return std::type_identity<bytes<Bound>>{};
+        } else {
+            return std::type_identity<text<Bound>>{};
+        }
+    } else {
+        using element_type = std::conditional_t<Bytes, std::uint8_t, char>;
+        using element_allocator =
+            std::allocator_traits<Allocator>::template rebind_alloc<element_type>;
+        if constexpr (Secret && Bytes) {
+            return std::type_identity<basic_secret_byte_vector<element_allocator>>{};
+        } else if constexpr (Secret) {
+            return std::type_identity<basic_secret_string<element_allocator>>{};
+        } else if constexpr (Bytes) {
+            return std::type_identity<std::vector<std::uint8_t, element_allocator>>{};
+        } else {
+            return std::type_identity<
+                std::basic_string<char, std::char_traits<char>, element_allocator>>{};
+        }
+    }
+}
+
+/** The result of D9's table, as `table_result_type` gives it. */
+template <bool Bytes, bool Secret, std::size_t Bound, class Allocator>
+using table_result = decltype(table_result_type<Bytes, Secret, Bound, Allocator>())::type;
+
+/**
+ The type `encode` returns, without a token, for `Input` in `F` (D9): `text<M>` or `bytes<M>`
+ when the size is known at compile time, `std::string` or `std::vector<std::uint8_t>` otherwise,
+ and their secret column when the operation is secret. A pair that is not `encodable` gets
+ `std::string` (or `secret_string`), which its refusal never returns.
+*/
 template <class F, class Input>
-using default_encode_result = decltype(default_encode_type<F, Input>())::type;
+using default_encode_result =
+    table_result<encodes_to_bytes<Input, F>(), secret_operation_v<F, Input, void>,
+                 static_encoded_bound<F, Input>(), std::allocator<char>>;
 
 /**
  The type `decode` returns, without a token, for the text `Text` in `F` (D9): `bytes<M>` when the
- text's size is known at compile time, `std::vector<std::uint8_t>` otherwise.
+ text's size is known at compile time, `std::vector<std::uint8_t>` otherwise; a decode is secret
+ through its token or its requested type alone.
 */
 template <class F, class Text>
-constexpr auto default_decode_type() noexcept {
-    if constexpr (has_codec<F> && static_input_size_v<Text> != std::dynamic_extent) {
-        constexpr std::size_t bound = codec<F>::max_decoded_size(static_input_size_v<Text>);
-        // A bound that saturates is no size to hold in place: the run-time path refuses the text.
-        if constexpr (bound != std::numeric_limits<std::size_t>::max()) {
-            return std::type_identity<bytes<bound>>{};
-        } else {
-            return std::type_identity<std::vector<std::uint8_t>>{};
-        }
+using default_decode_result =
+    table_result<true, false, static_decoded_bound<F, Text>(), std::allocator<std::uint8_t>>;
+
+/**
+ The type an encode of `Input` in `F` into the tag `tokens::secret_t<Allocator>` returns: D9's
+ secret column, in place when the bound is static (the allocator ignored), else on the heap of the
+ tag's allocator.
+*/
+template <class F, class Input, class Allocator>
+using secret_encode_result =
+    table_result<encodes_to_bytes<Input, F>(), true, static_encoded_bound<F, Input>(), Allocator>;
+
+/**
+ The type a decode of `Text` in `F` into the tag `tokens::secret_t<Allocator>` returns:
+ `secret_bytes<M>` when the text's size is static, else `basic_secret_byte_vector` of the tag's
+ allocator.
+*/
+template <class F, class Text, class Allocator>
+using secret_decode_result = table_result<true, true, static_decoded_bound<F, Text>(), Allocator>;
+
+/** Whether `T` is a string or a vector of bytes, public or secret: a result that takes an
+ * allocator. */
+template <class T>
+struct heap_result_type : std::false_type {};
+
+/** A string of `char`, whatever its traits and allocator. */
+template <class Traits, class Allocator>
+struct heap_result_type<std::basic_string<char, Traits, Allocator>> : std::true_type {};
+
+/** A vector of `std::uint8_t`, whatever its allocator. */
+template <class Allocator>
+struct heap_result_type<std::vector<std::uint8_t, Allocator>> : std::true_type {};
+
+/** A secret string on the heap, whatever its allocator. */
+template <class Allocator>
+struct heap_result_type<basic_secret_string<Allocator>> : std::true_type {};
+
+/** Secret bytes on the heap, whatever their allocator. */
+template <class Allocator>
+struct heap_result_type<basic_secret_byte_vector<Allocator>> : std::true_type {};
+
+/** A byte result that lives on the heap, made with the caller's allocator or a default one. */
+template <class T>
+concept heap_result = heap_result_type<T>::value;
+
+/** The `Target` an operation fills, made with the caller's allocator when there is one. */
+template <class Target, class... Allocators>
+[[nodiscard]] Target make_target(Allocators const&... allocator_values) {
+    if constexpr (sizeof...(Allocators) == 0) {
+        return Target{};
     } else {
-        return std::type_identity<std::vector<std::uint8_t>>{};
+        return Target(allocator_values...);
     }
 }
 
-/** The type `decode` returns for the text `Text` in `F`, without a token. */
-template <class F, class Text>
-using default_decode_result = decltype(default_decode_type<F, Text>())::type;
+/**
+ Sizes `heap_value`, a heap result, to `element_count` elements for the conversion to write (a
+ secret one by `resize_for_overwrite`, which wipes what it cuts), and returns them.
+*/
+template <class Heap>
+[[nodiscard]] auto heap_elements(Heap& heap_value, std::size_t element_count) {
+    if constexpr (requires { heap_value.resize_for_overwrite(element_count); }) {
+        heap_value.resize_for_overwrite(element_count);
+    } else {
+        heap_value.resize(element_count);
+    }
+    return std::span{heap_value.data(), element_count};
+}
+
+/**
+ Encodes into a `Result`, which `encode` picked for the pair (D9): the exact size is asked, the
+ `Result` made to hold it (with the caller's allocator when there is one), and the format's own
+ `encode` writes into it; its secret arithmetic when `Secret` and it has one (R7).
+
+ @tparam Result `text<M>`, `bytes<M>`, `secret_text<M>`, `secret_bytes<M>`, or a heap result.
+ @tparam Secret Whether the operation is secret.
+ @tparam Allocators None, or the allocator a heap `Result` is made with.
+*/
+template <class Result, bool Secret, class F, class Input, class... Allocators>
+[[nodiscard]] result<Result> encode_as(
+    F const& format_value, Input const& input_value,
+    Allocators const&... allocator_values) noexcept(is_fixed_result<Result>) {
+    std::span<std::uint8_t const> const input_view = [&] {
+        if constexpr (value_encodable<Input, F>) {
+            return std::span<std::uint8_t const>{};
+        } else {
+            return input_bytes(input_value);
+        }
+    }();
+    std::size_t output_size = 0;
+    if constexpr (value_encodable<Input, F>) {
+        output_size = value_codec<F, Input>::encoded_size(format_value, input_value);
+    } else {
+        if (auto const size_fault = input_size_fault(format_value, input_view.size())) {
+            return *size_fault;
+        }
+        output_size = codec_encoded_size<Secret>(format_value, input_view);
+    }
+    if constexpr (is_fixed_result<Result>) {
+        if (output_size > Result::capacity()) {
+            return error::output_too_small;
+        }
+    }
+    auto output_value = make_target<Result>(allocator_values...);
+    auto const output_span = [&] {
+        if constexpr (is_fixed_result<Result>) {
+            return fixed_access::writable(output_value).first(output_size);
+        } else {
+            return heap_elements(output_value, output_size);
+        }
+    };
+    result<std::size_t> written_size = std::size_t{0};
+    if constexpr (value_encodable<Input, F>) {
+        written_size = value_codec<F, Input>::encode(format_value, input_value, output_span());
+    } else {
+        written_size = codec_encode<Secret>(format_value, input_view, output_span());
+    }
+    if (!written_size) {
+        return written_size.error();
+    }
+    // Read unchecked: the error was returned above.
+    if constexpr (is_fixed_result<Result>) {
+        fixed_access::resize(output_value, written_size.unsafe_value());
+    } else {
+        static_cast<void>(heap_elements(output_value, written_size.unsafe_value()));
+    }
+    return output_value;
+}
 
 /** Whether `T` is a `std::array` of `std::uint8_t`. */
 template <class T>
@@ -137,99 +337,31 @@ constexpr bool typed_decode_is_noexcept() noexcept {
     }
 }
 
-/**
- Encodes into a `Result`, which `encode` picked for the pair (D9): the exact size is asked, the
- `Result` made to hold it, and the format's own `encode` writes into it.
-
- @tparam Result `text<M>`, `bytes<M>`, `std::string` or `std::vector<std::uint8_t>`.
-*/
-template <class Result, class F, class Input>
-[[nodiscard]] result<Result> encode_as(F const& format_value,
-                                       Input const& input_value) noexcept(is_fixed_result<Result>) {
-    std::span<std::uint8_t const> const input_view = [&] {
-        if constexpr (value_encodable<Input, F>) {
-            return std::span<std::uint8_t const>{};
-        } else {
-            return input_bytes(input_value);
-        }
-    }();
-    std::size_t output_size = 0;
-    if constexpr (value_encodable<Input, F>) {
-        output_size = value_codec<F, Input>::encoded_size(format_value, input_value);
+/** The whole storage of `target_value`, a byte result that holds its bytes in place. */
+template <class Target>
+[[nodiscard]] std::span<std::uint8_t> fixed_storage(Target& target_value) noexcept {
+    if constexpr (is_fixed_result<Target>) {
+        return fixed_access::writable(target_value);
+    } else if constexpr (fixed_target<Target>) {
+        return fixed_byte_storage<Target>::writable(target_value);
     } else {
-        if (auto const size_fault = input_size_fault(format_value, input_view.size())) {
-            return *size_fault;
-        }
-        output_size = codec<F>::encoded_size(format_value, input_view);
-    }
-    Result output_value{};
-    auto const output_span = [&] {
-        if constexpr (is_fixed_result<Result>) {
-            return fixed_access::writable(output_value).first(output_size);
-        } else {
-            output_value.resize(output_size);
-            return std::span{output_value};
-        }
-    };
-    if constexpr (is_fixed_result<Result>) {
-        if (output_size > Result::capacity()) {
-            return error::output_too_small;
-        }
-    }
-    result<std::size_t> written_size = std::size_t{0};
-    if constexpr (value_encodable<Input, F>) {
-        written_size = value_codec<F, Input>::encode(format_value, input_value, output_span());
-    } else {
-        written_size = codec<F>::encode(format_value, input_view, output_span());
-    }
-    if (!written_size) {
-        return written_size.error();
-    }
-    // Read unchecked: the error was returned above.
-    if constexpr (is_fixed_result<Result>) {
-        fixed_access::resize(output_value, written_size.unsafe_value());
-    } else {
-        output_value.resize(written_size.unsafe_value());
-    }
-    return output_value;
-}
-
-/** Whether `T` is a string or a vector of bytes, a result that takes an allocator. */
-template <class T>
-struct heap_result_type : std::false_type {};
-
-/** A string of `char`, whatever its traits and allocator. */
-template <class Traits, class Allocator>
-struct heap_result_type<std::basic_string<char, Traits, Allocator>> : std::true_type {};
-
-/** A vector of `std::uint8_t`, whatever its allocator. */
-template <class Allocator>
-struct heap_result_type<std::vector<std::uint8_t, Allocator>> : std::true_type {};
-
-/** A byte result that lives on the heap, made with the caller's allocator or a default one. */
-template <class T>
-concept heap_result = heap_result_type<T>::value;
-
-/** The `Target` a decode fills, made with the caller's allocator when there is one. */
-template <class Target, class... Allocators>
-[[nodiscard]] Target make_target(Allocators const&... allocator_values) {
-    if constexpr (sizeof...(Allocators) == 0) {
-        return Target{};
-    } else {
-        return Target(allocator_values...);
+        return std::span<std::uint8_t>{target_value};
     }
 }
 
 /**
  Decodes the text into a `Target` that holds the bytes: the exact size is asked, the `Target`
  made to hold it (or refused as too small, or of the wrong length), and the format's own `decode`
- writes into it.
+ writes into it; its secret arithmetic when `Secret` and it has one (R7). In a secret operation a
+ `Target` in place is the core's temporary until it is moved into the result: a scope guard wipes
+ it then, also when the decode fails.
 
- @tparam Target `bytes<N>` (up to `N` bytes), `std::array<std::uint8_t, N>` or a `fixed_target`
- (exactly its size), `std::string` or `std::vector<std::uint8_t>`.
+ @tparam Target `bytes<N>` or `secret_bytes<N>` (up to `N` bytes), `std::array<std::uint8_t, N>`
+ or a `fixed_target` (exactly its size), or a heap result.
+ @tparam Secret Whether the operation is secret.
  @tparam Allocators None, or the allocator a heap `Target` is made with.
 */
-template <class Target, class F, class Text, class... Allocators>
+template <class Target, bool Secret, class F, class Text, class... Allocators>
 [[nodiscard]] result<Target> decode_as(
     F const& format_value, Text const& text_value,
     Allocators const&... allocator_values) noexcept(decode_is_fixed<Target>) {
@@ -237,12 +369,23 @@ template <class Target, class F, class Text, class... Allocators>
     if (auto const size_fault = text_size_fault(format_value, text_characters.size())) {
         return *size_fault;
     }
-    result<std::size_t> const decoded_count = codec<F>::decoded_size(format_value, text_characters);
+    result<std::size_t> const decoded_count =
+        codec_decoded_size<Secret>(format_value, text_characters);
     if (!decoded_count) {
         return decoded_count.error();
     }
+    // Read unchecked: the error was returned above.
     std::size_t const byte_count = decoded_count.unsafe_value();
     auto target_value = make_target<Target>(allocator_values...);
+    // A heap secret result wipes its own buffers; a public operation wipes nothing.
+    constexpr bool wipes_temporary = Secret && decode_is_fixed<Target>;
+    [[maybe_unused]] temporary_wipe<wipes_temporary, std::uint8_t> const target_wipe{[&] {
+        if constexpr (wipes_temporary) {
+            return fixed_storage(target_value);
+        } else {
+            return std::span<std::uint8_t>{};
+        }
+    }()};
     std::span<std::uint8_t> output_span;
     if constexpr (is_fixed_result<Target>) {
         if (byte_count > Target::capacity()) {
@@ -260,20 +403,20 @@ template <class Target, class F, class Text, class... Allocators>
         }
         output_span = std::span<std::uint8_t>{target_value};
     } else {
-        target_value.resize(byte_count);
+        auto const heap_span = heap_elements(target_value, byte_count);
         // A char is written through an unsigned char, which may alias any object.
-        output_span = std::span<std::uint8_t>{reinterpret_cast<std::uint8_t*>(target_value.data()),
-                                              byte_count};
+        output_span =
+            std::span<std::uint8_t>{reinterpret_cast<std::uint8_t*>(heap_span.data()), byte_count};
     }
     result<std::size_t> const written_count =
-        codec<F>::decode(format_value, text_characters, output_span);
+        codec_decode<Secret>(format_value, text_characters, output_span);
     if (!written_count) {
         return written_count.error();
     }
     if constexpr (is_fixed_result<Target>) {
         fixed_access::resize(target_value, written_count.unsafe_value());
     } else if constexpr (!fixed_target<Target> && !is_byte_array<Target>) {
-        target_value.resize(written_count.unsafe_value());
+        static_cast<void>(heap_elements(target_value, written_count.unsafe_value()));
     }
     return target_value;
 }
@@ -303,12 +446,13 @@ template <class Pointer>
 /**
  Encodes into `token_object`, a concrete token (B6): the checks of the input, then the token's
  `capacity` against the exact size, then one `prepare` with that size, the format's `encode` into
- what it returned, and one `result`. A token is untouched when a check fails. When the conversion
- itself fails after `prepare` (a value codec's own error), a token of codecs' that appends is put
- back as it was; an assigning token has lost its old content and a token of a program's own is
- left as `prepare` made it. A token of codecs' is cut to the count the format wrote.
+ what it returned (its secret arithmetic when `Secret` and it has one, R7), and one `result`. A
+ token is untouched when a check fails. When the conversion itself fails after `prepare` (a value
+ codec's own error), a token of codecs' that appends is put back as it was; an assigning token has
+ lost its old content and a token of a program's own is left as `prepare` made it. A token of
+ codecs' is cut to the count the format wrote.
 */
-template <class Token, class F, class Input>
+template <bool Secret, class Token, class F, class Input>
 [[nodiscard]] result<typename Token::result_type> encode_to(
     F const& format_value, Input const& input_value,
     Token& token_object) noexcept(token_is_noexcept<Token>) {
@@ -327,7 +471,7 @@ template <class Token, class F, class Input>
         if (auto const size_fault = input_size_fault(format_value, input_view.size())) {
             return *size_fault;
         }
-        output_size = codec<F>::encoded_size(format_value, input_view);
+        output_size = codec_encoded_size<Secret>(format_value, input_view);
     }
     if constexpr (has_token_capacity<Token>) {
         if (output_size > Token::capacity) {
@@ -348,7 +492,7 @@ template <class Token, class F, class Input>
         }
     } else {
         written_size =
-            codec<F>::encode(format_value, input_view, std::span<char>{prepared, output_size});
+            codec_encode<Secret>(format_value, input_view, std::span<char>{prepared, output_size});
     }
     if (!written_size) {
         if constexpr (abandonable_token<Token>) {
@@ -365,10 +509,10 @@ template <class Token, class F, class Input>
 /**
  Decodes into `token_object`, a concrete token (B6): the checks of the text, the whole text
  checked, then the token's `capacity` against the exact size, then one `prepare` with that size,
- the format's `decode` into what it returned, and one `result`. A token is untouched when a check
- fails.
+ the format's `decode` into what it returned (its secret arithmetic when `Secret` and it has one,
+ R7), and one `result`. A token is untouched when a check fails.
 */
-template <class Token, class F, class Text>
+template <bool Secret, class Token, class F, class Text>
 [[nodiscard]] result<typename Token::result_type> decode_to(
     F const& format_value, Text const& text_value,
     Token& token_object) noexcept(token_is_noexcept<Token>) {
@@ -376,7 +520,8 @@ template <class Token, class F, class Text>
     if (auto const size_fault = text_size_fault(format_value, text_characters.size())) {
         return *size_fault;
     }
-    result<std::size_t> const decoded_count = codec<F>::decoded_size(format_value, text_characters);
+    result<std::size_t> const decoded_count =
+        codec_decoded_size<Secret>(format_value, text_characters);
     if (!decoded_count) {
         return decoded_count.error();
     }
@@ -389,8 +534,8 @@ template <class Token, class F, class Text>
     }
     auto* const prepared = token_object.prepare(byte_count);
     result<std::size_t> const written_count =
-        codec<F>::decode(format_value, text_characters,
-                         std::span<std::uint8_t>{as_byte_pointer(prepared), byte_count});
+        codec_decode<Secret>(format_value, text_characters,
+                             std::span<std::uint8_t>{as_byte_pointer(prepared), byte_count});
     if (!written_count) {
         if constexpr (abandonable_token<Token>) {
             token_object.abandon();
@@ -403,21 +548,39 @@ template <class Token, class F, class Text>
     return token_object.result();
 }
 
-/** Whether `Input` is a value that a value codec of `F` encodes into bytes. */
-template <class Input, class F>
-constexpr bool encodes_to_bytes() noexcept {
-    if constexpr (value_encodable<Input, F>) {
-        return value_codec<F, std::remove_cvref_t<Input>>::output == output_kind::bytes;
-    } else {
-        return false;
+/**
+ Encodes into `token`, as it was passed, a token or a tag of `codecs::tokens` the core turns into
+ one (B6), under the guard of the public function that calls it.
+*/
+template <bool Secret, class F, class Input, class Token>
+[[nodiscard]] auto encode_into(F const& format_value, Input const& input_value, Token& token) {
+    auto&& concrete_token = detail::concrete_token<encodes_to_bytes<Input, F>()>(token);
+    return encode_to<Secret>(format_value, input_value, concrete_token);
+}
+
+/**
+ Encodes `input_value`, a value of a value codec, into the caller's buffer: the exact size checked
+ against the buffer's, then the value codec's `encode` into the first elements.
+*/
+template <class F, class Input, class Element>
+[[nodiscard]] result<std::size_t> encode_value_into_buffer(
+    F const& format_value, Input const& input_value, std::span<Element> output_buffer) noexcept {
+    std::size_t const output_size = value_codec<F, Input>::encoded_size(format_value, input_value);
+    if (output_buffer.size() < output_size) {
+        return error::output_too_small;
     }
+    return value_codec<F, Input>::encode(format_value, input_value,
+                                         output_buffer.first(output_size));
 }
 
 /** Whether an encode of `Input` in `F` into `Token`, as it was passed, cannot throw. */
 template <class F, class Input, class Token>
 constexpr bool encode_token_is_noexcept() noexcept {
-    if constexpr (std::same_as<std::remove_cvref_t<Token>, tokens::automatic>) {
+    using tag_type = std::remove_cvref_t<Token>;
+    if constexpr (std::same_as<tag_type, tokens::automatic>) {
         return is_fixed_result<default_encode_result<F, Input>>;
+    } else if constexpr (is_secret_tag<tag_type>) {
+        return is_fixed_result<secret_encode_result<F, Input, decltype(tag_type::allocator)>>;
     } else {
         return token_is_noexcept<concrete_token_t<encodes_to_bytes<Input, F>(), Token>>;
     }
@@ -426,8 +589,11 @@ constexpr bool encode_token_is_noexcept() noexcept {
 /** Whether a decode in `F` into `Token`, as it was passed, cannot throw. */
 template <class F, class Text, class Token>
 constexpr bool decode_token_is_noexcept() noexcept {
-    if constexpr (std::same_as<std::remove_cvref_t<Token>, tokens::automatic>) {
+    using tag_type = std::remove_cvref_t<Token>;
+    if constexpr (std::same_as<tag_type, tokens::automatic>) {
         return is_fixed_result<default_decode_result<F, Text>>;
+    } else if constexpr (is_secret_tag<tag_type>) {
+        return is_fixed_result<secret_decode_result<F, Text, decltype(tag_type::allocator)>>;
     } else {
         return token_is_noexcept<concrete_token_t<true, Token>>;
     }
@@ -441,7 +607,12 @@ constexpr bool decode_token_is_noexcept() noexcept {
  time or the value codec states `max_encoded_size`, `M` being the format's bound, and
  `std::string` (or `std::vector<std::uint8_t>`) otherwise.
 
- It is `noexcept` exactly when the result is a `text` or a `bytes`, which allocate nothing. An
+ A secret operation (D10: the input's `is_secret_v`, or the value codec's `secret`) gives the
+ secret column instead, `secret_text<M>` (or `secret_bytes<M>`) and `secret_string` (or
+ `secret_byte_vector`), holds secure's timing guard for its duration and runs the format's secret
+ arithmetic where it has one.
+
+ It is `noexcept` exactly when the result is held in place, which allocates nothing. An
  input whose encoding does not fit in `std::size_t` is @ref error::input_too_long, before it is
  read. A value codec of `F` and `Input` is used when it encodes, else `codec<F>`. A pair that is
  not @ref encodable stops the build with a message that the format does not convert this type.
@@ -455,12 +626,15 @@ constexpr bool decode_token_is_noexcept() noexcept {
 template <format F, class Input>
 [[nodiscard]] auto encode(F const& format_value, Input const& input_value) noexcept(
     detail::is_fixed_result<detail::default_encode_result<F, Input>>) {
-    if constexpr (encodable<Input, F>) {
-        return detail::encode_as<detail::default_encode_result<F, Input>>(format_value,
-                                                                          input_value);
-    } else {
+    using result_type = detail::default_encode_result<F, Input>;
+    if constexpr (!encodable<Input, F>) {
         detail::refuse<Input, F>();
         return result<std::string>{std::string{}};
+    } else if constexpr (detail::secret_operation_v<F, Input, void>) {
+        secure::timing_guard const timing_scope{true};
+        return detail::encode_as<result_type, true>(format_value, input_value);
+    } else {
+        return detail::encode_as<result_type, false>(format_value, input_value);
     }
 }
 
@@ -471,7 +645,8 @@ template <format F, class Input>
  The checks come first, and on every error nothing is written: an `output_buffer` shorter than
  the exact size is @ref error::output_too_small. The bytes are then written at the start of
  `output_buffer`, whose other bytes are unchanged. The errors the value codec returns reach the
- caller unchanged.
+ caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds secure's
+ timing guard while the value codec runs.
 
  @tparam F The format's type.
  @tparam Input The value's type, one `value_codec<F, Input>` encodes into bytes.
@@ -485,12 +660,12 @@ template <format F, class Input>
              value_codec<F, Input>::output == output_kind::bytes)
 [[nodiscard]] result<std::size_t> encode(F const& format_value, Input const& input_value,
                                          std::span<std::uint8_t> output_buffer) noexcept {
-    std::size_t const bytes_size = value_codec<F, Input>::encoded_size(format_value, input_value);
-    if (output_buffer.size() < bytes_size) {
-        return error::output_too_small;
+    if constexpr (detail::secret_operation_v<F, Input, void>) {
+        secure::timing_guard const timing_scope{true};
+        return detail::encode_value_into_buffer(format_value, input_value, output_buffer);
+    } else {
+        return detail::encode_value_into_buffer(format_value, input_value, output_buffer);
     }
-    return value_codec<F, Input>::encode(format_value, input_value,
-                                         output_buffer.first(bytes_size));
 }
 
 /**
@@ -500,7 +675,8 @@ template <format F, class Input>
  The checks come first, and on every error nothing is written: an `output_buffer` shorter than
  the exact size is @ref error::output_too_small. The text is then written at the start of
  `output_buffer`, whose other characters are unchanged. The errors the value codec returns reach
- the caller unchanged.
+ the caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds
+ secure's timing guard while the value codec runs.
 
  @tparam F The format's type.
  @tparam Input The value's type, one `value_codec<F, Input>` encodes into text.
@@ -514,11 +690,12 @@ template <format F, class Input>
              value_codec<F, Input>::output == output_kind::text)
 [[nodiscard]] result<std::size_t> encode(F const& format_value, Input const& input_value,
                                          std::span<char> output_buffer) noexcept {
-    std::size_t const text_size = value_codec<F, Input>::encoded_size(format_value, input_value);
-    if (output_buffer.size() < text_size) {
-        return error::output_too_small;
+    if constexpr (detail::secret_operation_v<F, Input, void>) {
+        secure::timing_guard const timing_scope{true};
+        return detail::encode_value_into_buffer(format_value, input_value, output_buffer);
+    } else {
+        return detail::encode_value_into_buffer(format_value, input_value, output_buffer);
     }
-    return value_codec<F, Input>::encode(format_value, input_value, output_buffer.first(text_size));
 }
 
 /**
@@ -543,7 +720,8 @@ template <format F, detail::text_input Text>
 [[nodiscard]] auto decode(F const& format_value, Text const& text_value) noexcept(
     detail::is_fixed_result<detail::default_decode_result<F, Text>>) {
     if constexpr (detail::has_codec<F>) {
-        return detail::decode_as<detail::default_decode_result<F, Text>>(format_value, text_value);
+        return detail::decode_as<detail::default_decode_result<F, Text>, false>(format_value,
+                                                                                text_value);
     } else {
         detail::refuse<detail::decoded_bytes, F>();
         return result<std::vector<std::uint8_t>>{std::vector<std::uint8_t>{}};
@@ -557,19 +735,24 @@ template <format F, detail::text_input Text>
  `token` is one of the tags of `codecs::tokens` (`automatic`, which is the default result of the
  form without a token; `return_string` and `return_string(allocator)`, a string; `append_to` and
  `assign_to` of a string, which return the string by reference; `fixed<N>`, a `text<N>`, or a
- `bytes<N>` for a value codec of bytes) or an object of the token contract of Boost.URL's string
- tokens, used as given. The result is `result<typename Token::result_type>`. The order is that of
- the buffer form's: every check of the input (an input whose encoding does not fit in
- `std::size_t` is @ref error::input_too_long), then the token's `capacity` against the exact size
+ `bytes<N>` for a value codec of bytes; `secret` and `secret(allocator)`, D9's secret column, in
+ place when the bound is known at compile time and on the heap of the allocator otherwise) or an
+ object of the token contract of Boost.URL's string tokens, used as given. The result is
+ `result<typename Token::result_type>`. The order is that of the buffer form's: every check of the
+ input (an input whose encoding does not fit in `std::size_t` is @ref error::input_too_long), then
+ the token's `capacity` against the exact size
  (@ref error::output_too_small), then one `prepare` with the exact size, the conversion, one
  `result`. A token is untouched when a check fails (an error of a value codec's own, found after
  `prepare`, puts an `append_to` token back as it was; an `assign_to` token and a token of a
  program's own are left as `prepare` made them). A token of codecs' holds what the format wrote. The
  forms that allocate are not `noexcept` (an allocator's exception propagates, owner decision 24);
- `fixed<N>` is. A pair that is not
- @ref encodable stops the build with a message that the format does not convert this type, and a
- token that does not take the pair's encoding (`append_to` of a vector, which is for decode)
- with one that names the token's type.
+ `fixed<N>` is, and `secret` when its result is in place. The operation is secret (D10) when the
+ input's `is_secret_v`, the value codec's `secret` or the token's `secret` says so: it then holds
+ secure's timing guard and runs the format's secret arithmetic where it has one, and the result is
+ the token's (a secret input into `return_string` gives a `std::string`, as the caller asked). A
+ pair that is not @ref encodable stops the build with a message that the format does not convert
+ this type, and a token that does not take the pair's encoding (`append_to` of a vector, which is
+ for decode) with one that names the token's type.
 
  @tparam F The format's type.
  @tparam Input The input's type: a byte input, or a value of a value codec.
@@ -583,22 +766,34 @@ template <format F, class Input, class Token>
     requires detail::token_argument<Token>
 [[nodiscard]] auto encode(F const& format_value, Input const& input_value, Token&& token) noexcept(
     detail::encode_token_is_noexcept<F, Input, Token>()) {
-    if constexpr (std::same_as<std::remove_cvref_t<Token>, tokens::automatic>) {
+    using tag_type = std::remove_cvref_t<Token>;
+    if constexpr (std::same_as<tag_type, tokens::automatic>) {
         return encode(format_value, input_value);
-    } else if constexpr (encodable<Input, F>) {
-        constexpr bool to_bytes = detail::encodes_to_bytes<Input, F>();
-        using concrete_type = detail::concrete_token_t<to_bytes, Token>;
-        if constexpr (detail::value_encodable<Input, F> ? detail::byte_token<concrete_type>
-                                                        : detail::text_token<concrete_type>) {
-            auto&& concrete_token = detail::concrete_token<to_bytes>(token);
-            return detail::encode_to(format_value, input_value, concrete_token);
-        } else {
-            detail::refuse_token<std::remove_cvref_t<Token>, F>();
-            return result<std::string>{std::string{}};
-        }
-    } else {
+    } else if constexpr (!encodable<Input, F>) {
         detail::refuse<Input, F>();
         return result<std::string>{std::string{}};
+    } else if constexpr (detail::is_secret_tag<tag_type>) {
+        using result_type = detail::secret_encode_result<F, Input, decltype(tag_type::allocator)>;
+        secure::timing_guard const timing_scope{true};
+        if constexpr (detail::is_fixed_result<result_type>) {
+            return detail::encode_as<result_type, true>(format_value, input_value);
+        } else {
+            return detail::encode_as<result_type, true>(
+                format_value, input_value, typename result_type::allocator_type(token.allocator));
+        }
+    } else {
+        constexpr bool to_bytes = detail::encodes_to_bytes<Input, F>();
+        using concrete_type = detail::concrete_token_t<to_bytes, Token>;
+        if constexpr (!(detail::value_encodable<Input, F> ? detail::byte_token<concrete_type>
+                                                          : detail::text_token<concrete_type>)) {
+            detail::refuse_token<tag_type, F>();
+            return result<std::string>{std::string{}};
+        } else if constexpr (detail::secret_operation_v<F, Input, Token>) {
+            secure::timing_guard const timing_scope{true};
+            return detail::encode_into<true>(format_value, input_value, token);
+        } else {
+            return detail::encode_into<false>(format_value, input_value, token);
+        }
     }
 }
 
@@ -609,17 +804,20 @@ template <format F, class Input, class Token>
  `token` is one of the tags of `codecs::tokens` (`automatic`, the default result of the form
  without a token; `return_string` and `return_string(allocator)`, the bytes as a string;
  `append_to` and `assign_to` of a string or a vector of `std::uint8_t`, which return the container
- by reference; `fixed<N>`, a `bytes<N>`) or an object of the token contract (a byte token), used
- as given. The result is `result<typename Token::result_type>`. The order is that of the buffer
- form's: a text whose bytes do not fit in `std::size_t` is @ref error::input_too_long, the whole
- text is checked and its data error with the lowest value of @ref error returned, then the token's
- `capacity` against the exact size (@ref error::output_too_small), then one `prepare` with the
- exact size, the conversion, one `result`. A token is untouched when a check fails (a conversion
- that fails after `prepare` puts an `append_to` token back; see `encode`). The forms that allocate
- are not `noexcept`; `fixed<N>` is. A format with no `codec` specialization stops the
- build with a message that the format does not convert bytes (named
- `webcpp::codecs::detail::decoded_bytes`), and a token that is not a byte token with one that
- names the token's type.
+ by reference; `fixed<N>`, a `bytes<N>`; `secret` and `secret(allocator)`, `secret_bytes<M>` for a
+ text of a size known at compile time and `basic_secret_byte_vector` of the allocator otherwise)
+ or an object of the token contract (a byte token), used as given. The result is `result<typename
+ Token::result_type>`. The order is that of the buffer form's: a text whose bytes do not fit in
+ `std::size_t` is @ref error::input_too_long, the whole text is checked and its data error with the
+ lowest value of @ref error returned, then the token's `capacity` against the exact size (@ref
+ error::output_too_small), then one `prepare` with the exact size, the conversion, one `result`. A
+ token is untouched when a check fails (a conversion that fails after `prepare` puts an `append_to`
+ token back; see `encode`). The forms that allocate are not `noexcept`; `fixed<N>` is, and `secret`
+ when its result is in place. A decode is secret (D10) through its token alone (`secret`, or a token
+ whose `secret` is true): it then holds secure's timing guard and runs the format's secret
+ arithmetic where it has one. A format with no `codec` specialization stops the build with a message
+ that the format does not convert bytes (named `webcpp::codecs::detail::decoded_bytes`), and a token
+ that is not a byte token with one that names the token's type.
 
  @tparam F The format's type.
  @tparam Text The text's type: anything a `std::string_view` is made from, or a contiguous
@@ -634,17 +832,31 @@ template <format F, detail::text_input Text, class Token>
     requires detail::token_argument<Token>
 [[nodiscard]] auto decode(F const& format_value, Text const& text_value, Token&& token) noexcept(
     detail::decode_token_is_noexcept<F, Text, Token>()) {
+    using tag_type = std::remove_cvref_t<Token>;
     if constexpr (!detail::has_codec<F>) {
         detail::refuse<detail::decoded_bytes, F>();
         return result<std::vector<std::uint8_t>>{std::vector<std::uint8_t>{}};
-    } else if constexpr (std::same_as<std::remove_cvref_t<Token>, tokens::automatic>) {
+    } else if constexpr (std::same_as<tag_type, tokens::automatic>) {
         return decode(format_value, text_value);
-    } else if constexpr (detail::byte_token<detail::concrete_token_t<true, Token>>) {
-        auto&& concrete_token = detail::concrete_token<true>(token);
-        return detail::decode_to(format_value, text_value, concrete_token);
-    } else {
-        detail::refuse_token<std::remove_cvref_t<Token>, F>();
+    } else if constexpr (detail::is_secret_tag<tag_type>) {
+        using result_type = detail::secret_decode_result<F, Text, decltype(tag_type::allocator)>;
+        secure::timing_guard const timing_scope{true};
+        if constexpr (detail::is_fixed_result<result_type>) {
+            return detail::decode_as<result_type, true>(format_value, text_value);
+        } else {
+            return detail::decode_as<result_type, true>(
+                format_value, text_value, typename result_type::allocator_type(token.allocator));
+        }
+    } else if constexpr (!detail::byte_token<detail::concrete_token_t<true, Token>>) {
+        detail::refuse_token<tag_type, F>();
         return result<std::vector<std::uint8_t>>{std::vector<std::uint8_t>{}};
+    } else if constexpr (detail::secret_operation_v<F, detail::decoded_bytes, Token>) {
+        secure::timing_guard const timing_scope{true};
+        auto&& concrete_token = detail::concrete_token<true>(token);
+        return detail::decode_to<true>(format_value, text_value, concrete_token);
+    } else {
+        auto&& concrete_token = detail::concrete_token<true>(token);
+        return detail::decode_to<false>(format_value, text_value, concrete_token);
     }
 }
 
@@ -655,12 +867,17 @@ template <format F, detail::text_input Text, class Token>
  bytes, a text input for one of text; its errors reach the caller unchanged), or a byte result of
  a format with a `codec`: a `std::array<std::uint8_t, N>`, which takes exactly `N` bytes, or a
  type of `fixed_byte_storage`, which takes exactly its size (@ref error::invalid_length
- otherwise); a `bytes<N>`, which takes up to `N` bytes (@ref error::output_too_small otherwise);
- a `std::string` or a `std::vector<std::uint8_t>`, which take the heap. It is `noexcept` for the
- fixed byte results, and for a value codec as the value codec's `decode` is declared; the heap
- types allocate and are not. A pair `F` does not convert stops the build with a message that the
- format does not convert this type, and an input the pair does not read (a byte input given to a
- decode of text, a value codec of bytes given a text) with one that names the input's type.
+ otherwise), `secure::secret<N>` among them; a `bytes<N>` or a `secret_bytes<N>`, which take up
+ to `N` bytes (@ref error::output_too_small otherwise); a `std::string`, a
+ `std::vector<std::uint8_t>`, a `basic_secret_string` or a `basic_secret_byte_vector`, which take
+ the heap. It is `noexcept` for the fixed byte results, and for a value codec as the value codec's
+ `decode` is declared; the heap types allocate and are not. The operation is secret (D10) when
+ `Value`'s `is_secret_v` or the value codec's `secret` says so: it then holds secure's timing
+ guard, runs the format's secret arithmetic where it has one, and wipes the temporary it decodes
+ into before it returns, by `secure::erase_secret`. A pair `F` does not convert stops the build with
+ a message that the format does not convert this type, and an input the pair does not read (a byte
+ input given to a decode of text, a value codec of bytes given a text) with one that names the
+ input's type.
 
  @tparam Value The type to decode into.
  @tparam F The format's type.
@@ -672,24 +889,38 @@ template <format F, detail::text_input Text, class Token>
 template <class Value, class F, class Input>
 [[nodiscard]] result<Value> decode(F const& format_value, Input const& input_value) noexcept(
     detail::typed_decode_is_noexcept<Value, F>()) {
+    constexpr bool secret = detail::secret_operation_v<F, Value, void>;
     if constexpr (detail::value_decodable<Value, F>) {
         using value_type = value_codec<F, Value>;
         if constexpr (value_type::output == output_kind::bytes && detail::byte_input<Input>) {
-            return value_type::decode(format_value, detail::input_bytes(input_value));
+            if constexpr (secret) {
+                secure::timing_guard const timing_scope{true};
+                return value_type::decode(format_value, detail::input_bytes(input_value));
+            } else {
+                return value_type::decode(format_value, detail::input_bytes(input_value));
+            }
         } else if constexpr (value_type::output == output_kind::text && detail::text_input<Input>) {
-            return value_type::decode(format_value, detail::text_view(input_value));
+            if constexpr (secret) {
+                secure::timing_guard const timing_scope{true};
+                return value_type::decode(format_value, detail::text_view(input_value));
+            } else {
+                return value_type::decode(format_value, detail::text_view(input_value));
+            }
         } else {
             // The pair converts; this input is not what the value codec reads.
             detail::refuse<Input, F>();
             return make_error_code(error::invalid_length);
         }
     } else if constexpr (detail::byte_result<Value> && detail::has_codec<F>) {
-        if constexpr (detail::text_input<Input>) {
-            return detail::decode_as<Value>(format_value, input_value);
-        } else {
+        if constexpr (!detail::text_input<Input>) {
             // The pair converts; this input is not a text.
             detail::refuse<Input, F>();
             return make_error_code(error::invalid_length);
+        } else if constexpr (secret) {
+            secure::timing_guard const timing_scope{true};
+            return detail::decode_as<Value, true>(format_value, input_value);
+        } else {
+            return detail::decode_as<Value, false>(format_value, input_value);
         }
     } else {
         detail::refuse<Value, F>();
@@ -698,18 +929,19 @@ template <class Value, class F, class Input>
 }
 
 /**
- Decodes `input_value` in `format_value` into a `Value`, a string or a vector of `std::uint8_t`
- that is made with `allocator_value`, as a standard container constructed with it is
- (`decode<std::pmr::vector<std::uint8_t>>(format, text, allocator)`); the form without an
+ Decodes `input_value` in `format_value` into a `Value`, a string or a vector of `std::uint8_t`,
+ public or secret, that is made with `allocator_value`, as a standard container constructed with
+ it is (`decode<std::pmr::vector<std::uint8_t>>(format, text, allocator)`); the form without an
  allocator makes a default-constructed one, so `decode<std::pmr::vector<std::uint8_t>>` uses the
  default memory resource.
 
- The order and the errors are those of the typed decode without an allocator. It allocates, and
- is not `noexcept`: the allocator's exception propagates (owner decision 24). A `Value` that is
- not a string or a vector of bytes, or that `allocator_value` does not construct, stops the build
- with a message that only those take an allocator that constructs them, a format with no `codec`
- with one that the format does not convert bytes, and an input that is not a text with one that
- names the input's type.
+ The order and the errors are those of the typed decode without an allocator, and a secret `Value`
+ (`basic_secret_byte_vector`, `basic_secret_string`) makes the operation secret as there. It
+ allocates, and is not `noexcept`: the allocator's exception propagates (owner decision 24). A
+ `Value` that is not a string or a vector of bytes, or that `allocator_value` does not construct,
+ stops the build with a message that only those take an allocator that constructs them, a format
+ with no `codec` with one that the format does not convert bytes, and an input that is not a text
+ with one that names the input's type.
 
  @tparam Value The string or vector to decode into.
  @tparam F The format's type.
@@ -728,11 +960,14 @@ template <class Value, class F, class Input, class Allocator>
         return make_error_code(error::invalid_length);
     } else if constexpr (detail::heap_result<Value> &&
                          std::constructible_from<Value, Allocator const&>) {
-        if constexpr (detail::text_input<Input>) {
-            return detail::decode_as<Value>(format_value, input_value, allocator_value);
-        } else {
+        if constexpr (!detail::text_input<Input>) {
             detail::refuse<Input, F>();
             return make_error_code(error::invalid_length);
+        } else if constexpr (detail::secret_operation_v<F, Value, void>) {
+            secure::timing_guard const timing_scope{true};
+            return detail::decode_as<Value, true>(format_value, input_value, allocator_value);
+        } else {
+            return detail::decode_as<Value, false>(format_value, input_value, allocator_value);
         }
     } else {
         detail::refuse_allocator<Value, Allocator>();

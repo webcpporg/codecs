@@ -11,8 +11,8 @@
 // clang's -verify reads a directive from one comment line: wrapped, it checks nothing, so the
 // whole text stays on one line.
 // clang-format off
-// expected-error@webcpp/codecs/detail/core/contract.hpp:* {{static assertion failed due to requirement 'webcpp::codecs::detail::allocator_accepted<not_a_heap_result, std::allocator<char>>': webcpp::codecs: only a std::basic_string<char> or a std::vector<std::uint8_t> takes an allocator, and the allocator must construct it}}
-// expected-error-re@webcpp/codecs/detail/core/contract.hpp:* {{static assertion failed due to requirement 'webcpp::codecs::detail::allocator_accepted<{{.*}}, unrelated_allocator>': webcpp::codecs: only a std::basic_string<char> or a std::vector<std::uint8_t> takes an allocator, and the allocator must construct it}}
+// expected-error@webcpp/codecs/detail/core/contract.hpp:* {{static assertion failed due to requirement 'webcpp::codecs::detail::allocator_accepted<not_a_heap_result, std::allocator<char>>': webcpp::codecs: only a string or a vector of bytes, a std::basic_string<char>, a std::vector<std::uint8_t> or a secret one, takes an allocator, and the allocator must construct it}}
+// expected-error-re@webcpp/codecs/detail/core/contract.hpp:* {{static assertion failed due to requirement 'webcpp::codecs::detail::allocator_accepted<{{.*}}, unrelated_allocator>': webcpp::codecs: only a string or a vector of bytes, a std::basic_string<char>, a std::vector<std::uint8_t> or a secret one, takes an allocator, and the allocator must construct it}}
 // clang-format on
 
 #include "../../support/letters.hpp"

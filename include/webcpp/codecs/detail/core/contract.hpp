@@ -407,15 +407,16 @@ template <class Value, class Allocator>
 inline constexpr bool allocator_accepted = false;
 
 /**
- Stops the build: `Value` is no string or vector of bytes that `Allocator` constructs, the only
- results that take an allocator.
+ Stops the build: `Value` is no string or vector of bytes, public or secret, that `Allocator`
+ constructs, the only results that take an allocator.
 */
 template <class Value, class Allocator>
 constexpr void refuse_allocator() noexcept {
     // Qualified, so that the compiler's message names the requirement as the core's.
     static_assert(webcpp::codecs::detail::allocator_accepted<Value, Allocator>,
-                  "webcpp::codecs: only a std::basic_string<char> or a std::vector<std::uint8_t> "
-                  "takes an allocator, and the allocator must construct it");
+                  "webcpp::codecs: only a string or a vector of bytes, a std::basic_string<char>, "
+                  "a std::vector<std::uint8_t> or a secret one, takes an allocator, and the "
+                  "allocator must construct it");
 }
 
 /**

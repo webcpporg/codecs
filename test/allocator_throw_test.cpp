@@ -10,8 +10,9 @@
 // exceptions, built with them on in every lane (the Jamfile). A standard container's own block
 // (the MSVC STL's debug proxy, allocated in noexcept constructors) is neither counted nor failed by
 // throwing_allocator (support/bookkeeping.hpp, as document's tests leave it out). A secret heap
-// type whose allocation throws keeps its value, and every buffer it gives back reads zero. Later
-// tasks add their rows.
+// type whose allocation throws keeps its value, and every buffer it gives back reads zero; so does
+// every buffer of a secret operation through tokens::secret(allocator). Later tasks add their
+// rows.
 
 #include "support/allocators.hpp"
 #include "support/letters.hpp"
@@ -287,6 +288,52 @@ void a_secret_move_between_unequal_allocators_keeps_both() {
     BOOST_TEST_EQ(attempts, 1U);
 }
 
+void the_secret_token_throws_through() {
+    // A secret encode through tokens::secret(allocator): the allocator's exception reaches the
+    // caller, and every buffer the operation had allocated was given back zero.
+    std::vector<std::uint8_t> const held_bytes(input_size, 0x5a);  // the heap: not a static size
+    std::string const expected =
+        codecs::encode(test::letters, held_bytes, tokens::return_string).value();
+    std::size_t attempts = 0;
+    for (std::size_t fail_at = 1;; ++fail_at) {
+        test::throwing_allocator<char> const allocator{fail_at};
+        bool thrown = false;
+        try {
+            auto const encoded =
+                codecs::encode(test::letters, held_bytes, tokens::secret(allocator));
+            BOOST_TEST(encoded.value().view() == expected);
+        } catch (std::bad_alloc const&) {
+            thrown = true;
+        }
+        BOOST_TEST_EQ(allocator.state()->unwiped_deallocations, 0U);
+        BOOST_TEST_EQ(allocator.state()->deallocations, allocator.allocations() - (thrown ? 1 : 0));
+        if (!thrown) {
+            BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
+            break;
+        }
+        ++attempts;
+    }
+    BOOST_TEST_EQ(attempts, 1U);
+    // The same for a decode, and a typed decode into a secret vector of the allocator.
+    for (std::size_t fail_at = 1;; ++fail_at) {
+        test::throwing_allocator<std::uint8_t> const allocator{fail_at};
+        bool thrown = false;
+        try {
+            auto const decoded = codecs::decode(test::letters, expected, tokens::secret(allocator));
+            BOOST_TEST(holds(decoded.value(), held_bytes));
+            auto const typed = codecs::decode<throwing_secret>(test::letters, expected, allocator);
+            BOOST_TEST(holds(typed.value(), held_bytes));
+        } catch (std::bad_alloc const&) {
+            thrown = true;
+        }
+        BOOST_TEST_EQ(allocator.state()->unwiped_deallocations, 0U);
+        if (!thrown) {
+            BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
+            break;
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -297,5 +344,6 @@ int main() {
     a_typed_decode_throws_through();
     a_secret_growth_keeps_its_bytes();
     a_secret_move_between_unequal_allocators_keeps_both();
+    the_secret_token_throws_through();
     return boost::report_errors();
 }

@@ -1,0 +1,527 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+// Secret operations (D10): an operation is secret by the value's is_secret, the value codec's
+// secret, the token's secret or the requested type of a typed decode, and then returns D9's secret
+// column, runs a format's secret_tag overloads where it has them (ruling R7), and wipes every
+// temporary of the core, as secure's wipe seam (support/wipe_recorder.hpp) records it. The fixed
+// secret forms allocate nothing, as support/counting.hpp's operator new sees. The spec's scenarios
+// "A secret type encodes to a wiped text", "secure's secret is secret" and "A secret result type
+// is secret", here on the format letters (Task 13 adds hex's).
+
+#include "support/wipe_recorder.hpp"
+
+#include "support/counting.hpp"
+
+#include "support/letters.hpp"
+#include "support/tagged_letters.hpp"
+
+#include <webcpp/codecs.hpp>
+#include <webcpp/secure/secret.hpp>
+
+#include <boost/core/lightweight_test.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <memory_resource>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace codecs = webcpp::codecs;
+namespace secure = webcpp::secure;
+namespace test = webcpp::codecs::test;
+namespace tokens = webcpp::codecs::tokens;
+
+namespace secret_operation {
+
+/** A secret type of the test's own: 32 bytes of a constant size, a byte input. */
+class key32 {
+public:
+    /** The size. */
+    static constexpr std::size_t size() noexcept { return 32; }
+
+    /** The bytes. */
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
+    operator std::span<std::uint8_t const, 32>() const& noexcept { return held_bytes; }
+
+    /** The bytes, written by the test. */
+    std::array<std::uint8_t, 32> held_bytes{};
+};
+
+/** A library's fixed secret type whose move does not wipe: a typed decode's target. */
+struct plain_key {
+    /** The bytes. */
+    std::array<std::uint8_t, 32> held_bytes{};
+};
+
+/** A secret run of bytes of a size known at run time, a contiguous range. */
+struct secret_run {
+    /** The bytes. */
+    std::vector<std::uint8_t> held_bytes;
+
+    /** The first byte. */
+    [[nodiscard]] std::uint8_t const* begin() const noexcept { return held_bytes.data(); }
+
+    /** Past the last byte. */
+    [[nodiscard]] std::uint8_t const* end() const noexcept {
+        return held_bytes.data() + held_bytes.size();
+    }
+};
+
+/** A value of a secret value codec of bytes, with a stated bound: sixteen bits. */
+struct secret_number {
+    /** The bits. */
+    std::uint16_t value;
+
+    /** Equal when the bits are. */
+    bool operator==(secret_number const&) const = default;
+};
+
+/** A value of a secret value codec of text with no stated bound. */
+struct secret_word {
+    /** The characters. */
+    std::string characters;
+};
+
+/** The format of the secret value codecs. */
+struct secret_values_t {
+    /** The format's name. */
+    static constexpr std::string_view name = "secret values";
+};
+
+/** The format of the secret value codecs. */
+inline constexpr secret_values_t secret_values{};
+
+}  // namespace secret_operation
+
+namespace webcpp::codecs {
+
+/** key32 is secret. */
+template <>
+struct is_secret<secret_operation::key32> : std::true_type {};
+
+/** plain_key is secret. */
+template <>
+struct is_secret<secret_operation::plain_key> : std::true_type {};
+
+/** plain_key is a decode's target of exactly 32 bytes. */
+template <>
+struct fixed_byte_storage<secret_operation::plain_key> {
+    /** The size. */
+    static constexpr std::size_t size = 32;
+
+    /** The bytes a decode fills. */
+    static std::span<std::uint8_t, size> writable(
+        secret_operation::plain_key& target_key) noexcept {
+        return target_key.held_bytes;
+    }
+};
+
+/** secret_run is secret. */
+template <>
+struct is_secret<secret_operation::secret_run> : std::true_type {};
+
+/** The secret value codec of bytes: two bytes, big endian. */
+template <>
+struct value_codec<secret_operation::secret_values_t, secret_operation::secret_number> {
+    /** Bytes. */
+    static constexpr output_kind output = output_kind::bytes;
+    /** The value is secret. */
+    static constexpr bool secret = true;
+    /** Two bytes, always. */
+    static constexpr std::size_t max_encoded_size = 2;
+
+    /** Two bytes. */
+    static std::size_t encoded_size(
+        secret_operation::secret_values_t const& /*format*/,
+        secret_operation::secret_number const& /*held_value*/) noexcept {
+        return 2;
+    }
+
+    /** Writes the high byte then the low byte. */
+    static result<std::size_t> encode(secret_operation::secret_values_t const& /*format*/,
+                                      secret_operation::secret_number const& held_value,
+                                      std::span<std::uint8_t> output_bytes) noexcept {
+        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
+        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
+        return std::size_t{2};
+    }
+
+    /** Reads two bytes, big endian. */
+    static result<secret_operation::secret_number> decode(
+        secret_operation::secret_values_t const& /*format*/,
+        std::span<std::uint8_t const> input_bytes) noexcept {
+        if (input_bytes.size() != 2) {
+            return error::invalid_length;
+        }
+        unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
+        return secret_operation::secret_number{static_cast<std::uint16_t>(bits)};
+    }
+};
+
+/** The secret value codec of text: the characters as they are. */
+template <>
+struct value_codec<secret_operation::secret_values_t, secret_operation::secret_word> {
+    /** Text. */
+    static constexpr output_kind output = output_kind::text;
+    /** The value is secret. */
+    static constexpr bool secret = true;
+
+    /** The characters. */
+    static std::size_t encoded_size(secret_operation::secret_values_t const& /*format*/,
+                                    secret_operation::secret_word const& held_value) noexcept {
+        return held_value.characters.size();
+    }
+
+    /** Writes the characters. */
+    static result<std::size_t> encode(secret_operation::secret_values_t const& /*format*/,
+                                      secret_operation::secret_word const& held_value,
+                                      std::span<char> output_characters) noexcept {
+        std::ranges::copy(held_value.characters, output_characters.begin());
+        return held_value.characters.size();
+    }
+};
+
+}  // namespace webcpp::codecs
+
+namespace secret_operation {
+namespace {
+
+using codecs::detail::secret_operation_v;
+
+// is_secret: false by default, true for secure's secret and the secret results, read through
+// std::remove_cvref_t.
+static_assert(!codecs::is_secret_v<std::array<std::uint8_t, 32>>);
+static_assert(!codecs::is_secret_v<codecs::text<64>>);
+static_assert(codecs::is_secret_v<secure::secret<32>>);
+static_assert(codecs::is_secret_v<secure::secret<32> const&>);
+static_assert(codecs::is_secret_v<codecs::secret_text<64>>);
+static_assert(codecs::is_secret_v<codecs::secret_bytes<32>>);
+static_assert(codecs::is_secret_v<codecs::secret_string>);
+static_assert(codecs::is_secret_v<codecs::pmr::secret_byte_vector>);
+static_assert(codecs::is_secret_v<key32 const>);
+
+// The operation is secret by the value, the value codec, the token or the requested type (D10).
+static_assert(
+    !secret_operation_v<test::letters_t, std::array<std::uint8_t, 32>, tokens::automatic>);
+static_assert(secret_operation_v<test::letters_t, key32, tokens::automatic>);
+static_assert(secret_operation_v<test::letters_t, secure::secret<32> const&, tokens::automatic>);
+static_assert(secret_operation_v<secret_values_t, secret_number, tokens::automatic>);
+static_assert(
+    secret_operation_v<test::letters_t, std::vector<std::uint8_t>, tokens::secret_t<> const&>);
+static_assert(secret_operation_v<test::letters_t, codecs::secret_bytes<32>, tokens::automatic>);
+static_assert(
+    !secret_operation_v<test::letters_t, std::vector<std::uint8_t>, tokens::return_string_t<>>);
+
+// tokens::secret: a tag of both directions, also callable with an allocator, that it keeps.
+static_assert(tokens::secret_t<>::secret);
+static_assert(std::is_same_v<decltype(tokens::secret), tokens::secret_t<> const>);
+static_assert(
+    std::is_same_v<decltype(tokens::secret(std::pmr::polymorphic_allocator<std::uint8_t>{})),
+                   tokens::secret_t<std::pmr::polymorphic_allocator<std::uint8_t>>>);
+
+// D9's secret column.
+static_assert(std::is_same_v<decltype(codecs::encode(test::letters, std::declval<key32>())),
+                             codecs::result<codecs::secret_text<64>>>);
+static_assert(
+    std::is_same_v<decltype(codecs::encode(test::letters, std::declval<secure::secret<32>>())),
+                   codecs::result<codecs::secret_text<64>>>);
+static_assert(std::is_same_v<decltype(codecs::encode(secret_values, secret_number{})),
+                             codecs::result<codecs::secret_bytes<2>>>);
+static_assert(std::is_same_v<decltype(codecs::encode(secret_values, std::declval<secret_word>())),
+                             codecs::result<codecs::secret_string>>);
+static_assert(std::is_same_v<decltype(codecs::encode(test::letters, std::declval<secret_run>())),
+                             codecs::result<codecs::secret_string>>);
+static_assert(
+    std::is_same_v<decltype(codecs::encode(test::letters, std::declval<std::vector<std::uint8_t>>(),
+                                           tokens::secret)),
+                   codecs::result<codecs::secret_string>>);
+static_assert(std::is_same_v<decltype(codecs::encode(test::letters,
+                                                     std::declval<std::array<std::uint8_t, 32>>(),
+                                                     tokens::secret)),
+                             codecs::result<codecs::secret_text<64>>>);
+// A static bound gives the fixed form and ignores the allocator.
+static_assert(std::is_same_v<
+              decltype(codecs::encode(test::letters, std::declval<std::array<std::uint8_t, 32>>(),
+                                      tokens::secret(std::pmr::polymorphic_allocator<char>{}))),
+              codecs::result<codecs::secret_text<64>>>);
+static_assert(std::is_same_v<decltype(codecs::encode(
+                                 test::letters, std::declval<std::vector<std::uint8_t>>(),
+                                 tokens::secret(std::pmr::polymorphic_allocator<std::uint8_t>{}))),
+                             codecs::result<codecs::pmr::secret_string>>);
+static_assert(
+    std::is_same_v<decltype(codecs::decode(test::letters, std::string_view{}, tokens::secret)),
+                   codecs::result<codecs::secret_byte_vector>>);
+static_assert(std::is_same_v<decltype(codecs::decode(
+                                 test::letters, std::declval<codecs::text<64>>(), tokens::secret)),
+                             codecs::result<codecs::secret_bytes<32>>>);
+static_assert(std::is_same_v<
+              decltype(codecs::decode(test::letters, std::string_view{},
+                                      tokens::secret(std::pmr::polymorphic_allocator<char>{}))),
+              codecs::result<codecs::pmr::secret_byte_vector>>);
+// A typed decode into a secret type, and the value codec's own type.
+static_assert(std::is_same_v<decltype(codecs::decode<secure::secret<32>>(test::letters, "ab")),
+                             codecs::result<secure::secret<32>>>);
+static_assert(codecs::decodable<secure::secret<32>, test::letters_t>);
+static_assert(codecs::decodable<codecs::secret_bytes<32>, test::letters_t>);
+static_assert(codecs::decodable<codecs::secret_byte_vector, test::letters_t>);
+static_assert(codecs::decodable<codecs::pmr::secret_string, test::letters_t>);
+static_assert(codecs::decodable<plain_key, test::letters_t>);
+// The text of a secret encoding is no text input: its view is passed by name.
+static_assert(!codecs::detail::text_input<codecs::secret_text<64>>);
+
+/** The 32 bytes the tests encode, 0x00 to 0xff by steps of 8 (every letter appears). */
+std::array<std::uint8_t, 32> key_bytes() {
+    std::array<std::uint8_t, 32> held_bytes{};
+    for (std::size_t index = 0; index < held_bytes.size(); ++index) {
+        held_bytes[index] = static_cast<std::uint8_t>(index * 8U);
+    }
+    return held_bytes;
+}
+
+/** The letters of `key_bytes()`. */
+std::string key_text() {
+    return codecs::encode(test::letters, key_bytes(), tokens::return_string).value();
+}
+
+/** A key32 of `key_bytes()`. */
+key32 make_key32() {
+    key32 made;
+    made.held_bytes = key_bytes();
+    return made;
+}
+
+/** A secure::secret<32> of `key_bytes()`. */
+secure::secret<32> make_secret() {
+    secure::secret<32> made;
+    std::ranges::copy(key_bytes(), made.writable().begin());
+    return made;
+}
+
+/** Whether a wipe of `size` bytes, all zero, was recorded somewhere other than `kept`. */
+bool wiped_elsewhere(void const* kept, std::size_t size) {
+    for (std::size_t index = 0; index < test::wipes.count && index < test::wipes.entries.size();
+         ++index) {
+        test::wipe_entry const& entry = test::wipes.entries[index];
+        if (entry.address != kept && entry.size == size && entry.zero) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void a_secret_type_encodes_to_a_wiped_text() {
+    key32 const key = make_key32();
+    void const* storage = nullptr;
+    {
+        auto const encoded = codecs::encode(test::letters, key);
+        BOOST_TEST(encoded.has_value());
+        BOOST_TEST(encoded.value().view() == key_text());
+        storage = encoded.value().data();
+        test::clear_wipes();
+    }
+    // After its destruction its storage read zero through the seam.
+    BOOST_TEST(test::wiped(storage, 64));
+}
+
+void secures_secret_is_secret() {
+    secure::secret<32> const key = make_secret();
+    auto const encoded = codecs::encode(test::letters, key);
+    BOOST_TEST(encoded.value().view() == key_text());
+    // The decode into secure's secret: no heap, its temporary wiped.
+    test::clear_wipes();
+    auto const decoded = codecs::decode<secure::secret<32>>(test::letters, encoded.value().view());
+    BOOST_TEST(decoded.has_value());
+    BOOST_TEST(std::ranges::equal(decoded.value().bytes(), key_bytes()));
+    BOOST_TEST(wiped_elsewhere(decoded.value().bytes().data(), 32));
+    // The errors reach the caller.
+    BOOST_TEST(codecs::decode<secure::secret<32>>(test::letters, "abq").error() ==
+               codecs::error::invalid_character);
+    BOOST_TEST(codecs::decode<secure::secret<32>>(test::letters, "abab").error() ==
+               codecs::error::invalid_length);
+}
+
+void a_libraries_secret_type_has_its_temporary_wiped() {
+    // plain_key's move copies its bytes and wipes nothing: the core's scope guard wipes the
+    // temporary it decoded into.
+    std::string const text_value = key_text();
+    test::clear_wipes();
+    auto const decoded = codecs::decode<plain_key>(test::letters, text_value);
+    BOOST_TEST(decoded.has_value());
+    BOOST_TEST(decoded.value().held_bytes == key_bytes());
+    BOOST_TEST(wiped_elsewhere(decoded.value().held_bytes.data(), 32));
+    // Also when the decode fails after the temporary is made.
+    test::clear_wipes();
+    BOOST_TEST(codecs::decode<plain_key>(test::letters, "abab").error() ==
+               codecs::error::invalid_length);
+}
+
+void a_secret_result_type_is_secret() {
+    std::string const text_value = key_text();
+    test::tagged_calls.reset();
+    test::clear_wipes();
+    auto const decoded = codecs::decode<codecs::secret_bytes<32>>(test::tagged_letters, text_value);
+    BOOST_TEST(decoded.has_value());
+    BOOST_TEST(std::ranges::equal(decoded.value().view(), key_bytes()));
+    // A secret operation: the format's secret arithmetic ran, and the temporary was wiped.
+    BOOST_TEST_EQ(test::tagged_calls.decoded_size, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.decode, 1U);
+    BOOST_TEST(wiped_elsewhere(decoded.value().data(), 32));
+    // Up to N bytes, as bytes<N>.
+    auto const too_small = codecs::decode<codecs::secret_bytes<4>>(test::letters, text_value);
+    BOOST_TEST(too_small.error() == codecs::error::output_too_small);
+    auto const heap = codecs::decode<codecs::secret_byte_vector>(test::letters, text_value);
+    BOOST_TEST(std::ranges::equal(heap.value().view(), key_bytes()));
+    auto const characters = codecs::decode<codecs::secret_string>(test::letters, "gbgc");
+    BOOST_TEST(characters.value().view() == "ab");
+}
+
+void the_secret_token_both_ways() {
+    std::string const text_value = key_text();
+    // A text of a size known at run time: the heap.
+    auto const decoded = codecs::decode(test::letters, text_value, tokens::secret);
+    BOOST_TEST(std::ranges::equal(decoded.value().view(), key_bytes()));
+    // A text<64>: the fixed form.
+    auto const fixed_text = codecs::encode(test::letters, key_bytes());
+    auto const fixed_decoded = codecs::decode(test::letters, fixed_text.value(), tokens::secret);
+    BOOST_TEST(std::ranges::equal(fixed_decoded.value().view(), key_bytes()));
+    // An encode of public bytes through the token.
+    std::array<std::uint8_t, 32> const held_bytes = key_bytes();
+    std::vector<std::uint8_t> const heap_input(held_bytes.begin(), held_bytes.end());
+    auto const encoded = codecs::encode(test::letters, heap_input, tokens::secret);
+    BOOST_TEST(encoded.value().view() == text_value);
+    auto const fixed_encoded = codecs::encode(test::letters, key_bytes(), tokens::secret);
+    BOOST_TEST(fixed_encoded.value().view() == text_value);
+    // The errors reach the caller, the token untouched.
+    BOOST_TEST(codecs::decode(test::letters, std::string_view{"abq"}, tokens::secret).error() ==
+               codecs::error::invalid_character);
+    BOOST_TEST(codecs::decode(test::letters, codecs::text<4>{}, tokens::secret).has_value());
+}
+
+void a_secret_value_codec() {
+    auto const encoded = codecs::encode(secret_values, secret_number{0x1234});
+    BOOST_TEST_EQ(encoded.value().size(), 2U);
+    BOOST_TEST_EQ(encoded.value().view()[0], 0x12);
+    BOOST_TEST_EQ(encoded.value().view()[1], 0x34);
+    auto const decoded = codecs::decode<secret_number>(secret_values, encoded.value().view());
+    BOOST_TEST(decoded.value() == secret_number{0x1234});
+    auto const word = codecs::encode(secret_values, secret_word{"open sesame"});
+    BOOST_TEST(word.value().view() == "open sesame");
+    // The buffer form of a secret value codec.
+    std::array<std::uint8_t, 4> buffer{};
+    BOOST_TEST_EQ(codecs::encode(secret_values, secret_number{0xabcd}, std::span{buffer}).value(),
+                  2U);
+    BOOST_TEST_EQ(buffer[0], 0xab);
+    // A run of a size known at run time: the heap.
+    secret_run const run{.held_bytes = {0x01, 0xff}};
+    auto const run_text = codecs::encode(test::letters, run);
+    BOOST_TEST(run_text.value().view() == "abpp");
+}
+
+void the_secret_arithmetic_runs_in_a_secret_operation_alone() {
+    // A public operation runs the format's public arithmetic.
+    test::tagged_calls.reset();
+    std::array<std::uint8_t, 32> const public_bytes = key_bytes();
+    std::string const text_value = key_text();
+    BOOST_TEST(codecs::encode(test::tagged_letters, public_bytes).has_value());
+    BOOST_TEST(codecs::decode(test::tagged_letters, text_value).has_value());
+    BOOST_TEST(
+        codecs::encode(test::tagged_letters, public_bytes, tokens::return_string).has_value());
+    BOOST_TEST((codecs::decode<std::array<std::uint8_t, 32>>(test::tagged_letters, text_value)
+                    .has_value()));
+    BOOST_TEST_EQ(test::tagged_calls.total(), 0U);
+    // Each secret operation runs its secret arithmetic, once each.
+    secure::secret<32> const key = make_secret();
+    auto const encoded = codecs::encode(test::tagged_letters, key);
+    BOOST_TEST(encoded.value().view() == text_value);
+    BOOST_TEST_EQ(test::tagged_calls.encoded_size, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.encode, 1U);
+    test::tagged_calls.reset();
+    auto const decoded = codecs::decode<secure::secret<32>>(test::tagged_letters, text_value);
+    BOOST_TEST(decoded.has_value());
+    BOOST_TEST_EQ(test::tagged_calls.decoded_size, 1U);
+    BOOST_TEST_EQ(test::tagged_calls.decode, 1U);
+    test::tagged_calls.reset();
+    auto const through_token =
+        codecs::decode(test::tagged_letters, std::string_view{text_value}, tokens::secret);
+    BOOST_TEST(through_token.has_value());
+    auto const heap_encoded =
+        codecs::encode(test::tagged_letters, std::vector<std::uint8_t>(2), tokens::secret);
+    BOOST_TEST(heap_encoded.value().view() == "aaaa");
+    BOOST_TEST_EQ(test::tagged_calls.total(), 4U);
+    // The sizes and the buffer form of a secret input.
+    test::tagged_calls.reset();
+    BOOST_TEST_EQ(codecs::encoded_size(test::tagged_letters, key), 64U);
+    std::array<char, 64> buffer{};
+    BOOST_TEST_EQ(codecs::encode(test::tagged_letters, key, std::span{buffer}).value(), 64U);
+    BOOST_TEST_EQ(test::tagged_calls.encoded_size, 2U);
+    BOOST_TEST_EQ(test::tagged_calls.encode, 1U);
+    // A format with no secret overloads runs its own arithmetic in a secret operation.
+    auto const plain_encoded = codecs::encode(test::letters, key);
+    BOOST_TEST(plain_encoded.value().view() == text_value);
+}
+
+/** Runs `body` and checks that the counting operator new saw nothing of it. */
+template <class Body>
+void expect_no_allocation(char const* what, Body body) {
+    std::size_t const new_before = test::counted_new.load();
+    std::size_t const c_before = test::counted_c.load();
+    body();
+    std::size_t const new_after = test::counted_new.load();
+    std::size_t const c_after = test::counted_c.load();
+    if (new_after != new_before || c_after != c_before) {
+        std::printf("allocated: %s\n", what);
+    }
+    BOOST_TEST_EQ(new_after - new_before, 0U);
+    BOOST_TEST_EQ(c_after - c_before, 0U);
+}
+
+void the_fixed_secret_forms_allocate_nothing() {
+    key32 const key = make_key32();
+    secure::secret<32> const secret_key = make_secret();
+    std::array<std::uint8_t, 32> const public_bytes = key_bytes();
+    auto const fixed_text = codecs::encode(test::letters, public_bytes);
+    bool volatile verdict = false;
+    expect_no_allocation("the fixed secret forms", [&] {
+        auto const from_key = codecs::encode(test::letters, key);
+        auto const from_secret = codecs::encode(test::letters, secret_key);
+        auto const through_token = codecs::encode(test::letters, public_bytes, tokens::secret);
+        auto const into_secret =
+            codecs::decode<secure::secret<32>>(test::letters, fixed_text.value().view());
+        auto const into_bytes =
+            codecs::decode<codecs::secret_bytes<32>>(test::letters, fixed_text.value().view());
+        auto const into_key = codecs::decode<plain_key>(test::letters, fixed_text.value().view());
+        auto const back = codecs::decode(test::letters, fixed_text.value(), tokens::secret);
+        auto const number = codecs::encode(secret_values, secret_number{7});
+        verdict = from_key.has_value() && from_secret.has_value() && through_token.has_value() &&
+                  into_secret.has_value() && into_bytes.has_value() && into_key.has_value() &&
+                  back.has_value() && number.has_value();
+    });
+    BOOST_TEST(verdict);
+}
+
+}  // namespace
+}  // namespace secret_operation
+
+int main() {
+    secret_operation::a_secret_type_encodes_to_a_wiped_text();
+    secret_operation::secures_secret_is_secret();
+    secret_operation::a_libraries_secret_type_has_its_temporary_wiped();
+    secret_operation::a_secret_result_type_is_secret();
+    secret_operation::the_secret_token_both_ways();
+    secret_operation::a_secret_value_codec();
+    secret_operation::the_secret_arithmetic_runs_in_a_secret_operation_alone();
+    secret_operation::the_fixed_secret_forms_allocate_nothing();
+    return boost::report_errors();
+}

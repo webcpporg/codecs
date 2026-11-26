@@ -6,7 +6,8 @@
 
 /**
  The sizes of webcpp::codecs, the exact size of an encoding and the bound of a decoding, and the
- buffer forms, which convert into the caller's buffer.
+ buffer forms, which convert into the caller's buffer; of a secret input, they hold secure's timing
+ guard and run the format's secret arithmetic (D10, R7).
 */
 #ifndef WEBCPP_CODECS_DETAIL_CORE_SIZES_HPP
 #define WEBCPP_CODECS_DETAIL_CORE_SIZES_HPP
@@ -15,6 +16,8 @@
 
 #include <webcpp/codecs/detail/core/contract.hpp>
 #include <webcpp/codecs/detail/core/error.hpp>
+#include <webcpp/codecs/detail/core/secrecy.hpp>
+#include <webcpp/secure/timing_guard.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -71,6 +74,40 @@ template <format F>
     return std::nullopt;
 }
 
+/**
+ The exact size of what `encode` writes for the secret `input_value`: the format's secret
+ arithmetic (R7), under secure's timing guard, which a constant expression cannot hold.
+*/
+template <format F, class Input>
+[[nodiscard]] std::size_t secret_encoded_size(F const& format_value,
+                                              Input const& input_value) noexcept {
+    secure::timing_guard const timing_scope{true};
+    if constexpr (value_encodable<Input, F>) {
+        return value_codec<F, Input>::encoded_size(format_value, input_value);
+    } else {
+        return codec_encoded_size<true>(format_value, input_bytes(input_value));
+    }
+}
+
+/**
+ Encodes the bytes of `input_value` into `output_buffer`, with the format's secret arithmetic
+ where `Secret` and the format has one (R7): the buffer form's checks, then the conversion.
+*/
+template <bool Secret, format F, byte_input Input>
+[[nodiscard]] result<std::size_t> encode_into_buffer(F const& format_value,
+                                                     Input const& input_value,
+                                                     std::span<char> output_buffer) noexcept {
+    std::span<std::uint8_t const> const input_view = input_bytes(input_value);
+    if (auto const size_fault = input_size_fault(format_value, input_view.size())) {
+        return *size_fault;
+    }
+    std::size_t const text_size = codec_encoded_size<Secret>(format_value, input_view);
+    if (output_buffer.size() < text_size) {
+        return error::output_too_small;
+    }
+    return codec_encode<Secret>(format_value, input_view, output_buffer.first(text_size));
+}
+
 }  // namespace detail
 
 /**
@@ -79,7 +116,9 @@ template <format F>
 
  It is a constant expression where the format and the input are, and the input's bytes are
  `std::uint8_t` or `unsigned char` (or the input is a value of a value codec whose `encoded_size`
- is `constexpr`). A value codec of `F` and `Input` is used when it encodes, else `codec<F>`.
+ is `constexpr`), and the input is not secret. A value codec of `F` and `Input` is used when it
+ encodes, else `codec<F>`. Of a secret input (`is_secret_v`, or a value codec's `secret`) it holds
+ secure's timing guard and runs the format's secret arithmetic where it has one (D10).
 
  A pair that is not @ref encodable stops the build with a message that the format does not
  convert this type.
@@ -93,13 +132,15 @@ template <format F>
 template <format F, class Input>
 [[nodiscard]] constexpr std::size_t encoded_size(F const& format_value,
                                                  Input const& input_value) noexcept {
-    if constexpr (detail::value_encodable<Input, F>) {
-        return value_codec<F, Input>::encoded_size(format_value, input_value);
-    } else if constexpr (detail::byte_input<Input> && detail::has_codec<F>) {
-        return codec<F>::encoded_size(format_value, detail::input_bytes(input_value));
-    } else {
+    if constexpr (!encodable<Input, F>) {
         detail::refuse<Input, F>();
         return 0;
+    } else if constexpr (detail::secret_operation_v<F, Input, void>) {
+        return detail::secret_encoded_size(format_value, input_value);
+    } else if constexpr (detail::value_encodable<Input, F>) {
+        return value_codec<F, Input>::encoded_size(format_value, input_value);
+    } else {
+        return codec<F>::encoded_size(format_value, detail::input_bytes(input_value));
     }
 }
 
@@ -137,9 +178,11 @@ template <format F, detail::text_input Text>
  than the exact size is @ref error::output_too_small. The text is then written at the start of
  `output_buffer`, whose other characters are unchanged.
 
- A format with no `codec` specialization stops the build with a message that the format does not
- convert this type. A type a value codec of `F` encodes takes the value codec's buffer form
- instead (operations.hpp).
+ A secret input (`is_secret_v`, as `secure::secret<N>`) makes the operation secret: it holds
+ secure's timing guard and runs the format's secret arithmetic where it has one (D10). A format
+ with no `codec` specialization stops the build with a message that the format does not convert
+ this type. A type a value codec of `F` encodes takes the value codec's buffer form instead
+ (operations.hpp).
 
  @tparam F The format's type.
  @tparam Input The input's type: a contiguous sized range of `std::uint8_t`, `unsigned char`,
@@ -154,19 +197,14 @@ template <format F, detail::byte_input Input>
     requires(!detail::value_encodable<Input, F>)
 [[nodiscard]] result<std::size_t> encode(F const& format_value, Input const& input_value,
                                          std::span<char> output_buffer) noexcept {
-    if constexpr (detail::has_codec<F>) {
-        std::span<std::uint8_t const> const input_view = detail::input_bytes(input_value);
-        if (auto const size_fault = detail::input_size_fault(format_value, input_view.size())) {
-            return *size_fault;
-        }
-        std::size_t const text_size = codec<F>::encoded_size(format_value, input_view);
-        if (output_buffer.size() < text_size) {
-            return error::output_too_small;
-        }
-        return codec<F>::encode(format_value, input_view, output_buffer.first(text_size));
-    } else {
+    if constexpr (!detail::has_codec<F>) {
         detail::refuse<Input, F>();
         return std::size_t{0};
+    } else if constexpr (detail::secret_operation_v<F, Input, void>) {
+        secure::timing_guard const timing_scope{true};
+        return detail::encode_into_buffer<true>(format_value, input_value, output_buffer);
+    } else {
+        return detail::encode_into_buffer<false>(format_value, input_value, output_buffer);
     }
 }
 
