@@ -18,26 +18,23 @@
 #include <string>
 #include <string_view>
 
-namespace {
-
-int failures = 0;
-
-void check(bool condition, char const* what) {
-    if (!condition) {
-        std::cerr << "FAILED: " << what << '\n';
-        ++failures;
-    }
-}
-
-}  // namespace
+namespace {}  // namespace
 
 int main() {
+    int failures = 0;
+    auto const check = [&failures](bool condition, char const* what) {
+        if (!condition) {
+            std::cerr << "FAILED: " << what << '\n';
+            ++failures;
+        }
+    };
     namespace codecs = webcpp::codecs;
     constexpr std::array<codecs::error, 8> all{
         codecs::error::invalid_character, codecs::error::invalid_length,
         codecs::error::invalid_padding,   codecs::error::checksum_mismatch,
         codecs::error::invalid_prefix,    codecs::error::mixed_case,
-        codecs::error::output_too_small,  codecs::error::input_too_long};
+        codecs::error::output_too_small,  codecs::error::input_too_long,
+    };
     std::set<std::string> messages;
     int expected = 1;
     for (codecs::error const value : all) {
@@ -58,7 +55,9 @@ int main() {
           "zero is no error either");
     check(boost::system::error_code{codecs::error::mixed_case} == codecs::error::mixed_case,
           "an error converts to an equal error code");
-    check(&codecs::category() == &codecs::category(), "the category is one object");
+    auto const& first = codecs::category();
+    auto const& second = codecs::category();
+    check(&first == &second, "the category is one object");
     // The exact texts the contract fixes.
     check(make_error_code(codecs::error::invalid_character).message() ==
               "a character is outside the format's alphabet",
@@ -67,9 +66,9 @@ int main() {
               "the input is longer than the format or the buffer allows",
           "input_too_long's message");
     // A message cut to a small buffer is still terminated.
-    char small[4];
-    auto const whole = codecs::category().message(4, small, sizeof small);
-    check(std::string_view{small} == "the" &&
+    std::array<char, 4> small{};
+    auto const* const whole = codecs::category().message(4, small.data(), small.size());
+    check(std::string_view{small.data()} == "the" &&
               std::string_view{whole} == "the checksum does not match",
           "a message is cut to the buffer");
     codecs::result<int> const fine = 3;

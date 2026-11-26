@@ -38,14 +38,12 @@
  One contract for converting bytes and typed values to text and back, and any
  data through streams.
 */
-namespace webcpp::codecs {
+namespace webcpp::codecs {}  // namespace webcpp::codecs
 
 /**
  The formats: each one is declared by its own header, and none by the core, so
  that a format named without its header is a name the namespace lacks.
 */
-namespace formats {}  // namespace formats
-
-}  // namespace webcpp::codecs
+namespace webcpp::codecs::formats {}  // namespace webcpp::codecs::formats
 
 #endif  // WEBCPP_CODECS_CONFIG_HPP

@@ -37,7 +37,8 @@
 #endif
 
 // The namespace of the formats is declared by the configuration alone.
-namespace probe = webcpp::codecs::formats;
+namespace probe =
+    webcpp::codecs::formats;  // NOLINT(misc-unused-alias-decls): the name is the check
 
 int main() {
     return 0;
