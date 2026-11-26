@@ -417,7 +417,7 @@ static_assert(!noexcept(std::declval<throwing_buffered&>().flush()));
 /** An element whose default construction may throw. */
 struct careful_element {
     /** May throw, as far as the type says. */
-    careful_element() noexcept(false) {}
+    careful_element() noexcept(false) = default;
 };
 
 /** Copies elements one for one. */

@@ -26,7 +26,7 @@ enum class fault_at : unsigned char {
     /** `flush` reports the error, the first call that has processed the whole input. */
     flush,
     /** The `receive` whose next character is `!` reports it, writing nothing. */
-    bang
+    bang,
 };
 
 /** Echoes the characters it is sent, and reports `invalid_character` where `Where` says. */
@@ -90,7 +90,7 @@ public:
         }
         std::size_t written = 0;
         while (position_ < borrowed_.size() && written < output.size() &&
-               !(Where == fault_at::bang && borrowed_[position_] == '!')) {
+               (Where != fault_at::bang || borrowed_[position_] != '!')) {
             output[written++] = borrowed_[position_++];
         }
         if (position_ == borrowed_.size()) {
