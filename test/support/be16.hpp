@@ -6,7 +6,8 @@
 
 // be16, a format of the tests' own for a typed value: a `number` is written as two bytes, big
 // endian, by a value codec of bytes that states its bound, so that the default result is a fixed
-// one. Decoding any other length is invalid_length.
+// one. Decoding any other length is invalid_length. A `hex_number` is written as four hexadecimal
+// digits by a value codec of text that states no bound, so that the default result is a string.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_BE16_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_BE16_HPP
@@ -36,6 +37,15 @@ struct number {
 
     /** Equal when the bits are. */
     bool operator==(number const&) const = default;
+};
+
+/** A value of be16 that is text: sixteen bits, as four lowercase hexadecimal digits. */
+struct hex_number {
+    /** The bits. */
+    std::uint16_t value;
+
+    /** Equal when the bits are. */
+    bool operator==(hex_number const&) const = default;
 };
 
 }  // namespace webcpp::codecs::test
@@ -76,6 +86,52 @@ struct value_codec<test::be16_t, test::number> {
         }
         unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
         return test::number{static_cast<std::uint16_t>(bits)};
+    }
+};
+
+/** The value codec of be16 for a `hex_number`: text with no stated bound. */
+template <>
+struct value_codec<test::be16_t, test::hex_number> {
+    /** Text. */
+    static constexpr output_kind output = output_kind::text;
+
+    /** Four characters. */
+    static std::size_t encoded_size(test::be16_t const& /*format*/,
+                                    test::hex_number const& /*held_value*/) noexcept {
+        return 4;
+    }
+
+    /** Writes the four digits into `output_characters`, which must hold them. */
+    static result<std::size_t> encode(test::be16_t const& /*format*/,
+                                      test::hex_number const& held_value,
+                                      std::span<char> output_characters) noexcept {
+        if (output_characters.size() < 4) {
+            return error::output_too_small;
+        }
+        constexpr std::string_view digits = "0123456789abcdef";
+        for (std::size_t index = 0; index < 4; ++index) {
+            output_characters[index] =
+                digits[(static_cast<unsigned>(held_value.value) >> (12U - (4U * index))) & 15U];
+        }
+        return std::size_t{4};
+    }
+
+    /** Reads four digits: another length is invalid_length, another character invalid_character. */
+    static result<test::hex_number> decode(test::be16_t const& /*format*/,
+                                           std::string_view text_value) noexcept {
+        if (text_value.size() != 4) {
+            return error::invalid_length;
+        }
+        unsigned bits = 0;
+        constexpr std::string_view digits = "0123456789abcdef";
+        for (char const digit : text_value) {
+            auto const position = digits.find(digit);
+            if (position == std::string_view::npos) {
+                return error::invalid_character;
+            }
+            bits = (bits << 4U) | static_cast<unsigned>(position);
+        }
+        return test::hex_number{static_cast<std::uint16_t>(bits)};
     }
 };
 

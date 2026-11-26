@@ -23,6 +23,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -68,7 +69,13 @@ constexpr auto default_encode_type() noexcept {
         }
     } else if constexpr (byte_input<Input> && has_codec<F> &&
                          static_input_size_v<Input> != std::dynamic_extent) {
-        return std::type_identity<text<codec<F>::max_encoded_size(static_input_size_v<Input>)>>{};
+        constexpr std::size_t bound = codec<F>::max_encoded_size(static_input_size_v<Input>);
+        // A bound that saturates is no size to hold in place: the run-time path refuses the input.
+        if constexpr (bound != std::numeric_limits<std::size_t>::max()) {
+            return std::type_identity<text<bound>>{};
+        } else {
+            return std::type_identity<std::string>{};
+        }
     } else {
         return std::type_identity<std::string>{};
     }
@@ -85,7 +92,13 @@ using default_encode_result = decltype(default_encode_type<F, Input>())::type;
 template <class F, class Text>
 constexpr auto default_decode_type() noexcept {
     if constexpr (has_codec<F> && static_input_size_v<Text> != std::dynamic_extent) {
-        return std::type_identity<bytes<codec<F>::max_decoded_size(static_input_size_v<Text>)>>{};
+        constexpr std::size_t bound = codec<F>::max_decoded_size(static_input_size_v<Text>);
+        // A bound that saturates is no size to hold in place: the run-time path refuses the text.
+        if constexpr (bound != std::numeric_limits<std::size_t>::max()) {
+            return std::type_identity<bytes<bound>>{};
+        } else {
+            return std::type_identity<std::vector<std::uint8_t>>{};
+        }
     } else {
         return std::type_identity<std::vector<std::uint8_t>>{};
     }
@@ -108,10 +121,20 @@ template <class Target>
 inline constexpr bool decode_is_fixed =
     is_fixed_result<Target> || fixed_target<Target> || is_byte_array<Target>;
 
-/** Whether a typed decode into `Value` allocates nothing and cannot throw. */
+/**
+ Whether a typed decode into `Value` in `F` cannot throw: a value codec's decode is `noexcept` as
+ the value codec declares it, so that an allocating value codec's exception propagates (owner
+ decision 24); a byte result is when it holds its bytes in place.
+*/
 template <class Value, class F>
-inline constexpr bool typed_decode_is_fixed =
-    value_decodable<Value, F> || (has_codec<F> && decode_is_fixed<Value>);
+constexpr bool typed_decode_is_noexcept() noexcept {
+    if constexpr (value_decodable<Value, F>) {
+        return noexcept(value_codec<F, Value>::decode(std::declval<F const&>(),
+                                                      std::declval<value_input_view<F, Value>>()));
+    } else {
+        return has_codec<F> && decode_is_fixed<Value>;
+    }
+}
 
 /**
  Encodes into a `Result`, which `encode` picked for the pair (D9): the exact size is asked, the
@@ -161,8 +184,11 @@ template <class Result, class F, class Input>
     if (!written_size) {
         return written_size.error();
     }
+    // Read unchecked: the error was returned above.
     if constexpr (is_fixed_result<Result>) {
         fixed_access::resize(output_value, written_size.unsafe_value());
+    } else {
+        output_value.resize(written_size.unsafe_value());
     }
     return output_value;
 }
@@ -217,6 +243,8 @@ template <class Target, class F, class Text>
     }
     if constexpr (is_fixed_result<Target>) {
         fixed_access::resize(target_value, written_count.unsafe_value());
+    } else if constexpr (!fixed_target<Target> && !is_byte_array<Target>) {
+        target_value.resize(written_count.unsafe_value());
     }
     return target_value;
 }
@@ -346,9 +374,11 @@ template <format F, detail::text_input Text>
  a format with a `codec`: a `std::array<std::uint8_t, N>`, which takes exactly `N` bytes, or a
  type of `fixed_byte_storage`, which takes exactly its size (@ref error::invalid_length
  otherwise); a `bytes<N>`, which takes up to `N` bytes (@ref error::output_too_small otherwise);
- a `std::string` or a `std::vector<std::uint8_t>`, which take the heap. It is `noexcept` for every
- one of these but the last two, which allocate. A pair `F` does not convert stops the build with a
- message that the format does not convert this type.
+ a `std::string` or a `std::vector<std::uint8_t>`, which take the heap. It is `noexcept` for the
+ fixed byte results, and for a value codec as the value codec's `decode` is declared; the heap
+ types allocate and are not. A pair `F` does not convert stops the build with a message that the
+ format does not convert this type, and an input the pair does not read (a byte input given to a
+ decode of text, a value codec of bytes given a text) with one that names the input's type.
 
  @tparam Value The type to decode into.
  @tparam F The format's type.
@@ -359,7 +389,7 @@ template <format F, detail::text_input Text>
 */
 template <class Value, class F, class Input>
 [[nodiscard]] result<Value> decode(F const& format_value, Input const& input_value) noexcept(
-    detail::typed_decode_is_fixed<Value, F>) {
+    detail::typed_decode_is_noexcept<Value, F>()) {
     if constexpr (detail::value_decodable<Value, F>) {
         using value_type = value_codec<F, Value>;
         if constexpr (value_type::output == output_kind::bytes && detail::byte_input<Input>) {
@@ -367,12 +397,18 @@ template <class Value, class F, class Input>
         } else if constexpr (value_type::output == output_kind::text && detail::text_input<Input>) {
             return value_type::decode(format_value, detail::text_view(input_value));
         } else {
-            detail::refuse<Value, F>();
+            // The pair converts; this input is not what the value codec reads.
+            detail::refuse<Input, F>();
             return make_error_code(error::invalid_length);
         }
-    } else if constexpr (detail::byte_result<Value> && detail::has_codec<F> &&
-                         detail::text_input<Input>) {
-        return detail::decode_as<Value>(format_value, input_value);
+    } else if constexpr (detail::byte_result<Value> && detail::has_codec<F>) {
+        if constexpr (detail::text_input<Input>) {
+            return detail::decode_as<Value>(format_value, input_value);
+        } else {
+            // The pair converts; this input is not a text.
+            detail::refuse<Input, F>();
+            return make_error_code(error::invalid_length);
+        }
     } else {
         detail::refuse<Value, F>();
         return make_error_code(error::invalid_length);

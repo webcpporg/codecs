@@ -10,6 +10,8 @@
 
 #include "support/be16.hpp"
 #include "support/letters.hpp"
+#include "support/saturating.hpp"
+#include "support/shrinking.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/secure/secret.hpp>
@@ -82,6 +84,17 @@ static_assert(returns<codecs::result<std::vector<std::uint8_t>>,
                       decltype(codecs::decode(test::letters, std::declval<std::string_view>()))>);
 static_assert(returns<codecs::result<std::vector<std::uint8_t>>,
                       decltype(codecs::decode(test::letters, "abpp"))>);
+
+// An empty input of static size: text<0>; a bound that saturates is not a size held in place.
+static_assert(returns<codecs::result<codecs::text<0>>,
+                      decltype(codecs::encode(
+                          test::letters, std::declval<std::array<std::uint8_t, 0> const&>()))>);
+static_assert(returns<codecs::result<std::string>,
+                      decltype(codecs::encode(
+                          test::saturating, std::declval<std::array<std::uint8_t, 5> const&>()))>);
+static_assert(returns<codecs::result<std::vector<std::uint8_t>>,
+                      decltype(codecs::decode(test::saturating,
+                                              std::declval<std::array<char, 9> const&>()))>);
 
 // A typed value whose value codec states a bound: bytes<2>.
 static_assert(returns<codecs::result<codecs::bytes<2>>,
@@ -157,6 +170,65 @@ void decodes_to_the_heap() {
     BOOST_TEST(from_literal.value() == expected);
 }
 
+void empty_inputs_give_empty_results() {
+    auto const empty_fixed_text = codecs::encode(test::letters, std::array<std::uint8_t, 0>{});
+    BOOST_TEST(empty_fixed_text.has_value());
+    BOOST_TEST_EQ(empty_fixed_text.value().size(), 0U);
+    BOOST_TEST(empty_fixed_text.value().view().empty());
+    auto const empty_heap_bytes = codecs::decode(test::letters, "");
+    BOOST_TEST(empty_heap_bytes.has_value());
+    BOOST_TEST(empty_heap_bytes.value().empty());
+    auto const empty_string_bytes = codecs::decode(test::letters, std::string{});
+    BOOST_TEST(empty_string_bytes.has_value());
+    BOOST_TEST(empty_string_bytes.value().empty());
+}
+
+void an_input_whose_bound_saturates_is_too_long() {
+    // The format's bound saturates past 4 bytes and 8 characters; its functions, which write `!`
+    // and report checksum_mismatch, are never reached.
+    auto const heap_input = codecs::encode(
+        test::saturating, std::vector<std::uint8_t>(test::saturating_t::most_bytes + 1));
+    BOOST_TEST(!heap_input.has_value());
+    BOOST_TEST(heap_input.error() == codecs::error::input_too_long);
+    auto const static_input = codecs::encode(
+        test::saturating, std::array<std::uint8_t, test::saturating_t::most_bytes + 1>{});
+    BOOST_TEST(!static_input.has_value());
+    BOOST_TEST(static_input.error() == codecs::error::input_too_long);
+    std::string const long_string(test::saturating_t::most_characters + 1, 'a');
+    auto const heap_text = codecs::decode(test::saturating, long_string);
+    BOOST_TEST(!heap_text.has_value());
+    BOOST_TEST(heap_text.error() == codecs::error::input_too_long);
+    auto const static_text = codecs::decode(
+        test::saturating, std::array<char, test::saturating_t::most_characters + 1>{});
+    BOOST_TEST(!static_text.has_value());
+    BOOST_TEST(static_text.error() == codecs::error::input_too_long);
+    // Up to the bound the format's own functions run.
+    auto const at_bound =
+        codecs::encode(test::saturating, std::vector<std::uint8_t>(test::saturating_t::most_bytes));
+    BOOST_TEST(at_bound.error() == codecs::error::checksum_mismatch);
+}
+
+void a_heap_result_holds_what_was_written() {
+    // shrinking asks for one element more than it writes: every result holds the written count,
+    // the fixed ones and the heap ones.
+    std::vector<std::uint8_t> const heap_bytes{0x01, 0xff};
+    auto const heap_text = codecs::encode(test::shrinking, heap_bytes);
+    BOOST_TEST(heap_text.has_value());
+    BOOST_TEST_EQ(heap_text.value().size(), 4U);
+    BOOST_TEST(heap_text.value() == "abpp");
+    auto const fixed_text =
+        codecs::encode(test::shrinking, std::array<std::uint8_t, 2>{0x01, 0xff});
+    BOOST_TEST(fixed_text.has_value());
+    BOOST_TEST_EQ(fixed_text.value().size(), 4U);
+    BOOST_TEST(fixed_text.value().view() == "abpp");
+    auto const heap_decoded = codecs::decode(test::shrinking, std::string{"abpp"});
+    BOOST_TEST(heap_decoded.has_value());
+    BOOST_TEST((heap_decoded.value() == heap_bytes));
+    auto const fixed_decoded = codecs::decode(test::shrinking, codecs::text<4>{});
+    BOOST_TEST(fixed_decoded.has_value());
+    BOOST_TEST_EQ(fixed_decoded.value().size(), 0U);
+}
+
 void the_errors_reach_the_caller() {
     auto const odd = codecs::decode(test::letters, std::string{"abp"});
     BOOST_TEST(!odd.has_value());
@@ -178,6 +250,9 @@ int main() {
     encodes_a_typed_value();
     a_fixed_text_round_trips_with_no_heap();
     decodes_to_the_heap();
+    empty_inputs_give_empty_results();
+    an_input_whose_bound_saturates_is_too_long();
+    a_heap_result_holds_what_was_written();
     the_errors_reach_the_caller();
     return boost::report_errors();
 }

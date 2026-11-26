@@ -55,5 +55,8 @@ static_assert(!noexcept(codecs::decode<std::string>(test::letters, "ab")));
 static_assert(!noexcept(codecs::decode<std::vector<std::uint8_t>>(test::letters, "ab")));
 // The buffer forms of a value codec.
 static_assert(noexcept(codecs::encode(test::be16, test::number{}, std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::encode(test::be16, test::hex_number{}, std::span<char>{})));
+// The default result of a value codec of text with no stated bound is the heap.
+static_assert(!noexcept(codecs::encode(test::be16, test::hex_number{})));
 
 }  // namespace

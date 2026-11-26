@@ -329,8 +329,9 @@ concept value_decodable = requires {
  specialized, or `value_codec<F, V>` is specialized with `encode` and `encoded_size`.
 
  A byte input is a contiguous sized range of `std::uint8_t`, `unsigned char`, `char` or
- `std::byte`, or a type with a static constexpr `size()` that converts to
- `std::span<std::uint8_t const, size()>`, as `secure::secret<N>`.
+ `std::byte`, a type with a static constexpr `size()` that converts to
+ `std::span<std::uint8_t const, size()>`, as `secure::secret<N>`, or a fixed result (`text<N>`,
+ `bytes<N>`), which is read through its `view()`.
 
  @tparam V The value's type.
  @tparam F The format's type.
@@ -341,8 +342,9 @@ concept encodable =
 
 /**
  Whether a value of type `V` decodes from the format `F`: `V` is a byte result the core builds
- (`std::string`, `std::vector<std::uint8_t>`, `std::array<std::uint8_t, N>`) and `codec<F>` is
- specialized, or `value_codec<F, V>` is specialized with `decode`.
+ (`std::string`, `std::vector<std::uint8_t>`, `std::array<std::uint8_t, N>`, `bytes<N>`, or a
+ library's fixed type with a `fixed_byte_storage`) and `codec<F>` is specialized, or
+ `value_codec<F, V>` is specialized with `decode`.
 
  @tparam V The value's type.
  @tparam F The format's type.

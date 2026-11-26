@@ -17,3 +17,4 @@ build-project refused_decode ;
 build-project refused_pair ;
 build-project refused_encode ;
 build-project refused_encode_only ;
+build-project refused_input ;

@@ -6,8 +6,8 @@
 
 /**
  The fixed results of webcpp::codecs: `text<N>` and `bytes<N>`, which hold their elements in
- place, and the specialization point `fixed_byte_storage` that lets a library's fixed type be the
- target of a typed decode.
+ place and are inputs too. The specialization point `fixed_byte_storage`, which lets a library's
+ fixed type be the target of a typed decode, is declared in contract.hpp.
 */
 #ifndef WEBCPP_CODECS_DETAIL_CORE_RESULTS_HPP
 #define WEBCPP_CODECS_DETAIL_CORE_RESULTS_HPP

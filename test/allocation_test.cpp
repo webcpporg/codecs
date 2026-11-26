@@ -27,6 +27,7 @@
 #include <memory>
 #include <new>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -278,7 +279,57 @@ void check_fixed_results() {
             codecs::decode<test::number>(test::be16, std::array<std::uint8_t, 3>{}).has_value();
     });
     BOOST_TEST(!verdict);
+    // The buffer form of a value codec of text (F16): characters, nothing allocated.
+    std::array<char, 8> output_characters{};
+    expect_no_allocation("a value codec of text's buffer form", [&] {
+        verdict =
+            codecs::encode(test::be16, test::hex_number{0x1234}, output_characters).has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("a value codec of text's refused buffer", [&] {
+        verdict = codecs::encode(test::be16, test::hex_number{0x1234},
+                                 std::span<char>{output_characters}.first(3))
+                      .has_value();
+    });
+    BOOST_TEST(!verdict);
     static_cast<void>(sink);
+}
+
+/** The default and typed forms refuse an input whose bound saturates (Review Focus 2) before they
+ allocate anything: the heap results are never built. */
+void check_saturating_refusals() {
+    std::vector<std::uint8_t> const long_bytes(test::saturating_t::most_bytes + 1);
+    std::string const long_text(test::saturating_t::most_characters + 1, 'a');
+    std::array<std::uint8_t, test::saturating_t::most_bytes + 1> const long_array{};
+    std::array<char, test::saturating_t::most_characters + 1> long_characters{};
+    long_characters.fill('a');
+    bool volatile verdict = true;
+    expect_no_allocation("default encode of an input whose bound saturates", [&] {
+        verdict = codecs::encode(test::saturating, long_bytes).has_value() ||
+                  codecs::encode(test::saturating, long_array).has_value();
+    });
+    BOOST_TEST(!verdict);
+    expect_no_allocation("default decode of a text whose bound saturates", [&] {
+        verdict = codecs::decode(test::saturating, long_text).has_value() ||
+                  codecs::decode(test::saturating, long_characters).has_value();
+    });
+    BOOST_TEST(!verdict);
+    expect_no_allocation("typed decode of a text whose bound saturates", [&] {
+        verdict =
+            codecs::decode<std::vector<std::uint8_t>>(test::saturating, long_text).has_value() ||
+            codecs::decode<std::string>(test::saturating, long_text).has_value() ||
+            codecs::decode<std::array<std::uint8_t, 2>>(test::saturating, long_text).has_value() ||
+            codecs::decode<codecs::bytes<2>>(test::saturating, long_text).has_value() ||
+            codecs::decode<key_pair>(test::saturating, long_text).has_value();
+    });
+    BOOST_TEST(!verdict);
+    // The refusals are input_too_long, so that none of the format's own functions ran.
+    BOOST_TEST(codecs::encode(test::saturating, long_bytes).error() ==
+               codecs::error::input_too_long);
+    BOOST_TEST(codecs::decode(test::saturating, long_text).error() ==
+               codecs::error::input_too_long);
+    BOOST_TEST(codecs::decode<std::string>(test::saturating, long_text).error() ==
+               codecs::error::input_too_long);
 }
 
 }  // namespace
@@ -288,5 +339,6 @@ int main() {
     control_counts_every_form();
     check_buffer_forms();
     check_fixed_results();
+    check_saturating_refusals();
     return boost::report_errors();
 }
