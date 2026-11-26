@@ -49,13 +49,11 @@ static_assert(!codecs::is_constant_time_v<test::frame_to_bytes>);
 static_assert(!codecs::is_constant_time_v<test::frame_to_image>);
 
 /** Five packets of 1, 0, 2, 1 and 2 frames. */
-constexpr std::array<test::packet, 5> packets{{
-    {.index = 0, .frames = 1},
-    {.index = 1, .frames = 0},
-    {.index = 2, .frames = 2},
-    {.index = 3, .frames = 1},
-    {.index = 4, .frames = 2},
-}};
+constexpr std::array<test::packet, 5> packets{
+    test::packet{.index = 0, .frames = 1}, test::packet{.index = 1, .frames = 0},
+    test::packet{.index = 2, .frames = 2}, test::packet{.index = 3, .frames = 1},
+    test::packet{.index = 4, .frames = 2},
+};
 
 /** Whether `actual` is a value of `expected_count` elements and `expected_flow`. */
 bool is_step(codecs::result<codecs::step> const& actual, std::size_t expected_count,
