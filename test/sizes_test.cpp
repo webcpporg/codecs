@@ -11,6 +11,7 @@
 // is refused (Review Focus 2).
 
 #include "support/letters.hpp"
+#include "support/saturating.hpp"
 
 #include <webcpp/codecs.hpp>
 
@@ -111,6 +112,12 @@ void each_byte_input() {
     auto const from_string = codecs::decode(test::letters, text_input, decoded);
     BOOST_TEST(from_string.has_value() && *from_string == 1U);
     BOOST_TEST_EQ(decoded[0], 0x01U);
+    // A range of char is a text, read whole, with no std::string_view around it.
+    std::array<char, 2> const array_text{'p', 'a'};
+    auto const from_array = codecs::decode(test::letters, array_text, decoded);
+    BOOST_TEST(from_array.has_value() && *from_array == 1U);
+    BOOST_TEST_EQ(decoded[0], 0xf0U);
+    BOOST_TEST_EQ(codecs::max_decoded_size(test::letters, array_text), 1U);
 }
 
 /** 32 bytes need 64 letters: 63 are refused, and the buffer is unchanged. */
@@ -183,6 +190,42 @@ void empty_input() {
     BOOST_TEST_EQ(codecs::max_decoded_size(test::letters, std::string{}), 0U);
 }
 
+/**
+ An input whose bound saturates is input_too_long in every form, before the codec runs, and the
+ output is untouched (Review Focus 2); one byte or character less reaches the codec, the control.
+*/
+void saturated_bounds() {
+    constexpr std::size_t most_bytes = test::saturating_t::most_bytes;
+    constexpr std::size_t most_characters = test::saturating_t::most_characters;
+    std::array<std::uint8_t, most_bytes + 1> const long_input{};
+    std::array<char, 16> output{};
+    output.fill('#');
+    BOOST_TEST_EQ(codecs::encoded_size(test::saturating, long_input), size_maximum);
+    auto const encoded = codecs::encode(test::saturating, long_input, output);
+    BOOST_TEST(!encoded.has_value());
+    BOOST_TEST(encoded.error() == codecs::error::input_too_long);
+    BOOST_TEST(std::ranges::all_of(output, [](char held) { return held == '#'; }));
+    std::array<std::uint8_t, most_bytes> const fitting_input{};
+    auto const reached = codecs::encode(test::saturating, fitting_input, output);
+    BOOST_TEST(!reached.has_value());
+    BOOST_TEST(reached.error() == codecs::error::checksum_mismatch);
+    BOOST_TEST_EQ(output[0], '!');
+
+    std::array<char, most_characters + 1> long_text{};
+    long_text.fill('a');
+    std::array<std::uint8_t, 16> decoded{};
+    decoded.fill(0x23);
+    BOOST_TEST_EQ(codecs::max_decoded_size(test::saturating, long_text), size_maximum);
+    auto const read = codecs::decode(test::saturating, long_text, decoded);
+    BOOST_TEST(!read.has_value());
+    BOOST_TEST(read.error() == codecs::error::input_too_long);
+    BOOST_TEST(std::ranges::all_of(decoded, [](std::uint8_t held) { return held == 0x23U; }));
+    auto const text_reached = codecs::decode(
+        test::saturating, std::string_view{long_text.data(), most_characters}, decoded);
+    BOOST_TEST(!text_reached.has_value());
+    BOOST_TEST(text_reached.error() == codecs::error::checksum_mismatch);
+}
+
 /** A text decoded into its own storage (Review Focus 4). */
 void in_place() {
     std::array<char, 6> buffer{'a', 'b', 'p', 'p', 'h', 'h'};
@@ -206,6 +249,7 @@ int main() {
     short_output();
     refused_text();
     empty_input();
+    saturated_bounds();
     in_place();
     return boost::report_errors();
 }

@@ -74,8 +74,8 @@ template <format F>
 }  // namespace detail
 
 /**
- The exact size of what `encode` writes for `input` in `format`: characters, or bytes for a value
- codec of bytes.
+ The exact size of what `encode` writes for `input_value` in `format_value`: characters, or bytes
+ for a value codec of bytes.
 
  It is a constant expression where the format and the input are, and the input's bytes are
  `std::uint8_t` or `unsigned char` (or the input is a value of a value codec whose `encoded_size`
@@ -86,16 +86,17 @@ template <format F>
 
  @tparam F The format's type.
  @tparam Input The input's type: a byte input, or a value of a value codec.
- @param format The format.
- @param input The bytes, or the value, to encode.
+ @param format_value The format.
+ @param input_value The bytes, or the value, to encode.
  @return The size, `SIZE_MAX` when it does not fit in `std::size_t`.
 */
 template <format F, class Input>
-[[nodiscard]] constexpr std::size_t encoded_size(F const& format, Input const& input) noexcept {
+[[nodiscard]] constexpr std::size_t encoded_size(F const& format_value,
+                                                 Input const& input_value) noexcept {
     if constexpr (detail::value_encodable<Input, F>) {
-        return value_codec<F, Input>::encoded_size(format, input);
+        return value_codec<F, Input>::encoded_size(format_value, input_value);
     } else if constexpr (detail::byte_input<Input> && detail::has_codec<F>) {
-        return codec<F>::encoded_size(format, detail::input_bytes(input));
+        return codec<F>::encoded_size(format_value, detail::input_bytes(input_value));
     } else {
         detail::refuse<Input, F>();
         return 0;
@@ -103,35 +104,38 @@ template <format F, class Input>
 }
 
 /**
- A bound on the bytes `decode` writes for `text` in `format`, from the text's size alone.
+ A bound on the bytes `decode` writes for `text_value` in `format_value`, from the text's size
+ alone.
 
  It is a constant expression where the format and the text are. A format with no `codec`
- specialization stops the build with a message that the format does not convert bytes.
+ specialization stops the build with a message that the format does not convert bytes (named
+ `webcpp::codecs::detail::decoded_bytes`).
 
  @tparam F The format's type.
- @tparam Text The text's type: anything a `std::string_view` is made from.
- @param format The format.
- @param text The text; a string literal is read up to its terminating zero.
+ @tparam Text The text's type: anything a `std::string_view` is made from, or a contiguous
+ sized range of `char`.
+ @param format_value The format.
+ @param text_value The text; a string literal is read up to its terminating zero.
  @return The bound, `SIZE_MAX` when it does not fit in `std::size_t`.
 */
 template <format F, detail::text_input Text>
-[[nodiscard]] constexpr std::size_t max_decoded_size([[maybe_unused]] F const& format,
-                                                     Text const& text) noexcept {
+[[nodiscard]] constexpr std::size_t max_decoded_size([[maybe_unused]] F const& format_value,
+                                                     Text const& text_value) noexcept {
     if constexpr (detail::has_codec<F>) {
-        return codec<F>::max_decoded_size(detail::text_view(text).size());
+        return codec<F>::max_decoded_size(detail::text_view(text_value).size());
     } else {
-        detail::refuse<std::span<std::uint8_t>, F>();
+        detail::refuse<detail::decoded_bytes, F>();
         return 0;
     }
 }
 
 /**
- Encodes `input` in `format` into the caller's buffer, allocating nothing.
+ Encodes `input_value` in `format_value` into the caller's buffer, allocating nothing.
 
  The checks come first, and on every error nothing is written: an input whose encoding does not
- fit in `std::size_t` is @ref error::input_too_long, before it is read; an `output` shorter than
- the exact size is @ref error::output_too_small. The text is then written at the start of
- `output`, whose other characters are unchanged.
+ fit in `std::size_t` is @ref error::input_too_long, before it is read; an `output_buffer` shorter
+ than the exact size is @ref error::output_too_small. The text is then written at the start of
+ `output_buffer`, whose other characters are unchanged.
 
  A format with no `codec` specialization stops the build with a message that the format does not
  convert this type.
@@ -140,24 +144,24 @@ template <format F, detail::text_input Text>
  @tparam Input The input's type: a contiguous sized range of `std::uint8_t`, `unsigned char`,
  `char` or `std::byte` (a string literal is read without its terminating zero), or a type of a
  constant `size()` that converts to a span of that many bytes, as `secure::secret<N>`.
- @param format The format.
- @param input The bytes to encode.
- @param output The buffer the text is written to.
+ @param format_value The format.
+ @param input_value The bytes to encode.
+ @param output_buffer The buffer the text is written to.
  @return The number of characters written, or the error.
 */
 template <format F, detail::byte_input Input>
-[[nodiscard]] result<std::size_t> encode(F const& format, Input const& input,
-                                         std::span<char> output) noexcept {
+[[nodiscard]] result<std::size_t> encode(F const& format_value, Input const& input_value,
+                                         std::span<char> output_buffer) noexcept {
     if constexpr (detail::has_codec<F>) {
-        std::span<std::uint8_t const> const input_view = detail::input_bytes(input);
-        if (auto const size_fault = detail::input_size_fault(format, input_view.size())) {
+        std::span<std::uint8_t const> const input_view = detail::input_bytes(input_value);
+        if (auto const size_fault = detail::input_size_fault(format_value, input_view.size())) {
             return *size_fault;
         }
-        std::size_t const text_size = codec<F>::encoded_size(format, input_view);
-        if (output.size() < text_size) {
+        std::size_t const text_size = codec<F>::encoded_size(format_value, input_view);
+        if (output_buffer.size() < text_size) {
             return error::output_too_small;
         }
-        return codec<F>::encode(format, input_view, output.first(text_size));
+        return codec<F>::encode(format_value, input_view, output_buffer.first(text_size));
     } else {
         detail::refuse<Input, F>();
         return std::size_t{0};
@@ -165,45 +169,47 @@ template <format F, detail::byte_input Input>
 }
 
 /**
- Decodes `text` in `format` into the caller's buffer, allocating nothing.
+ Decodes `text_value` in `format_value` into the caller's buffer, allocating nothing.
 
  The checks come first, and on every error nothing is written: a text whose bytes do not fit in
  `std::size_t` is @ref error::input_too_long, before it is read; then the whole text is checked,
- and its data error with the lowest value of @ref error is returned; then an `output` shorter
- than the exact size is @ref error::output_too_small. The bytes are then written at the start of
- `output`, whose other bytes are unchanged. Where the format's page says so, `output` may be the
- text's own storage.
+ and its data error with the lowest value of @ref error is returned; then an `output_buffer`
+ shorter than the exact size is @ref error::output_too_small. The bytes are then written at the
+ start of `output_buffer`, whose other bytes are unchanged. Where the format's page says so,
+ `output_buffer` may be the text's own storage.
 
  A format with no `codec` specialization stops the build with a message that the format does not
- convert bytes.
+ convert bytes (named `webcpp::codecs::detail::decoded_bytes`).
 
  @tparam F The format's type.
- @tparam Text The text's type: anything a `std::string_view` is made from.
- @param format The format.
- @param text The text to decode; a string literal is read up to its terminating zero.
- @param output The buffer the bytes are written to.
+ @tparam Text The text's type: anything a `std::string_view` is made from, or a contiguous
+ sized range of `char`.
+ @param format_value The format.
+ @param text_value The text to decode; a string literal is read up to its terminating zero.
+ @param output_buffer The buffer the bytes are written to.
  @return The number of bytes written, or the error.
 */
 template <format F, detail::text_input Text>
-[[nodiscard]] result<std::size_t> decode(F const& format, Text const& text,
-                                         std::span<std::uint8_t> output) noexcept {
+[[nodiscard]] result<std::size_t> decode(F const& format_value, Text const& text_value,
+                                         std::span<std::uint8_t> output_buffer) noexcept {
     if constexpr (detail::has_codec<F>) {
-        std::string_view const text_characters = detail::text_view(text);
-        if (auto const size_fault = detail::text_size_fault(format, text_characters.size())) {
+        std::string_view const text_characters = detail::text_view(text_value);
+        if (auto const size_fault = detail::text_size_fault(format_value, text_characters.size())) {
             return *size_fault;
         }
-        result<std::size_t> const byte_count = codec<F>::decoded_size(format, text_characters);
+        result<std::size_t> const byte_count =
+            codec<F>::decoded_size(format_value, text_characters);
         if (!byte_count) {
             return byte_count;
         }
         // Read unchecked: the error was returned above.
         std::size_t const bytes_size = byte_count.unsafe_value();
-        if (output.size() < bytes_size) {
+        if (output_buffer.size() < bytes_size) {
             return error::output_too_small;
         }
-        return codec<F>::decode(format, text_characters, output.first(bytes_size));
+        return codec<F>::decode(format_value, text_characters, output_buffer.first(bytes_size));
     } else {
-        detail::refuse<std::span<std::uint8_t>, F>();
+        detail::refuse<detail::decoded_bytes, F>();
         return std::size_t{0};
     }
 }

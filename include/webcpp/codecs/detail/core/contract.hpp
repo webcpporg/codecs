@@ -83,11 +83,13 @@ struct codec;
      static constexpr codecs::output_kind output = codecs::output_kind::bytes;
      static constexpr bool secret = true;                  // optional; false when absent
      static constexpr std::size_t max_encoded_size = 138;  // optional; a fixed result when present
-     static std::size_t encoded_size(Format const& format, Value const& value) noexcept;
-     static result<std::size_t> encode(Format const& format, Value const& value,
+     static std::size_t encoded_size(crypto::formats::pkcs8_t const& format,
+                                     crypto::curves::p256::keypair const& value) noexcept;
+     static result<std::size_t> encode(crypto::formats::pkcs8_t const& format,
+                                       crypto::curves::p256::keypair const& value,
                                        std::span<std::uint8_t> output) noexcept;
-     static result<Value> decode(Format const& format,
-                                 std::span<std::uint8_t const> input) noexcept;
+     static result<crypto::curves::p256::keypair> decode(
+         crypto::formats::pkcs8_t const& format, std::span<std::uint8_t const> input) noexcept;
  };
  @endcode
 
@@ -147,9 +149,19 @@ concept static_byte_view = requires { typename std::integral_constant<std::size_
 template <class T>
 concept byte_input = byte_range<std::remove_cvref_t<T>> || static_byte_view<std::remove_cvref_t<T>>;
 
-/** A text input: anything a `std::string_view` is made from. */
+/** A contiguous sized range of `char`. */
 template <class T>
-concept text_input = std::convertible_to<T const&, std::string_view>;
+concept char_range =
+    std::ranges::contiguous_range<T const&> && std::ranges::sized_range<T const&> &&
+    std::same_as<std::remove_cv_t<std::ranges::range_value_t<T const&>>, char>;
+
+/**
+ A text input: anything a `std::string_view` is made from, a contiguous sized range of `char`
+ included (D7).
+*/
+template <class T>
+concept text_input =
+    std::convertible_to<T const&, std::string_view> || char_range<std::remove_cvref_t<T>>;
 
 /** The size of an input known at compile time, else `std::dynamic_extent`. */
 template <class T>
@@ -292,6 +304,12 @@ template <class Value, class Format>
 inline constexpr bool converts = false;
 
 /**
+ The bytes a decode writes, as a refusal names them: a type that prints alike on every target,
+ where a span would print its extent and a vector its allocator.
+*/
+struct decoded_bytes {};
+
+/**
  Stops the build: the format `Format` does not convert the type `Value` in the direction of the
  operation that calls this, which has found that the pair is not `encodable` or not `decodable`.
 */
@@ -305,17 +323,20 @@ constexpr void refuse() noexcept {
 
 /**
  The characters of a text input; an array of `char` is read up to its first zero and never past
- its end, as a string literal is read as a `std::string_view` (B5).
+ its end, as a string literal is read as a `std::string_view` (B5), and another range of `char`
+ whole.
 */
 template <text_input Text>
-[[nodiscard]] constexpr std::string_view text_view(Text const& text) noexcept {
+[[nodiscard]] constexpr std::string_view text_view(Text const& text_value) noexcept {
     if constexpr (std::is_array_v<Text>) {
-        auto const characters_end = std::ranges::find(text, '\0');
+        auto const characters_end = std::ranges::find(text_value, '\0');
         auto const character_count = static_cast<std::size_t>(
-            std::ranges::distance(std::ranges::begin(text), characters_end));
-        return {std::ranges::data(text), character_count};
+            std::ranges::distance(std::ranges::begin(text_value), characters_end));
+        return {std::ranges::data(text_value), character_count};
+    } else if constexpr (std::convertible_to<Text const&, std::string_view>) {
+        return text_value;
     } else {
-        return text;
+        return {std::ranges::data(text_value), std::ranges::size(text_value)};
     }
 }
 
@@ -324,21 +345,23 @@ template <text_input Text>
  its `std::string_view`.
 */
 template <byte_input Input>
-[[nodiscard]] constexpr std::span<std::uint8_t const> input_bytes(Input const& input) noexcept {
+[[nodiscard]] constexpr std::span<std::uint8_t const> input_bytes(
+    Input const& input_value) noexcept {
     if constexpr (text_input<Input>) {
-        std::string_view const characters = text_view(input);
+        std::string_view const input_characters = text_view(input_value);
         // A char is read through an unsigned char, which may alias any object.
-        return {reinterpret_cast<std::uint8_t const*>(characters.data()), characters.size()};
+        return {reinterpret_cast<std::uint8_t const*>(input_characters.data()),
+                input_characters.size()};
     } else if constexpr (static_byte_view<Input>) {
-        return std::span<std::uint8_t const, Input::size()>{input};
+        return std::span<std::uint8_t const, Input::size()>{input_value};
     } else if constexpr (std::same_as<std::remove_cv_t<std::ranges::range_value_t<Input const&>>,
                                       std::uint8_t>) {
-        return {std::ranges::data(input), std::ranges::size(input)};
+        return {std::ranges::data(input_value), std::ranges::size(input_value)};
     } else {
-        // A std::byte or a char is read through an unsigned char, which may alias any object.
+        // A std::byte is read through an unsigned char, which may alias any object.
         auto const* const first_byte =
-            reinterpret_cast<std::uint8_t const*>(std::ranges::data(input));
-        return {first_byte, std::ranges::size(input)};
+            reinterpret_cast<std::uint8_t const*>(std::ranges::data(input_value));
+        return {first_byte, std::ranges::size(input_value)};
     }
 }
 

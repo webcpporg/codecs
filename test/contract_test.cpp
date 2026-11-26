@@ -83,6 +83,13 @@ static_assert(codecs::detail::text_input<std::string>);
 // NOLINTNEXTLINE(modernize-avoid-c-arrays): the kind of input under test
 static_assert(codecs::detail::text_input<char[4]>);
 static_assert(!codecs::detail::text_input<std::vector<std::uint8_t>>);
+// A contiguous sized range of char is a text too (D7).
+static_assert(codecs::detail::text_input<std::vector<char>>);
+static_assert(codecs::detail::text_input<std::array<char, 4>>);
+static_assert(codecs::detail::text_input<std::span<char const>>);
+static_assert(codecs::detail::text_input<std::span<char const, 2> const&>);
+static_assert(!codecs::detail::text_input<std::array<std::byte, 4>>);
+static_assert(!codecs::detail::text_input<std::span<std::uint8_t const>>);
 
 // The pairs that encode and decode (D5).
 static_assert(codecs::encodable<std::vector<std::uint8_t>, test::letters_t>);
@@ -134,6 +141,12 @@ void text_view_of_each_input() {
     BOOST_TEST_EQ(codecs::detail::text_view("abcd"), "abcd");
     BOOST_TEST_EQ(codecs::detail::text_view(std::string{"ab"}), "ab");
     BOOST_TEST_EQ(codecs::detail::text_view(std::string_view{"a\0b", 3}).size(), 3U);
+    // A range of char that is no array is read whole, a zero included.
+    std::vector<char> const heap_text{'a', '\0', 'b'};
+    BOOST_TEST_EQ(codecs::detail::text_view(heap_text), (std::string_view{"a\0b", 3}));
+    std::array<char, 2> const array_text{'c', 'd'};
+    BOOST_TEST_EQ(codecs::detail::text_view(array_text), "cd");
+    BOOST_TEST_EQ(codecs::detail::text_view(std::span<char const>{array_text}), "cd");
 }
 
 }  // namespace

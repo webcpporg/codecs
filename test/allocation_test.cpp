@@ -13,6 +13,7 @@
 #include "support/counting.hpp"
 
 #include "support/letters.hpp"
+#include "support/saturating.hpp"
 
 #include <webcpp/codecs.hpp>
 
@@ -31,7 +32,6 @@
 namespace {
 
 namespace codecs = webcpp::codecs;
-namespace counting = webcpp::codecs::test;
 namespace test = webcpp::codecs::test;
 
 constexpr std::size_t big = 64;
@@ -40,11 +40,11 @@ constexpr std::align_val_t aligned{big};
 /** Runs `body` and checks that it moved neither counter. */
 template <class Body>
 void expect_no_allocation(char const* what, Body body) {
-    std::size_t const new_before = counting::counted_new.load();
-    std::size_t const c_before = counting::counted_c.load();
+    std::size_t const new_before = test::counted_new.load();
+    std::size_t const c_before = test::counted_c.load();
     body();
-    std::size_t const new_after = counting::counted_new.load();
-    std::size_t const c_after = counting::counted_c.load();
+    std::size_t const new_after = test::counted_new.load();
+    std::size_t const c_after = test::counted_c.load();
     if (new_after != new_before || c_after != c_before) {
         std::printf("allocated: %s\n", what);
     }
@@ -55,9 +55,9 @@ void expect_no_allocation(char const* what, Body body) {
 /** Runs `body`, one allocation of operator new's form, and checks that the counter saw it. */
 template <class Body>
 void expect_counted(char const* form, Body body) {
-    std::size_t const before = counting::counted_new.load();
+    std::size_t const before = test::counted_new.load();
     body();
-    std::size_t const counted = counting::counted_new.load() - before;
+    std::size_t const counted = test::counted_new.load() - before;
     if (counted != 1) {
         std::printf("not counted once: %s\n", form);
     }
@@ -171,6 +171,16 @@ void check_buffer_forms() {
                       .has_value();
     });
     BOOST_TEST(verdict);
+    std::array<std::uint8_t, test::saturating_t::most_bytes + 1> const long_input{};
+    std::array<char, test::saturating_t::most_characters + 1> long_text{};
+    long_text.fill('a');
+    expect_no_allocation("an input whose bound saturates", [&] {
+        sink = codecs::encoded_size(test::saturating, long_input);
+        sink = codecs::max_decoded_size(test::saturating, long_text);
+        verdict = codecs::encode(test::saturating, long_input, output).has_value() ||
+                  codecs::decode(test::saturating, long_text, decoded).has_value();
+    });
+    BOOST_TEST(!verdict);
     expect_no_allocation("input_size_fault", [&] {
         verdict = codecs::detail::input_size_fault(test::letters, SIZE_MAX).has_value();
     });
@@ -181,7 +191,7 @@ void check_buffer_forms() {
 }  // namespace
 
 int main() {
-    std::printf("c_allocations_counted=%d\n", counting::c_allocations_counted ? 1 : 0);
+    std::printf("c_allocations_counted=%d\n", test::c_allocations_counted ? 1 : 0);
     control_counts_every_form();
     check_buffer_forms();
     return boost::report_errors();
