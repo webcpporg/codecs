@@ -85,7 +85,7 @@ namespace webcpp::codecs {
  its links nothing. The other functions of the codec are called only for a format whose
  configuration has no fault, and check nothing of it. A codec without the function is of a format
  that has no configuration. One of another signature (another parameter, another result, not
- `noexcept`) stops the build.
+ `noexcept`, not `static`) stops the build.
 
  Each function takes the parameter types written above, which D3 names:
  `std::span<std::uint8_t const>` for the bytes read, `std::string_view` for the text read,
@@ -304,8 +304,19 @@ struct any_argument {
 };
 
 /**
- Whether `codec<F>` has a `configuration_fault` of one argument, of any parameter and any result:
- one the core's argument does not convert to is found too, so that it cannot be passed over.
+ Whether `codec<F>` names a `configuration_fault` of one argument that an object of the codec
+ calls, static or not, of any parameter and any result: a non-static one, which the core's call
+ `codec<F>::configuration_fault(format_value)` cannot reach, is found too, so that it cannot be
+ passed over.
+*/
+template <class F>
+concept names_configuration_fault =
+    requires(codec<F>& codec_object) { codec_object.configuration_fault(any_argument{}); };
+
+/**
+ Whether `codec<F>` has a static `configuration_fault` of one argument, of any parameter and any
+ result: one the core's argument does not convert to is found too, so that it cannot be passed
+ over.
 */
 template <class F>
 concept takes_configuration_fault = requires { codec<F>::configuration_fault(any_argument{}); };
@@ -321,11 +332,17 @@ concept has_configuration_fault = requires(F const& format_value) {
 
 /**
  Stops the build when `codec<F>` has a `configuration_fault` of another signature than the
- contract's: it would otherwise be passed over, and a fault of the configuration never reported.
+ contract's, or one that is not static: it would otherwise be passed over, and a fault of the
+ configuration never reported.
 */
 template <class F>
 constexpr void check_configuration_fault() noexcept {
-    // Qualified, so that the compiler's message names the requirement as the core's.
+    // Qualified, so that the compiler's message names the requirement as the core's. A non-static
+    // hook is refused by the first check alone: the second asks for the static form only.
+    static_assert(!webcpp::codecs::detail::names_configuration_fault<F> ||
+                      webcpp::codecs::detail::takes_configuration_fault<F>,
+                  "webcpp::codecs: a codec's configuration_fault is a static member function, "
+                  "called as codec<Format>::configuration_fault(format_value)");
     static_assert(!webcpp::codecs::detail::takes_configuration_fault<F> ||
                       webcpp::codecs::detail::has_configuration_fault<F>,
                   "webcpp::codecs: a codec's configuration_fault takes the format by reference to "

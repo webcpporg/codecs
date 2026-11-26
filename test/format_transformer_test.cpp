@@ -355,6 +355,8 @@ void the_call_that_fails_writes_nothing() {
 // has none (D3); the core asks a chain of a value codec's link through its links (B23).
 static_assert(codecs::detail::has_configuration_fault<test::letters_t>);
 static_assert(!codecs::detail::takes_configuration_fault<test::whole_letters_t>);
+static_assert(codecs::detail::names_configuration_fault<test::letters_t>);
+static_assert(!codecs::detail::names_configuration_fault<test::whole_letters_t>);
 static_assert(codecs::detail::has_configuration_fault<letters_over_letters>);
 static_assert(codecs::detail::has_configuration_fault<one_shot_over>);
 static_assert(!codecs::detail::has_codec<codecs::over<test::letters_t, test::be16_t>>);
@@ -368,6 +370,10 @@ static_assert(codecs::detail::configuration_fault_of(codecs::over{test::letters,
 static_assert(codecs::detail::configuration_fault_of(codecs::over{
                   test::letters, codecs::over{test::letters(true), test::letters}}) ==
               codecs::error::invalid_prefix);
+// encoded_size, which has no error channel, is 0 for a format whose configuration is at fault, as
+// output_size is, also as a constant expression, and the format's functions are not called (D3).
+static_assert(codecs::encoded_size(test::letters(true), std::array<std::uint8_t, 3>{}) == 0);
+static_assert(codecs::encoded_size(test::letters, std::array<std::uint8_t, 3>{}) == 6);
 
 /** Whether every byte of `buffer` is still 0x5a, which a call that failed must leave. */
 bool untouched_bytes(std::span<std::uint8_t const> buffer) {
@@ -394,6 +400,9 @@ void expect_the_fault_in_every_encode(Format const& format) {
     std::vector<std::uint8_t> const heap_bytes(bytes.begin(), bytes.end());
     BOOST_TEST(is_configured_fault(codecs::encode(format, bytes)));
     BOOST_TEST(is_configured_fault(codecs::encode(format, heap_bytes)));
+    BOOST_TEST_EQ(codecs::encoded_size(format, bytes), 0U);
+    BOOST_TEST_EQ(codecs::encoded_size(format, heap_bytes), 0U);
+    BOOST_TEST_EQ(codecs::encoded_size(format, webcpp::secure::secret<3>{}), 0U);
     std::array<char, 64> text_buffer{};
     text_buffer.fill('x');
     BOOST_TEST(is_configured_fault(codecs::encode(format, bytes, std::span{text_buffer})));
@@ -510,9 +519,33 @@ void a_configuration_fault_wins_in_every_one_shot_form() {
         codecs::over{letters_over_letters{test::letters, test::letters(true)}, test::letters},
         chain_texts);
 
+    // over's own encoded_size probes the chain's configuration before it runs the inner link, as
+    // the core's does: 0, where the links, which check nothing of it, would give a size.
+    std::array<std::uint8_t, 3> const chain_bytes{0x01, 0x23, 0xfe};
+    for (letters_over_letters const faulted_chain :
+         {letters_over_letters{test::letters(true), test::letters},
+          letters_over_letters{test::letters, test::letters(true)}}) {
+        BOOST_TEST_EQ(codecs::codec<letters_over_letters>::encoded_size(
+                          faulted_chain, std::span<std::uint8_t const>{chain_bytes}),
+                      0U);
+        BOOST_TEST_EQ(codecs::codec<letters_over_letters>::encoded_size(
+                          codecs::detail::secret_tag{}, faulted_chain,
+                          std::span<std::uint8_t const>{chain_bytes}),
+                      0U);
+    }
+    BOOST_TEST_EQ(codecs::codec<letters_over_letters>::encoded_size(
+                      chain, std::span<std::uint8_t const>{chain_bytes}),
+                  12U);
+
     // A chain of a value codec's link, which has no codec: its outer link's fault comes first, in
     // the encode of a value into the default result, a buffer and a token, and in its typed decode.
     auto const value_chain = codecs::over{test::letters(true), test::be16};
+    using value_chain_codec =
+        codecs::value_codec<std::remove_const_t<decltype(value_chain)>, test::number>;
+    BOOST_TEST_EQ(codecs::encoded_size(value_chain, test::number{0x1234}), 0U);
+    BOOST_TEST_EQ(value_chain_codec::encoded_size(value_chain, test::number{0x1234}), 0U);
+    BOOST_TEST_EQ(
+        codecs::encoded_size(codecs::over{test::letters, test::be16}, test::number{0x1234}), 4U);
     BOOST_TEST(
         codecs::decode<test::number>(codecs::over{test::letters, test::be16}, "bcdebz").error() ==
         codecs::error::invalid_character);

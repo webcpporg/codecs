@@ -199,7 +199,9 @@ template <bool Secret, format F, text_input Text>
  `std::uint8_t` or `unsigned char` (or the input is a value of a value codec whose `encoded_size`
  is `constexpr`), and the input is not secret. A value codec of `F` and `Input` is used when it
  encodes, else `codec<F>`. Of a secret input (`is_secret_v`, or a value codec's `secret`) it holds
- secure's timing guard and runs the format's secret arithmetic where it has one (D10).
+ secure's timing guard and runs the format's secret arithmetic where it has one (D10). It has no
+ error channel: for a format whose configuration is at fault, which every `encode` refuses, it is
+ 0, as a transformer's `output_size` is, and the format's functions are not called (B23).
 
  A pair that is not @ref encodable stops the build with a message that the format does not
  convert this type.
@@ -208,7 +210,8 @@ template <bool Secret, format F, text_input Text>
  @tparam Input The input's type: a byte input, or a value of a value codec.
  @param format_value The format.
  @param input_value The bytes, or the value, to encode.
- @return The size, `SIZE_MAX` when it does not fit in `std::size_t`.
+ @return The size, `SIZE_MAX` when it does not fit in `std::size_t`, 0 for a format whose
+ configuration is at fault.
 */
 template <format F, class Input>
 [[nodiscard]] constexpr std::size_t
@@ -217,12 +220,18 @@ encoded_size(F const& format_value, Input const& input_value) noexcept(
     if constexpr (!encodable<Input, F>) {
         detail::refuse<Input, F>();
         return 0;
-    } else if constexpr (detail::secret_operation_v<F, Input, void>) {
-        return detail::secret_encoded_size(format_value, input_value);
-    } else if constexpr (detail::value_encodable<Input, F>) {
-        return detail::value_encoded_size<false>(format_value, input_value);
     } else {
-        return codec<F>::encoded_size(format_value, detail::bounded_input_bytes(input_value));
+        if (detail::configuration_fault_of(format_value)) {
+            // The format's functions are called only for a configuration without a fault (D3).
+            return 0;
+        }
+        if constexpr (detail::secret_operation_v<F, Input, void>) {
+            return detail::secret_encoded_size(format_value, input_value);
+        } else if constexpr (detail::value_encodable<Input, F>) {
+            return detail::value_encoded_size<false>(format_value, input_value);
+        } else {
+            return codec<F>::encoded_size(format_value, detail::bounded_input_bytes(input_value));
+        }
     }
 }
 

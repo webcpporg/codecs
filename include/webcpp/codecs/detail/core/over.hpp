@@ -448,12 +448,17 @@ template <bool Secret, class Outer, class Inner, class View>
 /**
  The exact size of the text `chain` encodes `input_view` to: the inner link runs into the
  intermediate (ruling R3), then the outer link sizes what it holds. When the inner link fails, the
- outer link's bound on the intermediate's size is returned, so that `encode` finds the error.
+ outer link's bound on the intermediate's size is returned, so that `encode` finds the error. A
+ chain whose configuration is at fault is 0, as the core's `encoded_size` is, and no link runs.
 */
 template <bool Secret, class Outer, class Inner, class Allocator, byte_view View>
 [[nodiscard]] std::size_t over_encoded_size(
     over<Outer, Inner, Allocator> const& chain,
     View input_view) noexcept(over_encode_is_noexcept<Secret, Outer, Inner, View>()) {
+    if (configuration_fault_of(chain)) {
+        // A link's functions are called only for a configuration without a fault (D3).
+        return 0;
+    }
     constexpr std::size_t middle_bound = encoded_bound<Inner, view_bound_v<View>>();
     std::size_t const middle_size = codec_encoded_size<Secret>(chain.inner, input_view);
     if (past_bound<middle_bound>(middle_size)) {
@@ -620,7 +625,8 @@ struct codec<over<Outer, Inner, Allocator>> {
      @tparam View A `std::span` of the bytes, or a `detail::bounded_bytes` of them.
      @param chain The chain.
      @param input_view The bytes.
-     @return The size, a bound when the inner link fails, so that `encode` finds the error.
+     @return The size, a bound when the inner link fails, so that `encode` finds the error, 0 for a
+     chain whose configuration is at fault, which no link then sees.
     */
     template <detail::byte_view View>
     [[nodiscard]] static std::size_t encoded_size(
@@ -816,12 +822,19 @@ template <bool Secret, class Inner, class Value, class Intermediate>
     }
 }
 
-/** The exact size of the text of `held_value`: its value codec runs into the intermediate (R3). */
+/**
+ The exact size of the text of `held_value`: its value codec runs into the intermediate (R3). A
+ chain whose configuration is at fault is 0, and no link runs.
+*/
 template <bool Secret, class Outer, class Inner, class Allocator, class Value>
 [[nodiscard]] std::size_t over_value_encoded_size(
     over<Outer, Inner, Allocator> const& chain,
     Value const&
         held_value) noexcept(over_value_encode_is_noexcept<Secret, Outer, Inner, Value>()) {
+    if (configuration_fault_of(chain)) {
+        // A link's functions are called only for a configuration without a fault (D3).
+        return 0;
+    }
     constexpr std::size_t middle_bound = inner_value_bound<Inner, Value>();
     std::size_t const middle_size = value_encoded_size<Secret>(chain.inner, held_value);
     if (past_bound<middle_bound>(middle_size)) {
@@ -915,7 +928,8 @@ struct over_value_encoding {};
 template <class Outer, class Inner, class Allocator, class Value>
     requires value_encodable<Value, Inner>
 struct over_value_encoding<Outer, Inner, Allocator, Value> {
-    /** The exact size of the text of `held_value`. */
+    /** The exact size of the text of `held_value`, 0 for a chain whose configuration is at fault.
+     */
     [[nodiscard]] static std::size_t
     encoded_size(over<Outer, Inner, Allocator> const& chain, Value const& held_value) noexcept(
         over_value_encode_is_noexcept<over_value_is_secret<Inner, Value>, Outer, Inner, Value>()) {

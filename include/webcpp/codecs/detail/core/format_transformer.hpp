@@ -74,8 +74,7 @@ struct stream_options {
  nothing is still borrowed, otherwise the `receive` that reaches the end), and it is the error the
  one-shot form reports for the same whole input; that call writes nothing, the verdict running
  over everything still borrowed before the tail is written; after an error every call returns it
- until `reset`. A moved-from encoder or
- decoder is in the state `reset` leaves.
+ until `reset`. A moved-from encoder or decoder is in the state `reset` leaves.
 
  A decoder that holds its input until its verdict (bech32's) declares
  `static constexpr bool holds = true` and holds `Options.capacity` elements, or its default when it
