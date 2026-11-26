@@ -48,16 +48,17 @@ namespace webcpp::codecs {
      // A bound on the bytes of text_size characters, SIZE_MAX when it does not fit.
      static constexpr std::size_t max_decoded_size(std::size_t text_size) noexcept;
      // The exact size of the text the format writes for input.
-     static constexpr std::size_t encoded_size(formats::hex_t const& format,
-                                               std::span<std::uint8_t const> input) noexcept;
+     static constexpr std::size_t encoded_size(formats::hex_t const& format_value,
+                                               std::span<std::uint8_t const> input_bytes) noexcept;
      // The exact size of the bytes text decodes to, the whole text checked.
-     static result<std::size_t> decoded_size(formats::hex_t const& format,
-                                             std::string_view text) noexcept;
-     static result<std::size_t> encode(formats::hex_t const& format,
-                                       std::span<std::uint8_t const> input,
-                                       std::span<char> output) noexcept;
-     static result<std::size_t> decode(formats::hex_t const& format, std::string_view text,
-                                       std::span<std::uint8_t> output) noexcept;
+     static result<std::size_t> decoded_size(formats::hex_t const& format_value,
+                                             std::string_view text_value) noexcept;
+     static result<std::size_t> encode(formats::hex_t const& format_value,
+                                       std::span<std::uint8_t const> input_bytes,
+                                       std::span<char> output_buffer) noexcept;
+     static result<std::size_t> decode(formats::hex_t const& format_value,
+                                       std::string_view text_value,
+                                       std::span<std::uint8_t> output_buffer) noexcept;
  };
  @endcode
 
@@ -83,13 +84,14 @@ struct codec;
      static constexpr codecs::output_kind output = codecs::output_kind::bytes;
      static constexpr bool secret = true;                  // optional; false when absent
      static constexpr std::size_t max_encoded_size = 138;  // optional; a fixed result when present
-     static std::size_t encoded_size(crypto::formats::pkcs8_t const& format,
-                                     crypto::curves::p256::keypair const& value) noexcept;
-     static result<std::size_t> encode(crypto::formats::pkcs8_t const& format,
-                                       crypto::curves::p256::keypair const& value,
-                                       std::span<std::uint8_t> output) noexcept;
+     static std::size_t encoded_size(crypto::formats::pkcs8_t const& format_value,
+                                     crypto::curves::p256::keypair const& held_value) noexcept;
+     static result<std::size_t> encode(crypto::formats::pkcs8_t const& format_value,
+                                       crypto::curves::p256::keypair const& held_value,
+                                       std::span<std::uint8_t> output_buffer) noexcept;
      static result<crypto::curves::p256::keypair> decode(
-         crypto::formats::pkcs8_t const& format, std::span<std::uint8_t const> input) noexcept;
+         crypto::formats::pkcs8_t const& format_value,
+         std::span<std::uint8_t const> input_bytes) noexcept;
  };
  @endcode
 
