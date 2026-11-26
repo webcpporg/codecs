@@ -60,23 +60,39 @@ struct is_secret : std::false_type {};
 template <class T>
 inline constexpr bool is_secret_v = is_secret<std::remove_cvref_t<T>>::value;
 
-/** secure's secret is secret. */
+/**
+ secure's secret is secret.
+
+ @tparam N The size of the secret.
+*/
 template <std::size_t N>
 struct is_secret<secure::secret<N>> : std::true_type {};
 
-/** The text of a secret encoding is secret. */
+/**
+ The text of a secret encoding is secret.
+
+ @tparam N The most characters it holds.
+*/
 template <std::size_t N>
 struct is_secret<secret_text<N>> : std::true_type {};
 
-/** The bytes of a secret decoding are secret. */
+/**
+ The bytes of a secret decoding are secret.
+
+ @tparam N The most bytes they hold.
+*/
 template <std::size_t N>
 struct is_secret<secret_bytes<N>> : std::true_type {};
 
-/** A secret string on the heap is secret. */
+// The reference's check (tools/doc/doc_comments.py) keys the partial specializations of one
+// template by its name, so that every @tparam of them must name a parameter of the first: these
+// two state their allocator in their text.
+
+/** A secret string on the heap is secret, whatever its allocator. */
 template <class Allocator>
 struct is_secret<basic_secret_string<Allocator>> : std::true_type {};
 
-/** Secret bytes on the heap are secret. */
+/** Secret bytes on the heap are secret, whatever their allocator. */
 template <class Allocator>
 struct is_secret<basic_secret_byte_vector<Allocator>> : std::true_type {};
 

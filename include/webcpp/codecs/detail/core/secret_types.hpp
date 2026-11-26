@@ -683,10 +683,11 @@ public:
     void shrink_to_fit() { buffer_.shrink_to_fit(); }
 
     /**
-     Exchanges the characters and the buffers of this string and `other_string`, and their
-     allocators when the allocator propagates on swap (`propagate_on_container_swap`); between
-     allocators that do not, they must be equal, as the standard containers require. Nothing is
-     copied, allocated or wiped.
+     Exchanges the characters and the buffers of this string and `other_string`.
+
+     The allocators are exchanged too when they propagate on swap
+     (`propagate_on_container_swap`); allocators that do not must be equal, as the standard
+     containers require. Nothing is copied, allocated or wiped.
 
      @param other_string The string to exchange with.
     */
@@ -886,10 +887,11 @@ public:
     void shrink_to_fit() { buffer_.shrink_to_fit(); }
 
     /**
-     Exchanges the bytes and the buffers of these bytes and `other_bytes`, and their allocators
-     when the allocator propagates on swap (`propagate_on_container_swap`); between allocators that
-     do not, they must be equal, as the standard containers require. Nothing is copied, allocated
-     or wiped.
+     Exchanges the bytes and the buffers of these bytes and `other_bytes`.
+
+     The allocators are exchanged too when they propagate on swap
+     (`propagate_on_container_swap`); allocators that do not must be equal, as the standard
+     containers require. Nothing is copied, allocated or wiped.
 
      @param other_bytes The bytes to exchange with.
     */
