@@ -82,8 +82,11 @@ void for_each_chunking(std::span<T const> input, Callback callback) {
             if (second_cut < first_cut) {
                 continue;
             }
-            chunks = {input.first(first_cut), input.subspan(first_cut, second_cut - first_cut),
-                      input.subspan(second_cut)};
+            chunks = {
+                input.first(first_cut),
+                input.subspan(first_cut, second_cut - first_cut),
+                input.subspan(second_cut),
+            };
             call_back();
         }
     }
@@ -93,9 +96,13 @@ void for_each_chunking(std::span<T const> input, Callback callback) {
     }
     call_back();
 
+    // A fixed seed, so that every lane and every run sees the same chunkings.
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
     std::mt19937_64 generator{20261126};
     std::uniform_int_distribution<std::size_t> chunk_size{
-        0, std::max<std::size_t>(4, input.size() / 8)};
+        0,
+        std::max<std::size_t>(4, input.size() / 8),
+    };
     for (int chunking = 0; chunking < 32; ++chunking) {
         chunks.clear();
         std::size_t position = 0;

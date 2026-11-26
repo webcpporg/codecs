@@ -85,6 +85,12 @@ struct stream_codec;
 
 namespace detail {
 
+/** The options of a public stream, whose decoder holds its default. */
+inline constexpr stream_options public_stream{};
+
+/** The options of a secret stream, whose decoder holds its default. */
+inline constexpr stream_options secret_stream{.secret = true};
+
 /** Whether `stream_codec<F>` is specialized: the format streams natively. */
 template <class F>
 concept has_stream_codec = requires { sizeof(stream_codec<F>); };
@@ -249,12 +255,12 @@ public:
     /**
      Makes the encoder of `format_value`, in `flow::needs_input`.
 
-     @param format_value The format, copied.
+     @param format_value The format.
     */
-    explicit format_encoder(Format const& format_value) noexcept(
-        std::is_nothrow_copy_constructible_v<Format> &&
+    explicit format_encoder(Format format_value) noexcept(
+        std::is_nothrow_move_constructible_v<Format> &&
         std::is_nothrow_constructible_v<stream_type, Format const&>)
-        : format_(format_value), stream_(format_) {}
+        : format_(std::move(format_value)), stream_(format_) {}
 
     /**
      Copies `other`'s format and stream state, when the stream state is copyable.
@@ -277,9 +283,11 @@ public:
      @param other The encoder moved from, which keeps its format.
     */
     // The format is copied, so that the moved-from encoder still converts (Review Focus 5).
-    // NOLINTNEXTLINE(performance-move-constructor-init)
+    // NOLINTBEGIN(performance-move-constructor-init,cert-oop11-cpp)
     format_encoder(format_encoder&& other) noexcept(nothrow_move)
         : format_(other.format_), stream_(std::move(other.stream_)) {}
+
+    // NOLINTEND(performance-move-constructor-init,cert-oop11-cpp)
 
     /**
      Copies `other`'s format and takes its stream state, which leaves `other` as `reset` does.
@@ -453,12 +461,12 @@ public:
     /**
      Makes the decoder of `format_value`, in `flow::needs_input`.
 
-     @param format_value The format, copied.
+     @param format_value The format.
     */
-    explicit format_decoder(Format const& format_value) noexcept(
-        std::is_nothrow_copy_constructible_v<Format> &&
+    explicit format_decoder(Format format_value) noexcept(
+        std::is_nothrow_move_constructible_v<Format> &&
         std::is_nothrow_constructible_v<stream_type, Format const&>)
-        : format_(format_value), stream_(format_) {}
+        : format_(std::move(format_value)), stream_(format_) {}
 
     /**
      Copies `other`'s format and stream state, when the stream state is copyable.
@@ -481,9 +489,11 @@ public:
      @param other The decoder moved from, which keeps its format.
     */
     // The format is copied, so that the moved-from decoder still converts (Review Focus 5).
-    // NOLINTNEXTLINE(performance-move-constructor-init)
+    // NOLINTBEGIN(performance-move-constructor-init,cert-oop11-cpp)
     format_decoder(format_decoder&& other) noexcept(nothrow_move)
         : format_(other.format_), stream_(std::move(other.stream_)) {}
+
+    // NOLINTEND(performance-move-constructor-init,cert-oop11-cpp)
 
     /**
      Copies `other`'s format and takes its stream state, which leaves `other` as `reset` does.
@@ -757,8 +767,8 @@ template <stream_options Options, bool Held, class F>
 */
 template <format F>
 [[nodiscard]] auto encoder(F const& format_value) noexcept(
-    detail::nothrow_encoder<F, stream_options{}>()) {
-    return detail::make_encoder<stream_options{}>(format_value);
+    detail::nothrow_encoder<F, detail::public_stream>()) {
+    return detail::make_encoder<detail::public_stream>(format_value);
 }
 
 /**
@@ -771,8 +781,8 @@ template <format F>
 */
 template <format F>
 [[nodiscard]] auto encoder(F const& format_value, secret_operation_t /*secret*/) noexcept(
-    detail::nothrow_encoder<F, stream_options{.secret = true}>()) {
-    return detail::make_encoder<stream_options{.secret = true}>(format_value);
+    detail::nothrow_encoder<F, detail::secret_stream>()) {
+    return detail::make_encoder<detail::secret_stream>(format_value);
 }
 
 /**
@@ -789,8 +799,8 @@ template <format F>
 */
 template <format F>
 [[nodiscard]] auto decoder(F const& format_value) noexcept(
-    detail::nothrow_decoder<F, stream_options{}>()) {
-    return detail::make_decoder<stream_options{}, false>(format_value);
+    detail::nothrow_decoder<F, detail::public_stream>()) {
+    return detail::make_decoder<detail::public_stream, false>(format_value);
 }
 
 /**
@@ -803,8 +813,8 @@ template <format F>
 */
 template <format F>
 [[nodiscard]] auto decoder(F const& format_value, secret_operation_t /*secret*/) noexcept(
-    detail::nothrow_decoder<F, stream_options{.secret = true}>()) {
-    return detail::make_decoder<stream_options{.secret = true}, false>(format_value);
+    detail::nothrow_decoder<F, detail::secret_stream>()) {
+    return detail::make_decoder<detail::secret_stream, false>(format_value);
 }
 
 /**

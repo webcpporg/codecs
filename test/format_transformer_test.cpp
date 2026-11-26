@@ -35,38 +35,40 @@
 #include <utility>
 #include <vector>
 
-namespace webcpp::codecs::test {
+namespace holding_formats {
+namespace {
 
 /**
  The type of the format holding_letters, of this test's own: whole_letters' codec, and a stream
  decoder that declares that it holds its input and gives what it read, as bech32's and the
  armor's do; its streams are letters'.
 */
-struct holding_letters_t : whole_letters_t {
+struct holding_letters_t : webcpp::codecs::test::whole_letters_t {
     /** The format's name. */
     static constexpr std::string_view name = "holding_letters";
 };
 
 /** The format holding_letters. */
-inline constexpr holding_letters_t holding_letters{};
+constexpr holding_letters_t holding_letters{};
 
-}  // namespace webcpp::codecs::test
+}  // namespace
+}  // namespace holding_formats
 
 namespace webcpp::codecs {
 
 /** The codec of holding_letters: whole_letters', which takes it as its base. */
 template <>
-struct codec<test::holding_letters_t> : codec<test::whole_letters_t> {};
+struct codec<holding_formats::holding_letters_t> : codec<test::whole_letters_t> {};
 
 /** The stream codec of holding_letters: letters', its decoder holding and giving its parts. */
 template <>
-struct stream_codec<test::holding_letters_t> {
+struct stream_codec<holding_formats::holding_letters_t> {
     /** letters' encoder. */
     template <stream_options Options>
     class encoder : public stream_codec<test::letters_t>::encoder<Options> {
     public:
         /** letters' encoder. */
-        explicit encoder(test::holding_letters_t const& /*format*/) noexcept
+        explicit encoder(holding_formats::holding_letters_t const& /*format*/) noexcept
             : stream_codec<test::letters_t>::encoder<Options>(test::letters) {}
     };
 
@@ -80,7 +82,7 @@ struct stream_codec<test::holding_letters_t> {
         static constexpr std::size_t hold = Options.capacity == 0 ? 90 : Options.capacity;
 
         /** letters' decoder. */
-        explicit decoder(test::holding_letters_t const& /*format*/) noexcept
+        explicit decoder(holding_formats::holding_letters_t const& /*format*/) noexcept
             : stream_codec<test::letters_t>::decoder<Options>(test::letters) {}
 
         /** The human-readable part it read. */
@@ -166,33 +168,39 @@ static_assert(
 static_assert(
     std::same_as<decltype(codecs::decoder(test::letters, codecs::secret_operation)),
                  codecs::format_decoder<test::letters_t, codecs::stream_options{.secret = true}>>);
-static_assert(std::same_as<decltype(codecs::decoder(test::holding_letters, codecs::capacity<8>)),
-                           codecs::format_decoder<test::holding_letters_t,
-                                                  codecs::stream_options{.capacity = 8}>>);
 static_assert(
-    std::same_as<decltype(codecs::decoder(test::holding_letters, codecs::secret_operation,
-                                          codecs::capacity<8>)),
-                 codecs::format_decoder<test::holding_letters_t,
+    std::same_as<decltype(codecs::decoder(holding_formats::holding_letters, codecs::capacity<8>)),
+                 codecs::format_decoder<holding_formats::holding_letters_t,
+                                        codecs::stream_options{.capacity = 8}>>);
+static_assert(
+    std::same_as<decltype(codecs::decoder(holding_formats::holding_letters,
+                                          codecs::secret_operation, codecs::capacity<8>)),
+                 codecs::format_decoder<holding_formats::holding_letters_t,
                                         codecs::stream_options{.secret = true, .capacity = 8}>>);
 static_assert(
-    std::same_as<decltype(codecs::decoder(test::holding_letters, codecs::capacity<8>,
+    std::same_as<decltype(codecs::decoder(holding_formats::holding_letters, codecs::capacity<8>,
                                           codecs::secret_operation)),
-                 codecs::format_decoder<test::holding_letters_t,
+                 codecs::format_decoder<holding_formats::holding_letters_t,
                                         codecs::stream_options{.secret = true, .capacity = 8}>>);
-static_assert(codecs::stream_codec<test::holding_letters_t>::decoder<codecs::stream_options{
-                  .capacity = 8}>::hold == 8);
+/** The options of a public stream that holds 8 letters. */
+constexpr codecs::stream_options hold_of_eight{.capacity = 8};
 static_assert(
-    codecs::stream_codec<test::holding_letters_t>::decoder<codecs::stream_options{}>::hold == 90);
+    codecs::stream_codec<holding_formats::holding_letters_t>::decoder<hold_of_eight>::hold == 8);
+static_assert(codecs::stream_codec<holding_formats::holding_letters_t>::decoder<
+                  codecs::stream_options{}>::hold == 90);
 
 // A decoder forwards what its stream decoder gives after flush, where it has it (B39).
 static_assert(!gives_label<letters_decoder>);
 static_assert(!gives_human_readable_part<letters_decoder>);
 static_assert(!gives_label<letters_encoder>);
-static_assert(gives_label<decltype(codecs::decoder(test::holding_letters))>);
-static_assert(gives_human_readable_part<decltype(codecs::decoder(test::holding_letters))>);
+static_assert(gives_label<decltype(codecs::decoder(holding_formats::holding_letters))>);
+static_assert(
+    gives_human_readable_part<decltype(codecs::decoder(holding_formats::holding_letters))>);
 
 /** `size` bytes from a generator of a fixed seed. */
 std::vector<std::uint8_t> random_bytes(std::size_t size) {
+    // A fixed seed, so that every lane and every run sees the same bytes.
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
     std::mt19937_64 generator{20261126};
     std::uniform_int_distribution<unsigned> byte_value{0, 255};
     std::vector<std::uint8_t> bytes(size);
@@ -292,9 +300,11 @@ boost::system::error_code error_after_flush(
 void invalid_texts_give_the_one_shot_error_after_flush() {
     auto decoder = codecs::decoder(test::letters);
     std::string const high_character{'a', 'b', static_cast<char>(0xc1), 'b'};
-    for (std::string_view const text :
-         {std::string_view{"abq"}, std::string_view{"abc"}, std::string_view{"qbc"},
-          std::string_view{"abcdeq"}, std::string_view{high_character}}) {
+    std::array<std::string_view, 5> const texts{
+        std::string_view{"abq"},    std::string_view{"abc"},          std::string_view{"qbc"},
+        std::string_view{"abcdeq"}, std::string_view{high_character},
+    };
+    for (std::string_view const text : texts) {
         auto const one_shot = codecs::decode(test::letters, text);
         BOOST_TEST(!one_shot.has_value());
         test::for_each_chunking(
@@ -495,8 +505,10 @@ void transform_is_the_buffer_form() {
 
     // A format that does not stream natively streams through buffered (D20).
     auto whole = codecs::buffered(codecs::encoder(test::whole_letters));
-    std::array<std::span<std::uint8_t const> const, 2> const chunks{std::span{bytes}.first(1),
-                                                                    std::span{bytes}.subspan(1)};
+    std::array<std::span<std::uint8_t const> const, 2> const chunks{
+        std::span{bytes}.first(1),
+        std::span{bytes}.subspan(1),
+    };
     auto const streamed = test::stream_whole(whole, std::span{chunks}, 1);
     BOOST_TEST(streamed.has_value() &&
                std::string_view(streamed->data(), streamed->size()) == "abcdpo");
@@ -646,7 +658,7 @@ void a_secret_transformer_runs_the_secret_arithmetic() {
  (B39, B47).
 */
 void a_holding_decoder_gives_what_it_read() {
-    auto decoder = codecs::decoder(test::holding_letters, codecs::capacity<8>);
+    auto decoder = codecs::decoder(holding_formats::holding_letters, codecs::capacity<8>);
     std::array<std::span<char const> const, 1> const chunks{characters_of("abcd")};
     auto const decoded = test::stream_whole(decoder, std::span{chunks}, 4);
     BOOST_TEST(decoded.has_value() && (decoded.value() == std::vector<std::uint8_t>{0x01, 0x23}));
