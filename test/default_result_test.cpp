@@ -94,8 +94,9 @@ void encodes_to_a_fixed_text() {
     auto const array_text = codecs::encode(test::letters, input_bytes);
     BOOST_TEST(array_text.has_value());
     BOOST_TEST_EQ(array_text.value().size(), 64U);
-    BOOST_TEST(array_text.value().view().starts_with("ab"));
-    BOOST_TEST(array_text.value().view().ends_with("pp"));
+    std::string_view const array_view = array_text.value().view();
+    BOOST_TEST(array_view.starts_with("ab"));
+    BOOST_TEST(array_view.ends_with("pp"));
     auto const span_text =
         codecs::encode(test::letters, std::span<std::uint8_t const, 32>{input_bytes});
     BOOST_TEST(span_text.has_value());

@@ -76,7 +76,7 @@ constexpr auto default_encode_type() noexcept {
 
 /** The type `encode` returns for `Input` in `F`, without a token. */
 template <class F, class Input>
-using default_encode_result = typename decltype(default_encode_type<F, Input>())::type;
+using default_encode_result = decltype(default_encode_type<F, Input>())::type;
 
 /**
  The type `decode` returns, without a token, for the text `Text` in `F` (D9): `bytes<M>` when the
@@ -93,7 +93,7 @@ constexpr auto default_decode_type() noexcept {
 
 /** The type `decode` returns for the text `Text` in `F`, without a token. */
 template <class F, class Text>
-using default_decode_result = typename decltype(default_decode_type<F, Text>())::type;
+using default_decode_result = decltype(default_decode_type<F, Text>())::type;
 
 /** Whether `T` is a `std::array` of `std::uint8_t`. */
 template <class T>
@@ -123,18 +123,24 @@ template <class Result, class F, class Input>
 [[nodiscard]] result<Result> encode_as(F const& format_value,
                                        Input const& input_value) noexcept(is_fixed_result<Result>) {
     std::size_t output_size = 0;
-    [[maybe_unused]] std::span<std::uint8_t const> input_view;
+    std::span<std::uint8_t const> const input_view = [&] {
+        if constexpr (value_encodable<Input, F>) {
+            return std::span<std::uint8_t const>{};
+        } else {
+            return input_bytes(input_value);
+        }
+    }();
+    std::size_t output_size = 0;
     if constexpr (value_encodable<Input, F>) {
         output_size = value_codec<F, Input>::encoded_size(format_value, input_value);
     } else {
-        input_view = input_bytes(input_value);
         if (auto const size_fault = input_size_fault(format_value, input_view.size())) {
             return *size_fault;
         }
         output_size = codec<F>::encoded_size(format_value, input_view);
     }
     Result output_value{};
-    auto output_span = [&] {
+    auto const output_span = [&] {
         if constexpr (is_fixed_result<Result>) {
             return fixed_access::writable(output_value).first(output_size);
         } else {
@@ -195,7 +201,7 @@ template <class Target, class F, class Text>
         }
         output_span = fixed_byte_storage<Target>::writable(target_value);
     } else if constexpr (is_byte_array<Target>) {
-        if (byte_count != std::tuple_size<Target>::value) {
+        if (byte_count != std::tuple_size_v<Target>) {
             return error::invalid_length;
         }
         output_span = std::span<std::uint8_t>{target_value};

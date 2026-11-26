@@ -84,7 +84,8 @@ struct value_codec<test::be16_t, hex_number> {
                                       std::span<char> output_characters) noexcept {
         constexpr std::string_view digits = "0123456789abcdef";
         for (std::size_t index = 0; index < 4; ++index) {
-            output_characters[index] = digits[(held_value.value >> (12U - (4U * index))) & 15U];
+            output_characters[index] =
+                digits[(static_cast<unsigned>(held_value.value) >> (12U - (4U * index))) & 15U];
         }
         return std::size_t{4};
     }

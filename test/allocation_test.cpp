@@ -219,7 +219,6 @@ void check_buffer_forms() {
 void check_fixed_results() {
     std::array<std::uint8_t, 32> const wide_input{};
     std::array<std::uint8_t, 2> const input{0x01, 0xff};
-    std::array<char, 8> output{};
     std::array<std::uint8_t, 2> output_bytes{};
     std::size_t volatile sink = 0;
     bool volatile verdict = false;
@@ -230,7 +229,7 @@ void check_fixed_results() {
     });
     BOOST_TEST(verdict);
     expect_no_allocation("the fixed results", [&] {
-        codecs::text<8> first_text;
+        codecs::text<8> const first_text;
         codecs::text<8> const second_text = first_text;
         codecs::bytes<4> const first_bytes;
         verdict = first_text == second_text && first_bytes == codecs::bytes<4>{} &&
@@ -279,7 +278,6 @@ void check_fixed_results() {
             codecs::decode<test::number>(test::be16, std::array<std::uint8_t, 3>{}).has_value();
     });
     BOOST_TEST(!verdict);
-    static_cast<void>(output);
     static_cast<void>(sink);
 }
 
