@@ -602,6 +602,42 @@ void check_transformers() {
     static_cast<void>(sink);
 }
 
+/**
+ pipe and drain allocate nothing (D21): a pipe made, streamed, flushed, moved and reset, and
+ drains through drain's own buffer, a capacity and the caller's span.
+*/
+void check_pipe_and_drain() {
+    std::array<char, 64> piped_output{};
+    std::array<char, 5> drain_buffer{};
+    bool volatile verdict = false;
+    expect_no_allocation("pipe of two doublers", [&] {
+        auto piped = codecs::pipe(test::doubler{}, test::doubler{}, codecs::capacity<3>);
+        bool streamed = piped.send(std::string_view{"abc"}).has_value();
+        auto const received = piped.receive(piped_output);
+        streamed =
+            streamed && received.has_value() && received->count == 12 && piped.flush().has_value();
+        auto moved{std::move(piped)};
+        moved.reset();
+        verdict = streamed && std::string_view{piped_output.data(), 12} == "aaaabbbbcccc";
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("drain of a pipe of three doublers", [&] {
+        auto piped = codecs::pipe(test::doubler{}, test::doubler{}, test::doubler{});
+        std::size_t total = 0;
+        auto sink = [&total](std::span<char const> piece) noexcept { total += piece.size(); };
+        bool drained = piped.send(std::string_view{"abc"}).has_value() &&
+                       codecs::drain(piped, sink).has_value();
+        drained = drained && piped.send(std::string_view{"de"}).has_value() &&
+                  codecs::drain(piped, sink, codecs::capacity<3>).has_value();
+        drained =
+            drained && piped.send(std::string_view{"f"}).has_value() && piped.flush().has_value();
+        auto const last = codecs::drain(piped, sink, std::span{drain_buffer});
+        verdict =
+            drained && last.has_value() && last.value() == codecs::flow::finished && total == 48;
+    });
+    BOOST_TEST(verdict);
+}
+
 /** The default and typed forms refuse an input whose bound saturates (Review Focus 2) before they
  allocate anything: the heap results are never built. */
 void check_saturating_refusals() {
@@ -652,6 +688,7 @@ int main() {
     check_assign_to_scratch();
     check_over();
     check_transformers();
+    check_pipe_and_drain();
     check_saturating_refusals();
     return boost::report_errors();
 }

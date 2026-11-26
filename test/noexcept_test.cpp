@@ -9,6 +9,7 @@
 // add their rows, both ways.
 
 #include "support/be16.hpp"
+#include "support/doubler.hpp"
 #include "support/letters.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -243,5 +244,69 @@ static_assert(!codecs::detail::text_token<
               decltype(tokens::append_to(std::declval<std::vector<std::uint8_t>&>()))>);
 static_assert(codecs::detail::byte_token<
               decltype(tokens::append_to(std::declval<std::vector<std::uint8_t>&>()))>);
+
+// pipe and drain (Task 9): a pipe of parts whose calls are noexcept is noexcept in every member,
+// and is made without throwing.
+using doubled = codecs::piped<test::doubler, test::doubler, 512>;
+static_assert(noexcept(codecs::pipe(test::doubler{}, test::doubler{})));
+static_assert(noexcept(codecs::pipe(test::doubler{}, test::doubler{}, codecs::capacity<1>)));
+static_assert(noexcept(codecs::pipe(test::doubler{}, test::doubler{}, test::doubler{})));
+static_assert(std::is_nothrow_constructible_v<doubled, test::doubler, test::doubler>);
+static_assert(std::is_nothrow_move_constructible_v<doubled>);
+static_assert(std::is_nothrow_move_assignable_v<doubled>);
+static_assert(std::is_nothrow_destructible_v<doubled>);
+static_assert(noexcept(std::declval<doubled&>().send(std::span<char const>{})));
+static_assert(noexcept(std::declval<doubled&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<doubled&>().flush()));
+static_assert(noexcept(std::declval<doubled&>().reset()));
+
+/** A doubler whose send and receive may throw, as an allocating transformer's may. */
+struct throwing_doubler : test::doubler {
+    /** Sends as a doubler does, not noexcept. */
+    codecs::result<codecs::step> send(std::span<char const> input) {
+        return test::doubler::send(input);
+    }
+
+    /** Receives as a doubler does, not noexcept. */
+    codecs::result<codecs::step> receive(std::span<char> output) {
+        return test::doubler::receive(output);
+    }
+};
+
+static_assert(codecs::stream_transformer<throwing_doubler>);
+
+// A part's call that may throw makes the pipe's calls that make it not noexcept, so that its
+// exception propagates (owner decision 24); reset stays noexcept, as the concept requires.
+using partly_throwing = codecs::piped<test::doubler, throwing_doubler, 512>;
+static_assert(!noexcept(std::declval<partly_throwing&>().send(std::span<char const>{})));
+static_assert(!noexcept(std::declval<partly_throwing&>().receive(std::span<char>{})));
+static_assert(!noexcept(std::declval<partly_throwing&>().flush()));
+static_assert(noexcept(std::declval<partly_throwing&>().reset()));
+
+/** A sink that cannot throw. */
+struct nothrow_sink {
+    /** Takes a piece. */
+    void operator()(std::span<char const> /*piece*/) const noexcept {}
+};
+
+/** A sink that may throw. */
+struct throwing_sink {
+    /** Takes a piece. */
+    void operator()(std::span<char const> /*piece*/) const {}
+};
+
+// drain is noexcept when the transformer's receive and the sink are, in each form.
+static_assert(noexcept(codecs::drain(std::declval<test::doubler&>(), nothrow_sink{})));
+static_assert(noexcept(codecs::drain(std::declval<doubled&>(), nothrow_sink{})));
+static_assert(noexcept(codecs::drain(std::declval<test::doubler&>(), nothrow_sink{},
+                                     codecs::capacity<3>)));
+static_assert(noexcept(codecs::drain(std::declval<test::doubler&>(), nothrow_sink{},
+                                     std::span<char>{})));
+static_assert(!noexcept(codecs::drain(std::declval<test::doubler&>(), throwing_sink{})));
+static_assert(!noexcept(codecs::drain(std::declval<test::doubler&>(), throwing_sink{},
+                                      codecs::capacity<3>)));
+static_assert(!noexcept(codecs::drain(std::declval<test::doubler&>(), throwing_sink{},
+                                      std::span<char>{})));
+static_assert(!noexcept(codecs::drain(std::declval<throwing_doubler&>(), nothrow_sink{})));
 
 }  // namespace

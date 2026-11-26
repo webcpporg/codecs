@@ -80,6 +80,13 @@ codecs-run transformer : transformer_test.cpp ;
 # The toy media types: transformers of packets, frames and images, no byte or
 # character among their elements, satisfy the contract.
 codecs-run toy_media : toy_media_test.cpp ;
+# pipe (D19): two stream transformers composed by their element types alone,
+# with an intermediate in place; the first error of either is the pipe's; a
+# moved-from pipe starts again.
+codecs-run pipe : pipe_test.cpp ;
+# drain (D19): the pieces a sink is given, through drain's own buffer, a
+# capacity or the caller's span; a sink's error stops it.
+codecs-run drain : drain_test.cpp ;
 # The default result of encode and decode without a token (D9).
 codecs-run default_result : default_result_test.cpp ;
 # The typed decode into fixed byte types, the heap and a value codec's value.

@@ -23,3 +23,5 @@ build-project refused_allocator ;
 build-project refused_secret_overload ;
 build-project refused_secret_parameters ;
 build-project refused_secret_value_overload ;
+build-project pipe_incompatible ;
+build-project pipe_one_shot ;
