@@ -116,10 +116,9 @@ struct over {
      @param inner_link The inner link.
      @param allocator_value The allocator of the heap intermediate.
     */
-    constexpr over(Outer outer_link, Inner inner_link, Allocator allocator_value = Allocator{})
-        : outer(std::move(outer_link)),
-          inner(std::move(inner_link)),
-          allocator(std::move(allocator_value)) {}
+    constexpr over(Outer outer_link, Inner inner_link,
+                   Allocator const& allocator_value = Allocator{})
+        : outer(std::move(outer_link)), inner(std::move(inner_link)), allocator(allocator_value) {}
 
     /** A copy of a chain: the links and the allocator. */
     constexpr over(over const&) = default;

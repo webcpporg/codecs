@@ -358,7 +358,8 @@ void a_secret_over_gives_its_intermediates_back_wiped() {
     expect_no_global_allocation("a secret over over an arena, encode", [&] {
         auto const encoded = codecs::encode(chain, input, tokens::secret(char_allocator));
         BOOST_TEST(encoded.has_value());
-        BOOST_TEST_EQ(encoded.value().view().size(), 160U);
+        auto const& secret_text = encoded.value();
+        BOOST_TEST_EQ(secret_text.view().size(), 160U);
     });
     // The exact size's intermediate, the encode's, and the secret text.
     BOOST_TEST_EQ(arena.allocation_count(), 3U);

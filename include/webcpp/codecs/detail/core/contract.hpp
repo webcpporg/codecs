@@ -421,7 +421,7 @@ constexpr void refuse_allocator() noexcept {
 
 /**
  The bytes of an input whose size is known at compile time to be at most `Bound`
- (@ref static_input_size_v): a view that converts to the `std::span` every codec takes, and a type
+ (see `static_input_size_v`), a view that converts to the `std::span` every codec takes, and a type
  a codec that holds an intermediate of that size in place (`over`) reads the bound from. The core
  gives a codec this type when the input's type states a bound, and a plain `std::span` otherwise.
  It is no range, so that the conversion to a `std::span` is its own, `noexcept`, and not the
@@ -483,11 +483,11 @@ private:
 template <class View>
 inline constexpr std::size_t view_bound_v = std::dynamic_extent;
 
-/** A @ref bounded_bytes: its bound. */
+/** The bound of a `bounded_bytes`. */
 template <std::size_t Bound>
 inline constexpr std::size_t view_bound_v<bounded_bytes<Bound>> = Bound;
 
-/** A @ref bounded_text: its bound. */
+/** The bound of a `bounded_text`. */
 template <std::size_t Bound>
 inline constexpr std::size_t view_bound_v<bounded_text<Bound>> = Bound;
 
