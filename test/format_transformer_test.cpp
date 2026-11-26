@@ -522,7 +522,7 @@ void a_configuration_fault_wins_in_every_one_shot_form() {
     // over's own encoded_size probes the chain's configuration before it runs the inner link, as
     // the core's does: 0, where the links, which check nothing of it, would give a size.
     std::array<std::uint8_t, 3> const chain_bytes{0x01, 0x23, 0xfe};
-    for (letters_over_letters const faulted_chain :
+    for (letters_over_letters const& faulted_chain :
          {letters_over_letters{test::letters(true), test::letters},
           letters_over_letters{test::letters, test::letters(true)}}) {
         BOOST_TEST_EQ(codecs::codec<letters_over_letters>::encoded_size(
