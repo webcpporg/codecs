@@ -14,3 +14,6 @@
 build-project forgotten_header ;
 build-project refused_size ;
 build-project refused_decode ;
+build-project refused_pair ;
+build-project refused_encode ;
+build-project refused_encode_only ;

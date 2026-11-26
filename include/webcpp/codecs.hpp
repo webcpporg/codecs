@@ -16,6 +16,8 @@
 #include <webcpp/codecs/config.hpp>
 #include <webcpp/codecs/detail/core/contract.hpp>
 #include <webcpp/codecs/detail/core/error.hpp>
+#include <webcpp/codecs/detail/core/operations.hpp>
+#include <webcpp/codecs/detail/core/results.hpp>
 #include <webcpp/codecs/detail/core/sizes.hpp>
 
 #endif  // WEBCPP_CODECS_HPP

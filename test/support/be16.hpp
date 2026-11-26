@@ -1,0 +1,83 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+// be16, a format of the tests' own for a typed value: a `number` is written as two bytes, big
+// endian, by a value codec of bytes that states its bound, so that the default result is a fixed
+// one. Decoding any other length is invalid_length.
+
+#ifndef WEBCPP_CODECS_TEST_SUPPORT_BE16_HPP
+#define WEBCPP_CODECS_TEST_SUPPORT_BE16_HPP
+
+#include <webcpp/codecs.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string_view>
+
+namespace webcpp::codecs::test {
+
+/** The type of the format be16. */
+struct be16_t {
+    /** The format's name. */
+    static constexpr std::string_view name = "be16";
+};
+
+/** The format be16. */
+inline constexpr be16_t be16{};
+
+/** A value of be16: sixteen bits. */
+struct number {
+    /** The bits. */
+    std::uint16_t value;
+
+    /** Equal when the bits are. */
+    bool operator==(number const&) const = default;
+};
+
+}  // namespace webcpp::codecs::test
+
+namespace webcpp::codecs {
+
+/** The value codec of be16 for a `number`. */
+template <>
+struct value_codec<test::be16_t, test::number> {
+    /** Bytes. */
+    static constexpr output_kind output = output_kind::bytes;
+    /** Two bytes, always. */
+    static constexpr std::size_t max_encoded_size = 2;
+
+    /** Two bytes. */
+    static std::size_t encoded_size(test::be16_t const& /*format*/,
+                                    test::number const& /*held_value*/) noexcept {
+        return 2;
+    }
+
+    /** Writes the high byte then the low byte into `output_bytes`, which must hold them. */
+    static result<std::size_t> encode(test::be16_t const& /*format*/,
+                                      test::number const& held_value,
+                                      std::span<std::uint8_t> output_bytes) noexcept {
+        if (output_bytes.size() < 2) {
+            return error::output_too_small;
+        }
+        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
+        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
+        return std::size_t{2};
+    }
+
+    /** Reads two bytes, big endian; any other length is invalid_length. */
+    static result<test::number> decode(test::be16_t const& /*format*/,
+                                       std::span<std::uint8_t const> input_bytes) noexcept {
+        if (input_bytes.size() != 2) {
+            return error::invalid_length;
+        }
+        return test::number{static_cast<std::uint16_t>((input_bytes[0] << 8U) | input_bytes[1])};
+    }
+};
+
+}  // namespace webcpp::codecs
+
+#endif  // WEBCPP_CODECS_TEST_SUPPORT_BE16_HPP

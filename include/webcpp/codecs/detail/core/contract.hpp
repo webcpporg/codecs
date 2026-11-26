@@ -104,6 +104,24 @@ struct codec;
 template <class Format, class Value>
 struct value_codec;
 
+/** The fixed text result: `N` characters in place and a size (defined in results.hpp). */
+template <std::size_t N>
+class text;
+
+/** The fixed bytes result: `N` bytes in place and a size (defined in results.hpp). */
+template <std::size_t N>
+class bytes;
+
+/**
+ Lets a library's fixed type be the target of a typed decode: a specialization has
+ `static constexpr std::size_t size` and `static std::span<std::uint8_t, size> writable(T&)
+ noexcept`, and the decode fills exactly `size` bytes. Declared by the core, never defined.
+
+ @tparam T The library's fixed type.
+*/
+template <class T>
+struct fixed_byte_storage;
+
 /** What a value codec's encoding is made of. */
 enum class output_kind : unsigned char {
     /** Bytes: the encoding is written to a `std::span<std::uint8_t>`. */
@@ -138,6 +156,18 @@ concept byte_range =
     std::ranges::contiguous_range<T const&> && std::ranges::sized_range<T const&> &&
     byte_element<std::ranges::range_value_t<T const&>>;
 
+/** Whether `T` is `text<N>` or `bytes<N>`, the fixed results, which are inputs too. */
+template <class T>
+struct fixed_result_type : std::false_type {};
+
+/** A `text<N>`. */
+template <std::size_t N>
+struct fixed_result_type<text<N>> : std::true_type {};
+
+/** A `bytes<N>`. */
+template <std::size_t N>
+struct fixed_result_type<bytes<N>> : std::true_type {};
+
 /** A type of a constant `size()` that converts to a span of that many bytes: `secure::secret`. */
 template <class T>
 concept static_byte_view = requires { typename std::integral_constant<std::size_t, T::size()>; } &&
@@ -145,11 +175,14 @@ concept static_byte_view = requires { typename std::integral_constant<std::size_
 
 /**
  A byte input: a contiguous sized range of `std::uint8_t`, `unsigned char`, `char` or `std::byte`
- (a string literal is read as a `std::string_view`, B5), or a type with a static constexpr `size()`
- that converts to `std::span<std::uint8_t const, size()>` (`secure::secret`).
+ (a string literal is read as a `std::string_view`, B5), a type with a static constexpr `size()`
+ that converts to `std::span<std::uint8_t const, size()>` (`secure::secret`), or a fixed result
+ (`text<N>`, `bytes<N>`), which is read through its `view()`.
 */
 template <class T>
-concept byte_input = byte_range<std::remove_cvref_t<T>> || static_byte_view<std::remove_cvref_t<T>>;
+concept byte_input =
+    byte_range<std::remove_cvref_t<T>> || static_byte_view<std::remove_cvref_t<T>> ||
+    fixed_result_type<std::remove_cvref_t<T>>::value;
 
 /** A contiguous sized range of `char`. */
 template <class T>
@@ -189,14 +222,23 @@ struct static_input_size<std::span<Element, N>> : std::integral_constant<std::si
 template <static_byte_view T>
 struct static_input_size<T> : std::integral_constant<std::size_t, T::size()> {};
 
+/** A `text<N>`: its capacity. */
+template <std::size_t N>
+struct static_input_size<text<N>> : std::integral_constant<std::size_t, N> {};
+
+/** A `bytes<N>`: its capacity. */
+template <std::size_t N>
+struct static_input_size<bytes<N>> : std::integral_constant<std::size_t, N> {};
+
 }  // namespace detail
 
 /**
  The size of an input of type `T` when it is known at compile time, else `std::dynamic_extent`.
 
  It is known for a `std::array` and a `std::span` of a static extent of byte elements, an array of
- `std::uint8_t`, `unsigned char` or `std::byte`, and a type with a static constexpr `size()` that
- converts to `std::span<std::uint8_t const, size()>`, as `secure::secret<N>` does. An array of
+ `std::uint8_t`, `unsigned char` or `std::byte`, `text<N>` and `bytes<N>` (their capacity), and a
+ type with a static constexpr `size()` that converts to `std::span<std::uint8_t const, size()>`,
+ as `secure::secret<N>` does. An array of
  `char`, a string literal, is read as a `std::string_view` and its size is not static (B5).
 
  @tparam T The input's type; a reference and `const` are ignored.
@@ -226,6 +268,19 @@ struct byte_result_type<std::vector<std::uint8_t, Allocator>> : std::true_type {
 /** An array of `N` bytes, which a decode fills exactly. */
 template <std::size_t N>
 struct byte_result_type<std::array<std::uint8_t, N>> : std::true_type {};
+
+/** A `bytes<N>`: a decode fills up to `N` bytes. */
+template <std::size_t N>
+struct byte_result_type<bytes<N>> : std::true_type {};
+
+/** Whether `fixed_byte_storage<T>` is specialized. */
+template <class T>
+concept fixed_target = requires { sizeof(fixed_byte_storage<T>); };
+
+/** A library's fixed type, a decode fills exactly its size. */
+template <class T>
+    requires fixed_target<T>
+struct byte_result_type<T> : std::true_type {};
 
 /** A byte result the core builds from a decode (D5); later parts add their own types. */
 template <class T>
@@ -356,6 +411,8 @@ template <byte_input Input>
                 input_characters.size()};
     } else if constexpr (static_byte_view<Input>) {
         return std::span<std::uint8_t const, Input::size()>{input_value};
+    } else if constexpr (fixed_result_type<Input>::value) {
+        return input_value.view();
     } else if constexpr (std::same_as<std::remove_cv_t<std::ranges::range_value_t<Input const&>>,
                                       std::uint8_t>) {
         return {std::ranges::data(input_value), std::ranges::size(input_value)};

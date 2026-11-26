@@ -12,6 +12,7 @@
 
 #include "support/counting.hpp"
 
+#include "support/be16.hpp"
 #include "support/letters.hpp"
 #include "support/saturating.hpp"
 
@@ -33,6 +34,31 @@ namespace {
 
 namespace codecs = webcpp::codecs;
 namespace test = webcpp::codecs::test;
+
+/** A library's fixed type of two bytes, a typed decode's target. */
+struct key_pair {
+    /** The bytes. */
+    std::array<std::uint8_t, 2> held_bytes{};
+};
+}  // namespace
+
+namespace webcpp::codecs {
+
+/** key_pair is a decode's target of exactly two bytes. */
+template <>
+struct fixed_byte_storage<::key_pair> {
+    /** The size. */
+    static constexpr std::size_t size = 2;
+
+    /** The bytes a decode fills. */
+    static std::span<std::uint8_t, size> writable(::key_pair& target_key) noexcept {
+        return target_key.held_bytes;
+    }
+};
+
+}  // namespace webcpp::codecs
+
+namespace {
 
 constexpr std::size_t big = 64;
 constexpr std::align_val_t aligned{big};
@@ -188,11 +214,81 @@ void check_buffer_forms() {
     static_cast<void>(sink);
 }
 
+/** The fixed results, the default results that are fixed, and the typed decodes into fixed types
+ (Task 3): nothing is allocated, on any path. */
+void check_fixed_results() {
+    std::array<std::uint8_t, 32> const wide_input{};
+    std::array<std::uint8_t, 2> const input{0x01, 0xff};
+    std::array<char, 8> output{};
+    std::array<std::uint8_t, 2> output_bytes{};
+    std::size_t volatile sink = 0;
+    bool volatile verdict = false;
+    expect_no_allocation("encode to a fixed text", [&] {
+        auto const encoded = codecs::encode(test::letters, wide_input);
+        verdict = encoded.has_value();
+        sink = encoded.value().size();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("the fixed results", [&] {
+        codecs::text<8> first_text;
+        codecs::text<8> const second_text = first_text;
+        codecs::bytes<4> const first_bytes;
+        verdict = first_text == second_text && first_bytes == codecs::bytes<4>{} &&
+                  first_text.view().empty() && first_bytes.view().empty();
+    });
+    BOOST_TEST(verdict);
+    auto const fixed_text = codecs::encode(test::letters, input);  // built before the window
+    BOOST_TEST(fixed_text.has_value());
+    expect_no_allocation("decode of a fixed text", [&] {
+        auto const decoded = codecs::decode(test::letters, fixed_text.value());
+        verdict = decoded.has_value();
+        sink = decoded.value().size();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("typed decode into an array", [&] {
+        verdict = codecs::decode<std::array<std::uint8_t, 2>>(test::letters, "abpp").has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("typed decode into fixed bytes", [&] {
+        verdict = codecs::decode<codecs::bytes<4>>(test::letters, "abpp").has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("typed decode into a library's fixed type", [&] {
+        verdict = codecs::decode<key_pair>(test::letters, "abpp").has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("typed decodes that are refused", [&] {
+        verdict = codecs::decode<std::array<std::uint8_t, 2>>(test::letters, "ab").has_value() ||
+                  codecs::decode<codecs::bytes<1>>(test::letters, "abpp").has_value() ||
+                  codecs::decode<key_pair>(test::letters, "abpq").has_value();
+    });
+    BOOST_TEST(!verdict);
+    expect_no_allocation("a value codec's default result and buffer forms", [&] {
+        auto const encoded = codecs::encode(test::be16, test::number{0x1234});
+        verdict = encoded.has_value() &&
+                  codecs::encode(test::be16, test::number{0x1234}, output_bytes).has_value() &&
+                  codecs::decode<test::number>(test::be16, input).has_value();
+        sink = encoded.value().size();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("a value codec's refused buffer", [&] {
+        verdict =
+            codecs::encode(test::be16, test::number{0x1234},
+                           std::span<std::uint8_t>{output_bytes}.first(1))
+                .has_value() ||
+            codecs::decode<test::number>(test::be16, std::array<std::uint8_t, 3>{}).has_value();
+    });
+    BOOST_TEST(!verdict);
+    static_cast<void>(output);
+    static_cast<void>(sink);
+}
+
 }  // namespace
 
 int main() {
     std::printf("c_allocations_counted=%d\n", test::c_allocations_counted ? 1 : 0);
     control_counts_every_form();
     check_buffer_forms();
+    check_fixed_results();
     return boost::report_errors();
 }

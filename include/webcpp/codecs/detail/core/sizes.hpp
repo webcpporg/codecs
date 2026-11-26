@@ -138,7 +138,8 @@ template <format F, detail::text_input Text>
  `output_buffer`, whose other characters are unchanged.
 
  A format with no `codec` specialization stops the build with a message that the format does not
- convert this type.
+ convert this type. A type a value codec of `F` encodes takes the value codec's buffer form
+ instead (operations.hpp).
 
  @tparam F The format's type.
  @tparam Input The input's type: a contiguous sized range of `std::uint8_t`, `unsigned char`,
@@ -150,6 +151,7 @@ template <format F, detail::text_input Text>
  @return The number of characters written, or the error.
 */
 template <format F, detail::byte_input Input>
+    requires(!detail::value_encodable<Input, F>)
 [[nodiscard]] result<std::size_t> encode(F const& format_value, Input const& input_value,
                                          std::span<char> output_buffer) noexcept {
     if constexpr (detail::has_codec<F>) {
