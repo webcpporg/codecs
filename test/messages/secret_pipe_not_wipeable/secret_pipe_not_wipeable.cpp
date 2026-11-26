@@ -10,7 +10,7 @@
 // clang's -verify reads a directive from one comment line: wrapped, it checks nothing, so the
 // whole text stays on one line.
 // clang-format off
-// expected-error@webcpp/codecs/detail/core/pipe.hpp:* {{static assertion failed: webcpp::codecs: a secret pipe wipes its intermediate with secure::erase_secret, so the first transformer's output_type is trivially copyable}}
+// expected-error@webcpp/codecs/detail/core/pipe.hpp:* {{static assertion failed due to requirement 'detail::wipeable_elements_v<true, webcpp::codecs::test::wide>': webcpp::codecs: a secret pipe wipes its intermediate with secure::erase_secret, so the first transformer's output_type is trivially copyable}}
 // clang-format on
 
 #include "../../support/secret_wide.hpp"
