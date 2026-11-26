@@ -209,7 +209,7 @@ public:
      @param input The elements to convert, borrowed as `First` borrows them.
      @return The elements accepted and the state after, or the pipe's error.
     */
-    result<step> send(std::span<input_type const> input) noexcept(nothrow_calls) {
+    [[nodiscard]] result<step> send(std::span<input_type const> input) noexcept(nothrow_calls) {
         if (error_) {
             return error_;
         }
@@ -233,7 +233,7 @@ public:
      @param output The span to write into.
      @return The elements written and the state after, or the pipe's error.
     */
-    result<step> receive(std::span<output_type> output) noexcept(nothrow_calls) {
+    [[nodiscard]] result<step> receive(std::span<output_type> output) noexcept(nothrow_calls) {
         if (error_) {
             return error_;
         }
@@ -260,7 +260,7 @@ public:
      @return `flow::output_pending` while output remains, `flow::finished` when none does, or the
      pipe's error.
     */
-    result<flow> flush() noexcept(nothrow_calls) {
+    [[nodiscard]] result<flow> flush() noexcept(nothrow_calls) {
         if (error_) {
             return error_;
         }
@@ -328,7 +328,8 @@ private:
      output; send it the rest of the intermediate while it needs input; when it has taken the
      whole intermediate, refill it from `First`, or flush `Second` once `First` is finished.
     */
-    result<advanced_step> advance(std::span<output_type> output) noexcept(nothrow_calls) {
+    [[nodiscard]] result<advanced_step> advance(std::span<output_type> output) noexcept(
+        nothrow_calls) {
         if (second_flow_ == flow::output_pending) {
             auto const received = second_.receive(output);
             if (!received) {
@@ -382,7 +383,7 @@ private:
 
      @return Whether it flushed `Second`, or `Second`'s error.
     */
-    result<bool> flush_second_when_due() noexcept(nothrow_calls) {
+    [[nodiscard]] result<bool> flush_second_when_due() noexcept(nothrow_calls) {
         if (first_flow_ != flow::finished || sent_ < size_ || second_flow_ != flow::needs_input) {
             return false;
         }
@@ -398,7 +399,7 @@ private:
      Keeps `error` as the pipe's. A `receive` that has written `written` elements returns them,
      and the next call the error.
     */
-    result<step> fail(boost::system::error_code error, std::size_t written) noexcept {
+    [[nodiscard]] result<step> fail(boost::system::error_code error, std::size_t written) noexcept {
         error_ = error;
         if (written == 0) {
             return error_;
@@ -564,7 +565,7 @@ constexpr bool nothrow_drain() noexcept {
  `flow::finished`, giving each non-empty piece to `sink`.
 */
 template <class T, class Sink>
-result<flow> drain_through(
+[[nodiscard]] result<flow> drain_through(
     T& transformer, Sink& sink,
     std::span<typename T::output_type> buffer) noexcept(nothrow_drain<T, Sink>()) {
     using output_type = T::output_type;
