@@ -201,18 +201,6 @@ struct secret_tag {
 };
 
 /**
- An argument that converts to any type, which a probe passes where the core's own argument might
- not convert to a parameter: unevaluated, never defined.
-*/
-struct any_argument {
-    /** Converts to any type, a reference to `const` included. */
-    template <class T>
-    // The probe's argument converts to anything, which is its purpose.
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
-    operator T() const noexcept;
-};
-
-/**
  Whether `codec<F>` has an `encoded_size` of the arity of the core's call that takes `secret_tag`
  first, of any parameters after it and any result: an overload the core's arguments do not
  convert to (a `std::span<std::uint8_t>` input) is found too, so that it cannot be passed over.

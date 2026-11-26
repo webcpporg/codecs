@@ -14,6 +14,7 @@
 // transformer runs the format's secret arithmetic (R7); a decoder that holds takes a capacity and
 // gives what it read (B39). The refusals are message cases (test/messages).
 
+#include "support/be16.hpp"
 #include "support/chunkings.hpp"
 #include "support/letters.hpp"
 #include "support/tagged_letters.hpp"
@@ -27,10 +28,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <random>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -410,42 +414,288 @@ void the_call_that_fails_writes_nothing() {
     BOOST_TEST(std::ranges::all_of(span, [](std::uint8_t byte) { return byte == 0x5a; }));
 }
 
+// A codec's configuration_fault is optional: letters' and every chain's have it, whole_letters'
+// has none (D3); the core asks a chain of a value codec's link through its links (B23).
+static_assert(codecs::detail::has_configuration_fault<test::letters_t>);
+static_assert(!codecs::detail::takes_configuration_fault<test::whole_letters_t>);
+static_assert(codecs::detail::has_configuration_fault<letters_over_letters>);
+static_assert(codecs::detail::has_configuration_fault<one_shot_over>);
+static_assert(!codecs::detail::has_codec<codecs::over<test::letters_t, test::be16_t>>);
+static_assert(noexcept(codecs::detail::configuration_fault_of(test::letters)));
+static_assert(codecs::detail::configuration_fault_of(test::letters(true)) ==
+              codecs::error::invalid_prefix);
+static_assert(!codecs::detail::configuration_fault_of(test::letters).has_value());
+static_assert(!codecs::detail::configuration_fault_of(test::whole_letters).has_value());
+static_assert(codecs::detail::configuration_fault_of(codecs::over{test::letters, test::be16}) ==
+              std::nullopt);
+static_assert(codecs::detail::configuration_fault_of(codecs::over{
+                  test::letters, codecs::over{test::letters(true), test::letters}}) ==
+              codecs::error::invalid_prefix);
+
+/** The error of a fault of letters' configuration. */
+constexpr codecs::error configured_fault = codecs::error::invalid_prefix;
+
+/** Whether `outcome` failed with the fault of the configuration. */
+template <class Result>
+bool is_configured_fault(Result const& outcome) {
+    return !outcome.has_value() && outcome.error() == configured_fault;
+}
+
 /**
- A fault of the format's configuration is reported by the first call, before any data, whatever
- the call, and wins over a data fault, in the stream form and the one-shot form (B23).
+ Every one-shot form of `format`, a format whose configuration is at fault, returns the fault, and
+ writes nothing and leaves its token as it was: the encodes of bytes into the default results, a
+ buffer too small and one large enough, and every token; the decodes of each of `texts`, valid
+ ones and ones of a data error, into the default result, a buffer, every token and the typed
+ results whose own checks would fail; and `transform` and `output_size` of its transformers (B23).
 */
-void a_configuration_fault_comes_first() {
-    std::array<std::uint8_t, 3> const bytes{1, 2, 3};
-    std::array<char, 8> text_buffer{};
-    BOOST_TEST(codecs::encode(test::letters(true), bytes).error() == codecs::error::invalid_prefix);
-    BOOST_TEST(codecs::decode(test::letters(true), std::string_view{"abq"}).error() ==
-               codecs::error::invalid_prefix);
+template <class Format>
+void expect_the_fault_in_every_one_shot_form(Format const& format,
+                                             std::span<std::string_view const> texts) {
+    std::array<std::uint8_t, 3> const bytes{0x01, 0x23, 0xfe};
+    std::vector<std::uint8_t> const heap_bytes(bytes.begin(), bytes.end());
+    BOOST_TEST(is_configured_fault(codecs::encode(format, bytes)));
+    BOOST_TEST(is_configured_fault(codecs::encode(format, heap_bytes)));
+    std::array<char, 64> text_buffer{};
+    text_buffer.fill('x');
+    BOOST_TEST(is_configured_fault(codecs::encode(format, bytes, std::span{text_buffer})));
+    BOOST_TEST(is_configured_fault(codecs::encode(format, bytes, std::span{text_buffer}.first(1))));
+    BOOST_TEST(std::ranges::all_of(text_buffer, [](char character) { return character == 'x'; }));
+    std::string appended{"kept"};
+    BOOST_TEST(
+        is_configured_fault(codecs::encode(format, bytes, codecs::tokens::append_to(appended))));
+    BOOST_TEST_EQ(appended, "kept");
+    std::string assigned{"kept"};
+    BOOST_TEST(
+        is_configured_fault(codecs::encode(format, bytes, codecs::tokens::assign_to(assigned))));
+    BOOST_TEST_EQ(assigned, "kept");
+    BOOST_TEST(is_configured_fault(codecs::encode(format, bytes, codecs::tokens::return_string)));
+    BOOST_TEST(is_configured_fault(codecs::encode(format, bytes, codecs::tokens::fixed<1>{})));
+    BOOST_TEST(is_configured_fault(codecs::encode(format, bytes, codecs::tokens::secret)));
+    BOOST_TEST(is_configured_fault(codecs::encode(format, heap_bytes, codecs::tokens::secret)));
+    auto const encoder = codecs::encoder(format);
+    BOOST_TEST(is_configured_fault(encoder.transform(bytes, text_buffer)));
+    BOOST_TEST(std::ranges::all_of(text_buffer, [](char character) { return character == 'x'; }));
+    BOOST_TEST_EQ(encoder.output_size(bytes), 0U);
+    auto const secret_encoder = codecs::encoder(format, codecs::secret_operation);
+    BOOST_TEST(is_configured_fault(secret_encoder.transform(bytes, text_buffer)));
 
-    auto encoder = codecs::encoder(test::letters(true));
-    auto const transformed = encoder.transform(bytes, text_buffer);
-    BOOST_TEST(!transformed.has_value() && transformed.error() == codecs::error::invalid_prefix);
-    auto const sent = encoder.send(bytes);
-    BOOST_TEST(!sent.has_value() && sent.error() == codecs::error::invalid_prefix);
-    encoder.reset();
-    auto const flushed = encoder.flush();
-    BOOST_TEST(!flushed.has_value() && flushed.error() == codecs::error::invalid_prefix);
-    encoder.reset();
-    auto const received = encoder.receive(text_buffer);
-    BOOST_TEST(!received.has_value() && received.error() == codecs::error::invalid_prefix);
+    for (std::string_view const text : texts) {
+        BOOST_TEST(is_configured_fault(codecs::decode(format, text)));
+        std::array<std::uint8_t, 64> byte_buffer{};
+        byte_buffer.fill(0x5a);
+        BOOST_TEST(is_configured_fault(codecs::decode(format, text, std::span{byte_buffer})));
+        BOOST_TEST(
+            is_configured_fault(codecs::decode(format, text, std::span{byte_buffer}.first(0))));
+        BOOST_TEST(
+            std::ranges::all_of(byte_buffer, [](std::uint8_t byte) { return byte == 0x5a; }));
+        std::vector<std::uint8_t> appended_bytes{0x5a};
+        BOOST_TEST(is_configured_fault(
+            codecs::decode(format, text, codecs::tokens::append_to(appended_bytes))));
+        BOOST_TEST(appended_bytes == std::vector<std::uint8_t>{0x5a});
+        std::vector<std::uint8_t> assigned_bytes{0x5a};
+        BOOST_TEST(is_configured_fault(
+            codecs::decode(format, text, codecs::tokens::assign_to(assigned_bytes))));
+        BOOST_TEST(assigned_bytes == std::vector<std::uint8_t>{0x5a});
+        BOOST_TEST(
+            is_configured_fault(codecs::decode(format, text, codecs::tokens::return_string)));
+        BOOST_TEST(is_configured_fault(codecs::decode(format, text, codecs::tokens::fixed<1>{})));
+        BOOST_TEST(is_configured_fault(codecs::decode(format, text, codecs::tokens::secret)));
+        BOOST_TEST(is_configured_fault(codecs::decode<std::array<std::uint8_t, 1>>(format, text)));
+        BOOST_TEST(is_configured_fault(codecs::decode<codecs::bytes<1>>(format, text)));
+        BOOST_TEST(is_configured_fault(codecs::decode<std::vector<std::uint8_t>>(format, text)));
+        BOOST_TEST(is_configured_fault(codecs::decode<webcpp::secure::secret<1>>(format, text)));
+        BOOST_TEST(
+            is_configured_fault(codecs::decode<std::string>(format, text, std::allocator<char>{})));
+        auto const decoder = codecs::decoder(format);
+        BOOST_TEST(is_configured_fault(decoder.transform(characters_of(text), byte_buffer)));
+        BOOST_TEST(
+            std::ranges::all_of(byte_buffer, [](std::uint8_t byte) { return byte == 0x5a; }));
+        BOOST_TEST_EQ(decoder.output_size(characters_of(text)), 0U);
+        auto const secret_decoder = codecs::decoder(format, codecs::secret_operation);
+        BOOST_TEST(is_configured_fault(secret_decoder.transform(characters_of(text), byte_buffer)));
+    }
+}
 
-    auto decoder = codecs::decoder(test::letters(true));
-    std::array<std::uint8_t, 4> byte_buffer{};
-    auto const decoded = decoder.transform(characters_of("abq"), byte_buffer);
-    BOOST_TEST(!decoded.has_value() && decoded.error() == codecs::error::invalid_prefix);
-    auto const decoder_sent = decoder.send(characters_of("abq"));
-    BOOST_TEST(!decoder_sent.has_value() && decoder_sent.error() == codecs::error::invalid_prefix);
-    auto const decoder_flushed = decoder.flush();
-    BOOST_TEST(!decoder_flushed.has_value() &&
-               decoder_flushed.error() == codecs::error::invalid_prefix);
-    decoder.reset();
-    auto const decoder_received = decoder.receive(byte_buffer);
-    BOOST_TEST(!decoder_received.has_value() &&
-               decoder_received.error() == codecs::error::invalid_prefix);
+/**
+ A fault of the format's configuration is checked first and wins over every data error, in every
+ one-shot form (B23): of letters(true), of a chain whose outer link's configuration is at fault and
+ of one whose inner link's is, the texts of the outer link's data error and of the inner link's
+ included, of a chain of chains, and of a chain of a value codec's link. Each text gives its data
+ error where no configuration is at fault, which the fault then beats.
+*/
+void a_configuration_fault_wins_in_every_one_shot_form() {
+    std::string const inner_invalid_character =
+        codecs::encode(test::letters, std::string_view{"abq"}).value();
+    std::string const inner_invalid_length =
+        codecs::encode(test::letters, std::string_view{"abc"}).value();
+    std::string const inner_valid = codecs::encode(test::letters, std::string_view{"abcd"}).value();
+    letters_over_letters const chain{test::letters, test::letters};
+    BOOST_TEST(codecs::decode(test::letters, std::string_view{"abq"}).error() ==
+               codecs::error::invalid_character);
+    BOOST_TEST(codecs::decode(test::letters, std::string_view{"abc"}).error() ==
+               codecs::error::invalid_length);
+    BOOST_TEST(codecs::decode(chain, std::string_view{"abq"}).error() ==
+               codecs::error::invalid_character);
+    BOOST_TEST(codecs::decode(chain, inner_invalid_character).error() ==
+               codecs::error::invalid_character);
+    BOOST_TEST(codecs::decode(chain, inner_invalid_length).error() ==
+               codecs::error::invalid_length);
+
+    std::array<std::string_view, 3> const letters_texts{"abq", "abc", "abcd"};
+    expect_the_fault_in_every_one_shot_form(test::letters(true), letters_texts);
+
+    std::array<std::string_view, 4> const chain_texts{
+        "abq",
+        inner_invalid_character,
+        inner_invalid_length,
+        inner_valid,
+    };
+    expect_the_fault_in_every_one_shot_form(
+        letters_over_letters{test::letters(true), test::letters}, chain_texts);
+    expect_the_fault_in_every_one_shot_form(
+        letters_over_letters{test::letters, test::letters(true)}, chain_texts);
+    expect_the_fault_in_every_one_shot_form(
+        codecs::over{test::letters, letters_over_letters{test::letters, test::letters(true)}},
+        chain_texts);
+    expect_the_fault_in_every_one_shot_form(
+        codecs::over{letters_over_letters{test::letters, test::letters(true)}, test::letters},
+        chain_texts);
+
+    // A chain of a value codec's link, which has no codec: its outer link's fault comes first, in
+    // the encode of a value into the default result, a buffer and a token, and in its typed decode.
+    auto const value_chain = codecs::over{test::letters(true), test::be16};
+    BOOST_TEST(
+        codecs::decode<test::number>(codecs::over{test::letters, test::be16}, "bcdebz").error() ==
+        codecs::error::invalid_character);
+    BOOST_TEST(is_configured_fault(codecs::encode(value_chain, test::number{0x1234})));
+    std::array<char, 8> value_text{};
+    value_text.fill('x');
+    BOOST_TEST(is_configured_fault(
+        codecs::encode(value_chain, test::number{0x1234}, std::span{value_text})));
+    BOOST_TEST(std::ranges::all_of(value_text, [](char character) { return character == 'x'; }));
+    std::string value_appended{"kept"};
+    BOOST_TEST(is_configured_fault(codecs::encode(value_chain, test::number{0x1234},
+                                                  codecs::tokens::append_to(value_appended))));
+    BOOST_TEST_EQ(value_appended, "kept");
+    BOOST_TEST(is_configured_fault(
+        codecs::encode(value_chain, test::number{0x1234}, codecs::tokens::secret)));
+    for (std::string_view const text : {std::string_view{"bcde"}, std::string_view{"bcdebz"}}) {
+        BOOST_TEST(is_configured_fault(codecs::decode<test::number>(value_chain, text)));
+    }
+}
+
+/**
+ Every stream call of `transformer`, a transformer of a format whose configuration is at fault,
+ returns the fault and writes nothing, twice over and again after `reset`: `send` of `input`,
+ `receive` and `flush`, whatever the order (B23).
+*/
+template <class Transformer>
+void expect_the_fault_from_every_stream_call(
+    Transformer& transformer, std::span<typename Transformer::input_type const> input) {
+    using output_type = Transformer::output_type;
+    std::array<output_type, 16> output{};
+    output.fill(static_cast<output_type>(0x5a));
+    for (int round = 0; round < 2; ++round) {
+        BOOST_TEST(is_configured_fault(transformer.send(input)));
+        BOOST_TEST(is_configured_fault(transformer.receive(output)));
+        BOOST_TEST(is_configured_fault(transformer.flush()));
+        BOOST_TEST(is_configured_fault(transformer.receive(output)));
+        BOOST_TEST(is_configured_fault(transformer.send(input)));
+        BOOST_TEST(is_configured_fault(transformer.flush()));
+        transformer.reset();
+    }
+    BOOST_TEST(std::ranges::all_of(
+        output, [](output_type element) { return element == static_cast<output_type>(0x5a); }));
+}
+
+/**
+ The first stream call of a fresh transformer that `make` gives, `send`, `receive`, `flush` or one
+ after `reset`, returns the fault of the configuration, and so does every call after it, of the
+ transformer, of the one moved to and of the one moved from, for every chunking of `input` and
+ through `drain` (B23).
+*/
+template <class Make>
+void expect_the_fault_from_the_first_stream_call(
+    Make make, std::span<typename decltype(make())::input_type const> input) {
+    using output_type = decltype(make())::output_type;
+    std::array<output_type, 16> output{};
+    auto by_send = make();
+    BOOST_TEST(is_configured_fault(by_send.send(input)));
+    expect_the_fault_from_every_stream_call(by_send, input);
+    auto by_receive = make();
+    BOOST_TEST(is_configured_fault(by_receive.receive(output)));
+    expect_the_fault_from_every_stream_call(by_receive, input);
+    auto by_flush = make();
+    BOOST_TEST(is_configured_fault(by_flush.flush()));
+    expect_the_fault_from_every_stream_call(by_flush, input);
+    auto by_reset = make();
+    by_reset.reset();
+    BOOST_TEST(is_configured_fault(by_reset.send(input)));
+
+    // A moved-to transformer and the moved-from one keep the format, and its fault.
+    auto moved_to{std::move(by_send)};
+    expect_the_fault_from_every_stream_call(moved_to, input);
+    // NOLINTNEXTLINE(bugprone-use-after-move): a moved-from transformer keeps its format
+    expect_the_fault_from_every_stream_call(by_send, input);
+    by_receive = std::move(moved_to);
+    expect_the_fault_from_every_stream_call(by_receive, input);
+
+    // Every chunking ends in the fault at the first call, and drain reports it.
+    test::for_each_chunking(
+        input, [&](std::span<std::span<typename decltype(make())::input_type const> const> chunks) {
+            by_flush.reset();
+            auto const streamed = test::stream_whole(by_flush, chunks, 4);
+            BOOST_TEST(is_configured_fault(streamed));
+        });
+    auto drained = make();
+    BOOST_TEST(is_configured_fault(drained.send(input)));
+    BOOST_TEST(is_configured_fault(codecs::drain(drained, [](auto /*piece*/) noexcept {})));
+}
+
+/**
+ A fault of the format's configuration is reported by a stream's first call, whatever it is, and
+ by every call until the transformer is gone, `reset` changing nothing, and nothing reaches the
+ stream codec (B23): of letters(true), and of a chain whose outer link's configuration is at fault
+ or whose inner link's is, which the pipe of the links would otherwise report later (the inner
+ link's fault at the first receive, the outer link's data error before the inner link's fault).
+*/
+void a_configuration_fault_comes_from_the_first_stream_call() {
+    std::vector<std::uint8_t> const bytes = random_bytes(40);
+    std::string const valid = codecs::encode(test::letters, bytes).value();
+    std::string const inner_invalid_length =
+        codecs::encode(test::letters, std::string_view{"abc"}).value();
+    std::array<std::string_view, 4> const texts{"abq", "abc", valid, inner_invalid_length};
+
+    auto const formats = std::make_tuple(
+        test::letters(true), letters_over_letters{test::letters(true), test::letters},
+        letters_over_letters{test::letters, test::letters(true)},
+        codecs::over{test::letters, letters_over_letters{test::letters, test::letters(true)}});
+    std::apply(
+        [&](auto const&... format) {
+            (expect_the_fault_from_the_first_stream_call([&] { return codecs::encoder(format); },
+                                                         bytes_of(bytes)),
+             ...);
+            (expect_the_fault_from_the_first_stream_call(
+                 [&] { return codecs::encoder(format, codecs::secret_operation); },
+                 bytes_of(bytes)),
+             ...);
+            for (std::string_view const text : texts) {
+                (expect_the_fault_from_the_first_stream_call(
+                     [&] { return codecs::decoder(format); }, characters_of(text)),
+                 ...);
+            }
+        },
+        formats);
+
+    // The cases a pipe of the links alone got wrong: the inner link's fault surfaced at the first
+    // receive, after {n, output_pending}; the outer link's data error beat the inner link's fault.
+    auto encoder = codecs::encoder(letters_over_letters{test::letters(true), test::letters});
+    BOOST_TEST(is_configured_fault(encoder.send(bytes_of(bytes))));
+    auto decoder = codecs::decoder(letters_over_letters{test::letters, test::letters(true)});
+    BOOST_TEST(is_configured_fault(decoder.send(characters_of("abq"))));
+    BOOST_TEST(is_configured_fault(decoder.flush()));
+    std::array<std::uint8_t, 4> output{};
+    BOOST_TEST(is_configured_fault(decoder.receive(output)));
 }
 
 /**
@@ -503,6 +753,26 @@ void transform_is_the_buffer_form() {
     BOOST_TEST_EQ(decoder.output_size(characters_of("abcdpo")), 3U);
     BOOST_TEST_EQ(decoder.output_size(characters_of("abq")), 0U);
 
+    // Empty spans: transform writes nothing and returns 0, of the encoder and of the decoder, of a
+    // format and of a chain, public and secret (Review Focus 3).
+    std::span<std::uint8_t const> const no_bytes;
+    std::span<char const> const no_characters;
+    BOOST_TEST(encoder.transform(no_bytes, std::span<char>{}).value() == 0);
+    BOOST_TEST(decoder.transform(no_characters, std::span<std::uint8_t>{}).value() == 0);
+    BOOST_TEST(codecs::encoder(test::letters, codecs::secret_operation)
+                   .transform(no_bytes, std::span<char>{})
+                   .value() == 0);
+    BOOST_TEST(codecs::decoder(test::letters, codecs::secret_operation)
+                   .transform(no_characters, std::span<std::uint8_t>{})
+                   .value() == 0);
+    letters_over_letters const empty_chain{test::letters, test::letters};
+    BOOST_TEST(codecs::encoder(empty_chain).transform(no_bytes, std::span<char>{}).value() == 0);
+    BOOST_TEST(
+        codecs::decoder(empty_chain).transform(no_characters, std::span<std::uint8_t>{}).value() ==
+        0);
+    BOOST_TEST_EQ(encoder.output_size(no_bytes), 0U);
+    BOOST_TEST_EQ(decoder.output_size(no_characters), 0U);
+
     // A format that does not stream natively streams through buffered (D20).
     auto whole = codecs::buffered(codecs::encoder(test::whole_letters));
     std::array<std::span<std::uint8_t const> const, 2> const chunks{
@@ -530,16 +800,21 @@ void over_streams_through_a_pipe() {
         expect_every_chunking(encoder, bytes_of(bytes), text.value());
         expect_every_chunking(decoder, characters_of(text.value()), bytes);
     }
-    // The outer link's error, and the inner link's: "abq" is the letters of "abq" over letters.
-    std::string const inner_fault = codecs::encode(test::letters, std::string_view{"abq"}).value();
-    for (std::string_view const text : {std::string_view{"abq"}, std::string_view{inner_fault}}) {
+    // The outer link's error, invalid_character of "abq", and the inner link's, invalid_length of
+    // the letters of "abc": the errors differ, so that each shows which link reported it.
+    std::string const inner_fault = codecs::encode(test::letters, std::string_view{"abc"}).value();
+    std::array<std::pair<std::string_view, codecs::error>, 2> const faults{{
+        {std::string_view{"abq"}, codecs::error::invalid_character},
+        {std::string_view{inner_fault}, codecs::error::invalid_length},
+    }};
+    for (auto const& [text, expected_error] : faults) {
         auto const one_shot = codecs::decode(chain, text);
-        BOOST_TEST(!one_shot.has_value());
+        BOOST_TEST(!one_shot.has_value() && one_shot.error() == expected_error);
         test::for_each_chunking(
             characters_of(text), [&](std::span<std::span<char const> const> chunks) {
                 decoder.reset();
                 auto const streamed = test::stream_whole(decoder, chunks, 3);
-                BOOST_TEST(!streamed.has_value() && streamed.error() == one_shot.error());
+                BOOST_TEST(!streamed.has_value() && streamed.error() == expected_error);
             });
     }
 
@@ -675,7 +950,8 @@ int main() {
     invalid_texts_give_the_one_shot_error_after_flush();
     send_while_output_is_pending();
     the_call_that_fails_writes_nothing();
-    a_configuration_fault_comes_first();
+    a_configuration_fault_wins_in_every_one_shot_form();
+    a_configuration_fault_comes_from_the_first_stream_call();
     an_error_stays_until_reset();
     transform_is_the_buffer_form();
     over_streams_through_a_pipe();

@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -73,6 +74,18 @@ struct codec<test::letters_t> {
         return text_size / 2;
     }
 
+    /**
+     The fault of the format's configuration: `invalid_prefix` for `letters(true)`, which the core
+     reports before any data; the other functions check nothing of it.
+    */
+    static constexpr std::optional<error> configuration_fault(
+        test::letters_t const& format_value) noexcept {
+        if (format_value.configured_fault) {
+            return error::invalid_prefix;
+        }
+        return std::nullopt;
+    }
+
     /** Two letters a byte. */
     static constexpr std::size_t encoded_size(test::letters_t const& /*format*/,
                                               std::span<std::uint8_t const> input_bytes) noexcept {
@@ -80,15 +93,11 @@ struct codec<test::letters_t> {
     }
 
     /**
-     The bytes of a text: `invalid_prefix` for a format whose configuration is at fault, else
-     `invalid_character` for a character outside `a` to `p`, else `invalid_length` for an odd
-     length (the lowest value wins, B23).
+     The bytes of a text: `invalid_character` for a character outside `a` to `p`, else
+     `invalid_length` for an odd length (the lowest value wins, B23).
     */
-    static result<std::size_t> decoded_size(test::letters_t const& format_value,
+    static result<std::size_t> decoded_size(test::letters_t const& /*format*/,
                                             std::string_view text_characters) noexcept {
-        if (format_value.configured_fault) {
-            return error::invalid_prefix;
-        }
         for (char const text_character : text_characters) {
             // Read as an unsigned byte first: a signed char from 0x80 up is negative.
             auto const character_value = static_cast<std::uint8_t>(text_character);
@@ -103,16 +112,10 @@ struct codec<test::letters_t> {
         return text_characters.size() / 2;
     }
 
-    /**
-     Writes two letters a byte into `output_characters`, which must hold them; `invalid_prefix`
-     first for a format whose configuration is at fault.
-    */
+    /** Writes two letters a byte into `output_characters`, which must hold them. */
     static result<std::size_t> encode(test::letters_t const& format_value,
                                       std::span<std::uint8_t const> input_bytes,
                                       std::span<char> output_characters) noexcept {
-        if (format_value.configured_fault) {
-            return error::invalid_prefix;
-        }
         std::size_t const written_size = encoded_size(format_value, input_bytes);
         if (output_characters.size() < written_size) {
             return error::output_too_small;
@@ -213,9 +216,8 @@ struct stream_codec<test::letters_t> {
         /** The letters written. */
         using output_type = char;
 
-        /** An encoder of `format_value` in `needs_input`. */
-        explicit encoder(test::letters_t const& format_value) noexcept
-            : configured_fault_(format_value.configured_fault) {}
+        /** An encoder in `needs_input`; letters' stream has nothing of the format to keep. */
+        explicit encoder(test::letters_t const& /*format*/) noexcept {}
 
         /** A copy of the state, borrowing what `other` borrows. */
         encoder(encoder const&) noexcept = default;
@@ -229,7 +231,6 @@ struct stream_codec<test::letters_t> {
               pending_(other.pending_),
               has_pending_(other.has_pending_),
               flushed_(other.flushed_),
-              configured_fault_(other.configured_fault_),
               error_(other.error_) {
             other.reset();
         }
@@ -242,7 +243,6 @@ struct stream_codec<test::letters_t> {
                 pending_ = other.pending_;
                 has_pending_ = other.has_pending_;
                 flushed_ = other.flushed_;
-                configured_fault_ = other.configured_fault_;
                 error_ = other.error_;
                 other.reset();
             }
@@ -312,13 +312,8 @@ struct stream_codec<test::letters_t> {
         }
 
     private:
-        /** Whether a call reports an error: the configuration's fault comes first. */
-        [[nodiscard]] bool failed() noexcept {
-            if (configured_fault_ && !error_) {
-                error_ = error::invalid_prefix;
-            }
-            return static_cast<bool>(error_);
-        }
+        /** Whether a call reports an error, which stays until `reset`. */
+        [[nodiscard]] bool failed() const noexcept { return static_cast<bool>(error_); }
 
         /** The state the next call sees. */
         [[nodiscard]] flow state() const noexcept {
@@ -338,8 +333,6 @@ struct stream_codec<test::letters_t> {
         bool has_pending_ = false;
         /** Whether `flush` ended the input. */
         bool flushed_ = false;
-        /** Whether the format's configuration is at fault. */
-        bool configured_fault_ = false;
         /** The error every call returns until `reset`. */
         boost::system::error_code error_;
     };
@@ -360,9 +353,8 @@ struct stream_codec<test::letters_t> {
         /** The bytes written. */
         using output_type = std::uint8_t;
 
-        /** A decoder of `format_value` in `needs_input`. */
-        explicit decoder(test::letters_t const& format_value) noexcept
-            : configured_fault_(format_value.configured_fault) {}
+        /** A decoder in `needs_input`; letters' stream has nothing of the format to keep. */
+        explicit decoder(test::letters_t const& /*format*/) noexcept {}
 
         /** A copy of the state, borrowing what `other` borrows. */
         decoder(decoder const&) noexcept = default;
@@ -378,7 +370,6 @@ struct stream_codec<test::letters_t> {
               invalid_seen_(other.invalid_seen_),
               flushed_(other.flushed_),
               verdict_passed_(other.verdict_passed_),
-              configured_fault_(other.configured_fault_),
               error_(other.error_) {
             other.reset();
         }
@@ -393,7 +384,6 @@ struct stream_codec<test::letters_t> {
                 invalid_seen_ = other.invalid_seen_;
                 flushed_ = other.flushed_;
                 verdict_passed_ = other.verdict_passed_;
-                configured_fault_ = other.configured_fault_;
                 error_ = other.error_;
                 other.reset();
             }
@@ -529,13 +519,8 @@ struct stream_codec<test::letters_t> {
             return verdict_passed_;
         }
 
-        /** Whether a call reports an error: the configuration's fault comes first. */
-        [[nodiscard]] bool failed() noexcept {
-            if (configured_fault_ && !error_) {
-                error_ = error::invalid_prefix;
-            }
-            return static_cast<bool>(error_);
-        }
+        /** Whether a call reports an error, which stays until `reset`. */
+        [[nodiscard]] bool failed() const noexcept { return static_cast<bool>(error_); }
 
         /** The state the next call sees. */
         [[nodiscard]] flow state() const noexcept {
@@ -559,8 +544,6 @@ struct stream_codec<test::letters_t> {
         bool flushed_ = false;
         /** Whether the verdict over the whole input passed. */
         bool verdict_passed_ = false;
-        /** Whether the format's configuration is at fault. */
-        bool configured_fault_ = false;
         /** The error every call returns until `reset`. */
         boost::system::error_code error_;
     };

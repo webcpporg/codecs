@@ -73,9 +73,9 @@ struct seal_t {
 
 namespace webcpp::codecs {
 
-/** steady is letters, and constant time. */
+/** steady is letters (whole_letters' codec, of no configuration), and constant time. */
 template <>
-struct codec<over_test::steady_t> : codec<test::letters_t> {
+struct codec<over_test::steady_t> : codec<test::whole_letters_t> {
     /** The format is constant time. */
     static constexpr bool constant_time = true;
 };

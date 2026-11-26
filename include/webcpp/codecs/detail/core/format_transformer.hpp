@@ -25,6 +25,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -63,13 +64,16 @@ struct stream_options {
  Each is a `stream_transformer` constructed from the format's value (`formats::hex_t const&`),
  with `input_type` and `output_type` as written above and every call `noexcept`. It keeps the
  format's minimal pending state and nothing else, and reads the caller's input and writes the
- caller's output as the protocol says (D18). The error rules every stream codec keeps (D18, B23,
- B44): a fault of the format's configuration is checked before any data and reported by the first
- call, whatever it is; a fault of the data is reported once, after `flush`, by the first call that
- has processed the whole input (`flush` itself when nothing is still borrowed, otherwise the
- `receive` that reaches the end), and it is the error the one-shot form reports for the same whole
- input; that call writes nothing, the verdict running over everything still borrowed before the
- tail is written; after an error every call returns it until `reset`. A moved-from encoder or
+ caller's output as the protocol says (D18). A fault of the format's configuration is not the
+ stream codec's to find: the transformer asks the codec's `configuration_fault` when it is made and
+ reports the fault from its first call, whatever it is, and from every call after, never calling
+ the stream codec's encoder or decoder, which may be made from such a format and check nothing of
+ it. The error rules every stream codec keeps (D18, B23, B44): a fault of the data is reported
+ once, after `flush`, by the first call that has processed the whole input (`flush` itself when
+ nothing is still borrowed, otherwise the `receive` that reaches the end), and it is the error the
+ one-shot form reports for the same whole input; that call writes nothing, the verdict running
+ over everything still borrowed before the tail is written; after an error every call returns it
+ until `reset`. A moved-from encoder or
  decoder is in the state `reset` leaves.
 
  A decoder that holds its input until its verdict (bech32's) declares
@@ -206,9 +210,13 @@ constexpr void refuse_hold() noexcept {
 
  The stream members, `send`, `receive`, `flush` and `reset`, exist when `stream_codec<Format>` is
  specialized and forward to its `encoder<Options>`, which keeps the protocol (D18) and its error
- rules. A move copies the format and moves the stream state, whose own move leaves the moved-from
- state as `reset` does, so that the moved-from encoder converts a new input from the start (Review
- Focus 5). It is copyable when the stream state is.
+ rules. A fault of the format's configuration (its codec's `configuration_fault`, asked when the
+ encoder is made) comes first in every form: `transform` returns it, `output_size` is 0, and
+ `send`, `receive` and `flush` return it from the first call, whatever it is, and from every call
+ after, also after `reset`, giving the stream encoder nothing (B23). A move copies the format and
+ moves the stream state, whose own move leaves the moved-from state as `reset` does, so that the
+ moved-from encoder converts a new input from the start (Review Focus 5). It is copyable when the
+ stream state is.
 
  It is constant time when `codec<Format>` is, and `noexcept` in every call but the ones that
  allocate (`over`'s encode with a heap intermediate, owner decision 24).
@@ -260,7 +268,9 @@ public:
     explicit format_encoder(Format format_value) noexcept(
         std::is_nothrow_move_constructible_v<Format> &&
         std::is_nothrow_constructible_v<stream_type, Format const&>)
-        : format_(std::move(format_value)), stream_(format_) {}
+        : format_(std::move(format_value)),
+          configuration_fault_(detail::configuration_fault_of(format_)),
+          stream_(format_) {}
 
     /**
      Copies `other`'s format and stream state, when the stream state is copyable.
@@ -285,7 +295,9 @@ public:
     // The format is copied, so that the moved-from encoder still converts (Review Focus 5).
     // NOLINTBEGIN(performance-move-constructor-init,cert-oop11-cpp)
     format_encoder(format_encoder&& other) noexcept(nothrow_move)
-        : format_(other.format_), stream_(std::move(other.stream_)) {}
+        : format_(other.format_),
+          configuration_fault_(other.configuration_fault_),
+          stream_(std::move(other.stream_)) {}
 
     // NOLINTEND(performance-move-constructor-init,cert-oop11-cpp)
 
@@ -298,6 +310,7 @@ public:
     format_encoder& operator=(format_encoder&& other) noexcept(nothrow_move_assignment) {
         if (this != &other) {
             format_ = other.format_;
+            configuration_fault_ = other.configuration_fault_;
             stream_ = std::move(other.stream_);
         }
         return *this;
@@ -318,7 +331,8 @@ public:
 
     /**
      The exact size of the text `transform` writes for `input`: `codec<Format>::encoded_size`, or 0
-     for an input whose encoding does not fit, which `transform` refuses.
+     for an input `transform` refuses before it reads it: a fault of the format's configuration,
+     or an input whose encoding does not fit.
 
      @param input The bytes.
      @return The characters.
@@ -326,7 +340,7 @@ public:
     [[nodiscard]] std::size_t output_size(std::span<std::uint8_t const> input) const
         noexcept(detail::codec_encoded_size_is_noexcept<Options.secret, Format,
                                                         std::span<std::uint8_t const>>()) {
-        if (detail::input_size_fault(format_, input.size())) {
+        if (configuration_fault_ || detail::input_size_fault(format_, input.size())) {
             return 0;
         }
         return detail::codec_encoded_size<Options.secret>(format_, input);
@@ -347,7 +361,8 @@ public:
     }
 
     /**
-     Gives `input` to the stream encoder, which borrows it as the protocol says.
+     Gives `input` to the stream encoder, which borrows it as the protocol says; returns the fault
+     of the format's configuration instead, when it has one.
 
      @param input The bytes to encode.
      @return The bytes accepted and the state after, or the error.
@@ -355,6 +370,9 @@ public:
     [[nodiscard]] result<step> send(std::span<std::uint8_t const> input) noexcept(nothrow_stream)
         requires streams
     {
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         return stream_.send(input);
     }
 
@@ -367,6 +385,9 @@ public:
     [[nodiscard]] result<step> receive(std::span<char> output) noexcept(nothrow_stream)
         requires streams
     {
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         return stream_.receive(output);
     }
 
@@ -379,10 +400,16 @@ public:
     [[nodiscard]] result<flow> flush() noexcept(nothrow_stream)
         requires streams
     {
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         return stream_.flush();
     }
 
-    /** Returns the stream to `flow::needs_input`, with nothing borrowed or pending and no error. */
+    /**
+     Returns the stream to `flow::needs_input`, with nothing borrowed or pending and no error; a
+     fault of the format's configuration stays, as the format does.
+    */
     void reset() noexcept
         requires streams
     {
@@ -392,6 +419,8 @@ public:
 private:
     /** The format. */
     Format format_;
+    /** The fault of the format's configuration, which every stream call returns. */
+    std::optional<error> configuration_fault_;
     /** The stream encoder's state, made from the format. */
     stream_type stream_;
 };
@@ -412,7 +441,10 @@ private:
 
  The stream members, `send`, `receive`, `flush` and `reset`, exist when `stream_codec<Format>` is
  specialized and forward to its `decoder<Options>`, which keeps the protocol (D18) and its error
- rules; `human_readable_part()` and `label()` exist when that decoder has them (B39). A move
+ rules; `human_readable_part()` and `label()` exist when that decoder has them (B39). A fault of
+ the format's configuration comes first in every form, as for @ref format_encoder: `transform`
+ returns it, `output_size` is 0, and the stream calls return it from the first, whatever it is,
+ and from every call after, also after `reset`, giving the stream decoder nothing (B23). A move
  copies the format and moves the stream state, so that the moved-from decoder converts a new input
  from the start (Review Focus 5). It is copyable when the stream state is.
 
@@ -466,7 +498,9 @@ public:
     explicit format_decoder(Format format_value) noexcept(
         std::is_nothrow_move_constructible_v<Format> &&
         std::is_nothrow_constructible_v<stream_type, Format const&>)
-        : format_(std::move(format_value)), stream_(format_) {}
+        : format_(std::move(format_value)),
+          configuration_fault_(detail::configuration_fault_of(format_)),
+          stream_(format_) {}
 
     /**
      Copies `other`'s format and stream state, when the stream state is copyable.
@@ -491,7 +525,9 @@ public:
     // The format is copied, so that the moved-from decoder still converts (Review Focus 5).
     // NOLINTBEGIN(performance-move-constructor-init,cert-oop11-cpp)
     format_decoder(format_decoder&& other) noexcept(nothrow_move)
-        : format_(other.format_), stream_(std::move(other.stream_)) {}
+        : format_(other.format_),
+          configuration_fault_(other.configuration_fault_),
+          stream_(std::move(other.stream_)) {}
 
     // NOLINTEND(performance-move-constructor-init,cert-oop11-cpp)
 
@@ -504,6 +540,7 @@ public:
     format_decoder& operator=(format_decoder&& other) noexcept(nothrow_move_assignment) {
         if (this != &other) {
             format_ = other.format_;
+            configuration_fault_ = other.configuration_fault_;
             stream_ = std::move(other.stream_);
         }
         return *this;
@@ -524,7 +561,8 @@ public:
 
     /**
      The exact size of the bytes `transform` writes for `input`: `codec<Format>::decoded_size`, or
-     0 for a text `transform` refuses, which writes nothing.
+     0 for a text `transform` refuses, which writes nothing: a fault of the format's
+     configuration, a text whose bytes do not fit, or a text of a data error.
 
      @param input The text.
      @return The bytes.
@@ -532,7 +570,7 @@ public:
     [[nodiscard]] std::size_t output_size(std::span<char const> input) const noexcept(
         detail::codec_decoded_size_is_noexcept<Options.secret, Format, std::string_view>()) {
         std::string_view const text_characters{input.data(), input.size()};
-        if (detail::text_size_fault(format_, text_characters.size())) {
+        if (configuration_fault_ || detail::text_size_fault(format_, text_characters.size())) {
             return 0;
         }
         auto const byte_count =
@@ -555,7 +593,8 @@ public:
     }
 
     /**
-     Gives `input` to the stream decoder, which borrows it as the protocol says.
+     Gives `input` to the stream decoder, which borrows it as the protocol says; returns the fault
+     of the format's configuration instead, when it has one.
 
      @param input The characters to decode.
      @return The characters accepted and the state after, or the error.
@@ -563,6 +602,9 @@ public:
     [[nodiscard]] result<step> send(std::span<char const> input) noexcept(nothrow_stream)
         requires streams
     {
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         return stream_.send(input);
     }
 
@@ -575,6 +617,9 @@ public:
     [[nodiscard]] result<step> receive(std::span<std::uint8_t> output) noexcept(nothrow_stream)
         requires streams
     {
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         return stream_.receive(output);
     }
 
@@ -587,10 +632,16 @@ public:
     [[nodiscard]] result<flow> flush() noexcept(nothrow_stream)
         requires streams
     {
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         return stream_.flush();
     }
 
-    /** Returns the stream to `flow::needs_input`, with nothing borrowed or pending and no error. */
+    /**
+     Returns the stream to `flow::needs_input`, with nothing borrowed or pending and no error; a
+     fault of the format's configuration stays, as the format does.
+    */
     void reset() noexcept
         requires streams
     {
@@ -624,6 +675,8 @@ public:
 private:
     /** The format. */
     Format format_;
+    /** The fault of the format's configuration, which every stream call returns. */
+    std::optional<error> configuration_fault_;
     /** The stream decoder's state, made from the format. */
     stream_type stream_;
 };
@@ -632,7 +685,9 @@ private:
  The stream of `over<Outer, Inner, Allocator>` when both links stream natively: the encoder is a
  pipe of the inner link's encoder and then the outer link's, the decoder a pipe of the outer link's
  decoder and then the inner link's, each with an intermediate in place of the default capacity
- (D11, B43).
+ (D11, B43). A fault of a link's configuration, the outer link's first, is the chain's own (its
+ codec's `configuration_fault`): the chain's transformer reports it from its first call and never
+ calls the pipe, so that it comes before any data of either link.
 
  The pipe's rules are the stream's: the first error of either link is the chain's, a call that
  reports it writes nothing, and a move leaves the moved-from stream as `reset` does; the chain's

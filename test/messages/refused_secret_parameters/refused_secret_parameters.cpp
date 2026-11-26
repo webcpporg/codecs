@@ -34,9 +34,12 @@ struct parameters_t {
 
 namespace webcpp::codecs {
 
-/** letters' codec, with a secret encode of parameters the core's arguments do not convert to. */
+/**
+ letters' codec (whole_letters', of no configuration, as its base), with a secret encode of
+ parameters the core's arguments do not convert to.
+*/
 template <>
-struct codec<parameters_t> : codec<test::letters_t> {
+struct codec<parameters_t> : codec<test::whole_letters_t> {
     /** letters' size of the text. */
     static std::size_t encoded_size(parameters_t const& /*format*/,
                                     std::span<std::uint8_t const> input_bytes) noexcept {

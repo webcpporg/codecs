@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -91,8 +92,10 @@ struct over_name {
  `decoded_size` run the inner link into the intermediate (ruling R3): with a heap intermediate they
  allocate, so those, `encode` and `decode` are not `noexcept` and an exception of the allocator
  reaches the caller, the buffer forms of the core among them (the one allocating buffer form),
- and with a bound known at compile time they are `noexcept` and allocate nothing. `over` stays
- one-shot: its stream counterpart is `pipe`.
+ and with a bound known at compile time they are `noexcept` and allocate nothing. A fault of a
+ link's configuration is the chain's, the outer link's first: every form reports it before it
+ reads any data, in either link. Its transformers, `encoder(chain)` and `decoder(chain)`, stream
+ through a pipe of the links' streams when both links stream natively (format_transformer.hpp).
 
  An intermediate in place is held for every bound known at compile time, with no cap, so that
  `over` with a static bound allocates nothing, as the spec's Allocation requirement says. Its cost
@@ -213,6 +216,32 @@ template <class Outer, class Inner, class Allocator>
 over(Outer, Inner, Allocator) -> over<Outer, Inner, Allocator>;
 
 namespace detail {
+
+/**
+ The fault of a chain's configuration: the outer link's, else the inner link's, a link that is a
+ chain asked in turn. It is the core's probe of every chain, of a value codec's link too, which
+ has no `codec` to ask, so that every form of `over` reports it before it reads any data (B23).
+
+ @tparam Outer The outer link's type.
+ @tparam Inner The inner link's type.
+ @tparam Allocator The allocator's type.
+*/
+template <class Outer, class Inner, class Allocator>
+struct configuration_probe<over<Outer, Inner, Allocator>> {
+    /**
+     The fault of `chain`'s configuration.
+
+     @param chain The chain.
+     @return The outer link's fault, else the inner link's, or `std::nullopt` when neither has one.
+    */
+    [[nodiscard]] static constexpr std::optional<error> fault(
+        over<Outer, Inner, Allocator> const& chain) noexcept {
+        if (std::optional<error> const outer_fault = configuration_fault_of(chain.outer)) {
+            return outer_fault;
+        }
+        return configuration_fault_of(chain.inner);
+    }
+};
 
 /** The most bytes the intermediate of a link's encode holds when its input holds `Bound`. */
 template <class Link, std::size_t Bound>
@@ -527,7 +556,9 @@ template <bool Secret, class Outer, class Inner, class Allocator, character_view
 
  Its bounds compose the links', its functions run the links through the core's dispatchers, and
  its overloads that take `detail::secret_tag` first run their secret arithmetic and wipe the
- intermediate (ruling R7). They are `noexcept` exactly when the intermediate is in place (ruling
+ intermediate (ruling R7). Its `configuration_fault` is the outer link's, else the inner link's,
+ which the core checks before any data, so that the functions run on links whose configurations
+ have no fault. They are `noexcept` exactly when the intermediate is in place (ruling
  R3), which is when the view of the input or of the text is a `detail::bounded_bytes` or a
  `detail::bounded_text`, the core's way to give a codec the bound its input's type states.
 
@@ -569,6 +600,18 @@ struct codec<over<Outer, Inner, Allocator>> {
         return middle_size == std::numeric_limits<std::size_t>::max()
                    ? middle_size
                    : codec<Inner>::max_decoded_size(middle_size);
+    }
+
+    /**
+     The fault of the chain's configuration, which the core checks before any data: the outer
+     link's, else the inner link's.
+
+     @param chain The chain.
+     @return The fault, or `std::nullopt` when neither link's configuration has one.
+    */
+    [[nodiscard]] static constexpr std::optional<error> configuration_fault(
+        format_type const& chain) noexcept {
+        return detail::configuration_probe<format_type>::fault(chain);
     }
 
     /**

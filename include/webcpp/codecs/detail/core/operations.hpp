@@ -263,6 +263,9 @@ template <class Result, bool Secret, class F, class Input, class... Allocators>
     F const& format_value, Input const& input_value,
     Allocators const&... allocator_values) noexcept(is_fixed_result<Result> &&
                                                     encode_calls_are_noexcept<F, Input, Secret>()) {
+    if (auto const configuration_error = configuration_fault_of(format_value)) {
+        return *configuration_error;
+    }
     auto const input_view = [&] {
         if constexpr (value_encodable<Input, F>) {
             return std::span<std::uint8_t const>{};
@@ -376,6 +379,9 @@ template <class Target, bool Secret, class F, class Text, class... Allocators>
     F const& format_value, Text const& text_value,
     Allocators const&... allocator_values) noexcept(decode_is_fixed<Target> &&
                                                     decode_calls_are_noexcept<F, Text, Secret>()) {
+    if (auto const configuration_error = configuration_fault_of(format_value)) {
+        return *configuration_error;
+    }
     auto const text_characters = bounded_text_view(text_value);
     if (auto const size_fault = text_size_fault(format_value, text_characters.size())) {
         return *size_fault;
@@ -469,6 +475,9 @@ template <bool Secret, class Token, class F, class Input>
     F const& format_value, Input const& input_value,
     Token& token_object) noexcept(token_is_noexcept<Token> &&
                                   encode_calls_are_noexcept<F, Input, Secret>()) {
+    if (auto const configuration_error = configuration_fault_of(format_value)) {
+        return *configuration_error;
+    }
     constexpr bool from_value = value_encodable<Input, F>;
     auto const input_view = [&] {
         if constexpr (from_value) {
@@ -529,6 +538,9 @@ template <bool Secret, class Token, class F, class Text>
     F const& format_value, Text const& text_value,
     Token& token_object) noexcept(token_is_noexcept<Token> &&
                                   decode_calls_are_noexcept<F, Text, Secret>()) {
+    if (auto const configuration_error = configuration_fault_of(format_value)) {
+        return *configuration_error;
+    }
     auto const text_characters = bounded_text_view(text_value);
     if (auto const size_fault = text_size_fault(format_value, text_characters.size())) {
         return *size_fault;
@@ -633,6 +645,9 @@ template <bool Secret, class F, class Input, class Element>
 [[nodiscard]] result<std::size_t> encode_value_into_buffer(
     F const& format_value, Input const& input_value,
     std::span<Element> output_buffer) noexcept(encode_calls_are_noexcept<F, Input, Secret>()) {
+    if (auto const configuration_error = configuration_fault_of(format_value)) {
+        return *configuration_error;
+    }
     std::size_t const output_size = value_encoded_size<Secret>(format_value, input_value);
     if (output_buffer.size() < output_size) {
         return error::output_too_small;
@@ -687,10 +702,11 @@ constexpr bool decode_token_is_noexcept() {
  `secret_byte_vector`), holds secure's timing guard for its duration and runs the format's secret
  arithmetic where it has one.
 
- It is `noexcept` exactly when the result is held in place, which allocates nothing. An
- input whose encoding does not fit in `std::size_t` is @ref error::input_too_long, before it is
- read. A value codec of `F` and `Input` is used when it encodes, else `codec<F>`. A pair that is
- not @ref encodable stops the build with a message that the format does not convert this type.
+ It is `noexcept` exactly when the result is held in place, which allocates nothing. A fault of
+ the format's configuration is returned first (its codec's `configuration_fault`); an input whose
+ encoding does not fit in `std::size_t` is @ref error::input_too_long, before it is read. A value
+ codec of `F` and `Input` is used when it encodes, else `codec<F>`. A pair that is not
+ @ref encodable stops the build with a message that the format does not convert this type.
 
  @tparam F The format's type.
  @tparam Input The input's type: a byte input, or a value of a value codec.
@@ -718,8 +734,9 @@ template <format F, class Input>
  Encodes `input_value`, a value of a value codec of bytes, in `format_value` into the caller's
  buffer, allocating nothing.
 
- The checks come first, and on every error nothing is written: an `output_buffer` shorter than
- the exact size is @ref error::output_too_small. The bytes are then written at the start of
+ The checks come first, and on every error nothing is written: a fault of the format's
+ configuration is returned first (its codec's `configuration_fault`); an `output_buffer` shorter
+ than the exact size is @ref error::output_too_small. The bytes are then written at the start of
  `output_buffer`, whose other bytes are unchanged. The errors the value codec returns reach the
  caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds secure's
  timing guard while the value codec runs, which runs its overloads that take `detail::secret_tag`
@@ -753,8 +770,9 @@ template <format F, class Input>
  Encodes `input_value`, a value of a value codec of text, in `format_value` into the caller's
  buffer, allocating nothing.
 
- The checks come first, and on every error nothing is written: an `output_buffer` shorter than
- the exact size is @ref error::output_too_small. The text is then written at the start of
+ The checks come first, and on every error nothing is written: a fault of the format's
+ configuration is returned first (its codec's `configuration_fault`); an `output_buffer` shorter
+ than the exact size is @ref error::output_too_small. The text is then written at the start of
  `output_buffer`, whose other characters are unchanged. The errors the value codec returns reach
  the caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds
  secure's timing guard while the value codec runs, which runs its overloads that take
@@ -786,9 +804,10 @@ encode(F const& format_value, Input const& input_value, std::span<char> output_b
  `bytes<M>` when the text's size is known at compile time (`text<N>`, a `std::array<char, N>`),
  `M` being the format's bound, and `std::vector<std::uint8_t>` otherwise.
 
- It is `noexcept` exactly when the result is a `bytes`, which allocates nothing. A text whose
- bytes do not fit in `std::size_t` is @ref error::input_too_long, before it is read; the whole text
- is then checked, and its data error with the lowest value of @ref error is returned. A format with
+ It is `noexcept` exactly when the result is a `bytes`, which allocates nothing. A fault of the
+ format's configuration is returned first (its codec's `configuration_fault`); a text whose bytes
+ do not fit in `std::size_t` is @ref error::input_too_long, before it is read; the whole text is
+ then checked, and its data error with the lowest value of @ref error is returned. A format with
  no `codec` specialization stops the build with a message that the format does not convert bytes
  (named `webcpp::codecs::detail::decoded_bytes`).
 
@@ -822,8 +841,9 @@ template <format F, detail::text_input Text>
  `bytes<N>` for a value codec of bytes; `secret` and `secret(allocator)`, D9's secret column, in
  place when the bound is known at compile time and on the heap of the allocator otherwise) or an
  object of the token contract of Boost.URL's string tokens, used as given. The result is
- `result<typename Token::result_type>`. The order is that of the buffer form's: every check of the
- input (an input whose encoding does not fit in `std::size_t` is @ref error::input_too_long), then
+ `result<typename Token::result_type>`. The order is that of the buffer form's: a fault of the
+ format's configuration first, every check of the input (an input whose encoding does not fit in
+ `std::size_t` is @ref error::input_too_long), then
  the token's `capacity` against the exact size
  (@ref error::output_too_small), then one `prepare` with the exact size, the conversion, one
  `result`. A token is untouched when a check fails, and a token of codecs' also when the
@@ -897,8 +917,9 @@ template <format F, class Input, class Token>
  by reference; `fixed<N>`, a `bytes<N>`; `secret` and `secret(allocator)`, `secret_bytes<M>` for a
  text of a size known at compile time and `basic_secret_byte_vector` of the allocator otherwise)
  or an object of the token contract (a byte token), used as given. The result is `result<typename
- Token::result_type>`. The order is that of the buffer form's: a text whose bytes do not fit in
- `std::size_t` is @ref error::input_too_long, the whole text is checked and its data error with the
+ Token::result_type>`. The order is that of the buffer form's: a fault of the format's
+ configuration first, a text whose bytes do not fit in `std::size_t` is
+ @ref error::input_too_long, the whole text is checked and its data error with the
  lowest value of @ref error returned, then the token's `capacity` against the exact size (@ref
  error::output_too_small), then one `prepare` with the exact size, the conversion, one `result`. A
  token is untouched when a check fails, and a token of codecs' also when the conversion fails after
@@ -960,8 +981,10 @@ template <format F, detail::text_input Text, class Token>
  otherwise), `secure::secret<N>` among them; a `bytes<N>` or a `secret_bytes<N>`, which take up
  to `N` bytes (@ref error::output_too_small otherwise); a `std::string`, a
  `std::vector<std::uint8_t>`, a `basic_secret_string` or a `basic_secret_byte_vector`, which take
- the heap. It is `noexcept` for the fixed byte results, and for a value codec as the value codec's
- `decode` is declared; the heap types allocate and are not. The operation is secret (D10) when
+ the heap. A fault of the format's configuration is returned first, before any data, in every
+ case (its codec's `configuration_fault`, or a chain's links'). It is `noexcept` for the fixed
+ byte results, and for a value codec as the value codec's `decode` is declared; the heap types
+ allocate and are not. The operation is secret (D10) when
  `Value`'s `is_secret_v` or the value codec's `secret` says so: it then holds secure's timing
  guard, runs the format's secret arithmetic where it has one, and wipes the temporary it decodes
  into before it returns, by `secure::erase_secret`. A pair `F` does not convert stops the build with
@@ -982,6 +1005,9 @@ template <class Value, class F, class Input>
     constexpr bool secret = detail::secret_operation_v<F, Value, void>;
     if constexpr (detail::value_decodable<Value, F>) {
         using value_type = value_codec<F, Value>;
+        if (auto const configuration_error = detail::configuration_fault_of(format_value)) {
+            return make_error_code(*configuration_error);
+        }
         if constexpr (value_type::output == output_kind::bytes && detail::byte_input<Input>) {
             if constexpr (secret) {
                 secure::timing_guard const timing_scope{true};

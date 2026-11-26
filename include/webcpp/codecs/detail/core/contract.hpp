@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -65,6 +66,26 @@ namespace webcpp::codecs {
  The bounds saturate at `SIZE_MAX`, which means "does not fit": an input whose bound saturates is
  refused with @ref error::input_too_long before it is read. When a data error is found, the one
  with the lowest value of @ref error is reported.
+
+ Two kinds of function are optional. A format whose arithmetic differs when the operation is
+ secret (base58's) also has overloads of `encoded_size`, `decoded_size`, `encode` or `decode` that
+ take `detail::secret_tag` first, which the core calls in a secret operation (ruling R7). A format
+ that has a configuration (a human-readable part, a label, an option) also has the function that
+ checks it:
+
+ @code
+     // The fault of format_value's configuration, std::nullopt when it has none.
+     static constexpr std::optional<error> configuration_fault(
+         formats::bech32_t const& format_value) noexcept;
+ @endcode
+
+ The core calls it first in every form, before any size check and any data, and returns its
+ error unchanged, so that a fault of the configuration wins over every data error; a stream
+ transformer reports it from its first call, whatever it is, and from every call after, and gives
+ its links nothing. The other functions of the codec are called only for a format whose
+ configuration has no fault, and check nothing of it. A codec without the function is of a format
+ that has no configuration. One of another signature (another parameter, another result, not
+ `noexcept`) stops the build.
 
  Each function takes the parameter types written above, which D3 names:
  `std::span<std::uint8_t const>` for the bytes read, `std::string_view` for the text read,
@@ -269,6 +290,85 @@ namespace detail {
 /** Whether `codec<F>` is specialized. */
 template <class F>
 concept has_codec = requires { sizeof(codec<F>); };
+
+/**
+ An argument that converts to any type, which a probe passes where the core's own argument might
+ not convert to a parameter: unevaluated, never defined.
+*/
+struct any_argument {
+    /** Converts to any type, a reference to `const` included. */
+    template <class T>
+    // The probe's argument converts to anything, which is its purpose.
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
+    operator T() const noexcept;
+};
+
+/**
+ Whether `codec<F>` has a `configuration_fault` of one argument, of any parameter and any result:
+ one the core's argument does not convert to is found too, so that it cannot be passed over.
+*/
+template <class F>
+concept takes_configuration_fault = requires { codec<F>::configuration_fault(any_argument{}); };
+
+/**
+ Whether `codec<F>` has the `configuration_fault` of the contract: it takes the format, is
+ `noexcept`, and gives a `std::optional<error>`.
+*/
+template <class F>
+concept has_configuration_fault = requires(F const& format_value) {
+    { codec<F>::configuration_fault(format_value) } noexcept -> std::same_as<std::optional<error>>;
+};
+
+/**
+ Stops the build when `codec<F>` has a `configuration_fault` of another signature than the
+ contract's: it would otherwise be passed over, and a fault of the configuration never reported.
+*/
+template <class F>
+constexpr void check_configuration_fault() noexcept {
+    // Qualified, so that the compiler's message names the requirement as the core's.
+    static_assert(!webcpp::codecs::detail::takes_configuration_fault<F> ||
+                      webcpp::codecs::detail::has_configuration_fault<F>,
+                  "webcpp::codecs: a codec's configuration_fault takes the format by reference to "
+                  "const, is noexcept and returns std::optional<webcpp::codecs::error>");
+}
+
+/**
+ How the core asks a format for the fault of its configuration: `codec<F>::configuration_fault`
+ where the codec has it, else none. `over` specializes it for every chain, a chain of a value
+ codec's link included, as its links' faults (over.hpp).
+
+ @tparam F The format's type.
+*/
+template <class F>
+struct configuration_probe {
+    /**
+     The fault of `format_value`'s configuration.
+
+     @param format_value The format.
+     @return The fault, or `std::nullopt` when the format's configuration has none or the format
+     has no configuration.
+    */
+    [[nodiscard]] static constexpr std::optional<error> fault(
+        [[maybe_unused]] F const& format_value) noexcept {
+        if constexpr (has_codec<F>) {
+            check_configuration_fault<F>();
+            if constexpr (has_configuration_fault<F>) {
+                return codec<F>::configuration_fault(format_value);
+            }
+        }
+        return std::nullopt;
+    }
+};
+
+/**
+ The fault of `format_value`'s configuration, which every form of the core checks first, before
+ any size check and any data, so that it wins over every data error (B23).
+*/
+template <class F>
+[[nodiscard]] constexpr std::optional<error> configuration_fault_of(
+    F const& format_value) noexcept {
+    return configuration_probe<F>::fault(format_value);
+}
 
 /** Whether `T` is a byte result the core builds: a string, a vector or an array of bytes. */
 template <class T>

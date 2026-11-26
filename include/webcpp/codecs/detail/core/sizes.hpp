@@ -139,12 +139,16 @@ template <format F, class Input>
 
 /**
  Encodes the bytes of `input_value` into `output_buffer`, with the format's secret arithmetic
- where `Secret` and the format has one (R7): the buffer form's checks, then the conversion.
+ where `Secret` and the format has one (R7): the buffer form's checks, the configuration's first,
+ then the conversion.
 */
 template <bool Secret, format F, byte_input Input>
 [[nodiscard]] result<std::size_t> encode_into_buffer(
     F const& format_value, Input const& input_value,
     std::span<char> output_buffer) noexcept(encode_calls_are_noexcept<F, Input, Secret>()) {
+    if (auto const configuration_error = configuration_fault_of(format_value)) {
+        return *configuration_error;
+    }
     auto const input_view = bounded_input_bytes(input_value);
     if (auto const size_fault = input_size_fault(format_value, input_view.size())) {
         return *size_fault;
@@ -158,12 +162,16 @@ template <bool Secret, format F, byte_input Input>
 
 /**
  Decodes `text_value` into `output_buffer`, with the format's secret arithmetic where `Secret` and
- the format has one (R7): the buffer form's checks, the whole text checked, then the conversion.
+ the format has one (R7): the buffer form's checks, the configuration's first, the whole text
+ checked, then the conversion.
 */
 template <bool Secret, format F, text_input Text>
 [[nodiscard]] result<std::size_t> decode_into_buffer(
     F const& format_value, Text const& text_value,
     std::span<std::uint8_t> output_buffer) noexcept(decode_calls_are_noexcept<F, Text, Secret>()) {
+    if (auto const configuration_error = configuration_fault_of(format_value)) {
+        return *configuration_error;
+    }
     auto const text_characters = bounded_text_view(text_value);
     if (auto const size_fault = text_size_fault(format_value, text_characters.size())) {
         return *size_fault;
@@ -247,10 +255,11 @@ template <format F, detail::text_input Text>
 /**
  Encodes `input_value` in `format_value` into the caller's buffer, allocating nothing.
 
- The checks come first, and on every error nothing is written: an input whose encoding does not
- fit in `std::size_t` is @ref error::input_too_long, before it is read; an `output_buffer` shorter
- than the exact size is @ref error::output_too_small. The text is then written at the start of
- `output_buffer`, whose other characters are unchanged.
+ The checks come first, and on every error nothing is written: a fault of the format's
+ configuration is returned first, as its codec's `configuration_fault` gives it; an input whose
+ encoding does not fit in `std::size_t` is @ref error::input_too_long, before it is read; an
+ `output_buffer` shorter than the exact size is @ref error::output_too_small. The text is then
+ written at the start of `output_buffer`, whose other characters are unchanged.
 
  A secret input (`is_secret_v`, as `secure::secret<N>`) makes the operation secret: it holds
  secure's timing guard and runs the format's secret arithmetic where it has one (D10). A format
@@ -286,12 +295,13 @@ encode(F const& format_value, Input const& input_value, std::span<char> output_b
 /**
  Decodes `text_value` in `format_value` into the caller's buffer, allocating nothing.
 
- The checks come first, and on every error nothing is written: a text whose bytes do not fit in
- `std::size_t` is @ref error::input_too_long, before it is read; then the whole text is checked,
- and its data error with the lowest value of @ref error is returned; then an `output_buffer`
- shorter than the exact size is @ref error::output_too_small. The bytes are then written at the
- start of `output_buffer`, whose other bytes are unchanged. Where the format's page says so,
- `output_buffer` may be the text's own storage.
+ The checks come first, and on every error nothing is written: a fault of the format's
+ configuration is returned first, as its codec's `configuration_fault` gives it; a text whose
+ bytes do not fit in `std::size_t` is @ref error::input_too_long, before it is read; then the
+ whole text is checked, and its data error with the lowest value of @ref error is returned; then
+ an `output_buffer` shorter than the exact size is @ref error::output_too_small. The bytes are
+ then written at the start of `output_buffer`, whose other bytes are unchanged. Where the
+ format's page says so, `output_buffer` may be the text's own storage.
 
  A format with no `codec` specialization stops the build with a message that the format does not
  convert bytes (named `webcpp::codecs::detail::decoded_bytes`).
