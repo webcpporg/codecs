@@ -122,7 +122,6 @@ inline constexpr bool typed_decode_is_fixed =
 template <class Result, class F, class Input>
 [[nodiscard]] result<Result> encode_as(F const& format_value,
                                        Input const& input_value) noexcept(is_fixed_result<Result>) {
-    std::size_t output_size = 0;
     std::span<std::uint8_t const> const input_view = [&] {
         if constexpr (value_encodable<Input, F>) {
             return std::span<std::uint8_t const>{};
