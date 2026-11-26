@@ -55,6 +55,20 @@ codecs-run default_result : default_result_test.cpp ;
 codecs-run typed_decode : typed_decode_test.cpp ;
 # Value codecs: the concepts, the default result, the buffer forms.
 codecs-run value_codec : value_codec_test.cpp ;
+# The tokens: codecs' own tags in both directions, a token of the test's own,
+# capacities, a value codec through a token.
+codecs-run tokens : tokens_test.cpp ;
+# Boost.URL's string tokens work as given; the program links Boost.URL, which
+# percent's target brings.
+codecs-run tokens_boost_url : tokens_boost_url_test.cpp
+  : <library>/webcpp/codecs//percent ;
+# Allocators: every allocation of a form that takes one goes through it, and the
+# global operator new sees none.
+codecs-run allocator : allocator_test.cpp ;
+# An allocator that throws on its Nth allocation: its exception reaches the
+# caller and the token's container is as it was. A program that needs
+# exceptions, so with no _no_exceptions twin.
+webcpp.run allocator_throw : allocator_throw_test.cpp : <exception-handling>on ;
 # The forms that allocate nothing leave a counting operator new where it was.
 codecs-run allocation : allocation_test.cpp ;
 # Every form that allocates nothing is noexcept, and one that allocates is not.

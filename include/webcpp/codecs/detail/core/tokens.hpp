@@ -1,0 +1,341 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+/**
+ The tokens of webcpp::codecs: the contract of a token that receives a result, which Boost.URL's
+ string tokens also meet, and the tags of `codecs::tokens` that the core turns into the concrete
+ token of the direction.
+*/
+#ifndef WEBCPP_CODECS_DETAIL_CORE_TOKENS_HPP
+#define WEBCPP_CODECS_DETAIL_CORE_TOKENS_HPP
+
+#include <webcpp/codecs/config.hpp>
+
+#include <webcpp/codecs/detail/core/contract.hpp>
+#include <webcpp/codecs/detail/core/results.hpp>
+#include <webcpp/codecs/detail/core/sizes.hpp>
+
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace webcpp::codecs {
+
+namespace detail {
+
+/** A pointer to a writable element of one byte: `char`, `unsigned char`, `std::uint8_t` or
+ * `std::byte`. */
+template <class T>
+concept byte_pointer = std::is_pointer_v<T> && !std::is_const_v<std::remove_pointer_t<T>> &&
+                       byte_element<std::remove_pointer_t<T>>;
+
+/**
+ A text token: `T::result_type`, `prepare(n)` returning a `char*` to `n` characters, and `result()`
+ that gives the `result_type`. Boost.URL's `string_token` types are text tokens.
+*/
+template <class T>
+concept text_token = requires(T& token_object, std::size_t size) {
+    typename T::result_type;
+    { token_object.prepare(size) } -> std::same_as<char*>;
+    { token_object.result() } -> std::convertible_to<typename T::result_type>;
+};
+
+/**
+ A byte token: a text token whose `prepare` may return a pointer to any element of one byte
+ (`char`, `unsigned char`, `std::uint8_t` or `std::byte`), so that a Boost.URL token receives
+ decoded bytes as a `std::string`.
+*/
+template <class T>
+concept byte_token = requires(T& token_object, std::size_t size) {
+    typename T::result_type;
+    { token_object.prepare(size) } -> byte_pointer;
+    { token_object.result() } -> std::convertible_to<typename T::result_type>;
+};
+
+/** Whether the token type states `static constexpr std::size_t capacity`. */
+template <class T>
+concept has_token_capacity = requires {
+    { T::capacity } -> std::convertible_to<std::size_t>;
+};
+
+}  // namespace detail
+
+/** The tags of the tokens that codecs turns into the concrete token of a direction (B6). */
+namespace tokens {
+
+/** The default token (B7): the result of `encode` and `decode` is the default result (D9). */
+struct automatic {};
+
+/**
+ The tag that gives the result as a `std::basic_string<char, std::char_traits<char>, A>`, both
+ ways (the bytes of a decode as characters), `A` the allocator rebound to `char`; also callable
+ with an allocator that it keeps (B40).
+
+ @tparam Allocator The allocator of the string, `std::allocator<char>` for the object
+ `return_string`.
+*/
+template <class Allocator = std::allocator<char>>
+struct return_string_t {
+    /** The allocator the string is constructed with. */
+    Allocator allocator;
+
+    /**
+     A tag that gives the string over `other`, which is used through `std::allocator_traits`.
+
+     @param other The allocator.
+     @return The tag.
+    */
+    template <class Other>
+        requires requires { typename std::allocator_traits<Other>::value_type; }
+    [[nodiscard]] constexpr return_string_t<Other> operator()(Other const& other) const noexcept {
+        return return_string_t<Other>{other};
+    }
+};
+
+/** The tag `return_string`: a `std::string`, or with an allocator `return_string(allocator)`. */
+inline constexpr return_string_t<> return_string{};
+
+/**
+ The tag that gives `N` elements in place: `text<N>` from `encode`, `bytes<N>` from `decode`
+ (a value codec of bytes encodes into `bytes<N>`). A result that does not fit is
+ @ref error::output_too_small.
+
+ @tparam N The most elements.
+*/
+template <std::size_t N>
+struct fixed {
+    /** The most elements. */
+    static constexpr std::size_t capacity = N;
+};
+
+}  // namespace tokens
+
+namespace detail {
+
+/** A token that appends the result to a string or a vector; its result is the container. */
+template <class Container>
+class appending_token {
+public:
+    /** The container, by reference, as Boost.URL's `append_to` gives it. */
+    using result_type = Container&;
+
+    /** Constructs a token that appends to `target`, which outlives it. */
+    explicit appending_token(Container& target) noexcept : target_(&target) {}
+
+    /** Grows the container by `size` elements and returns a pointer to the new ones. */
+    [[nodiscard]] auto* prepare(std::size_t size) {
+        std::size_t const old_size = target_->size();
+        target_->resize(saturating_add(old_size, size));
+        return target_->data() + old_size;
+    }
+
+    /** The container. */
+    [[nodiscard]] result_type result() noexcept { return *target_; }
+
+private:
+    Container* target_;
+};
+
+/** A token that replaces the content of a string or a vector with the result. */
+template <class Container>
+class assigning_token {
+public:
+    /** The container, by reference, as Boost.URL's `assign_to` gives it. */
+    using result_type = Container&;
+
+    /** Constructs a token that assigns to `target`, which outlives it. */
+    explicit assigning_token(Container& target) noexcept : target_(&target) {}
+
+    /** Resizes the container to `size` elements and returns a pointer to them. */
+    [[nodiscard]] auto* prepare(std::size_t size) {
+        target_->resize(size);
+        return target_->data();
+    }
+
+    /** The container. */
+    [[nodiscard]] result_type result() noexcept { return *target_; }
+
+private:
+    Container* target_;
+};
+
+/** A token that gives a string of its own, made with the allocator it was constructed with. */
+template <class String>
+class returning_token {
+public:
+    /** The string. */
+    using result_type = String;
+
+    /** Constructs a token whose string is made with `allocator_value`. */
+    explicit returning_token(typename String::allocator_type const& allocator_value) noexcept
+        : value_(allocator_value) {}
+
+    /** Resizes the string to `size` characters and returns a pointer to them. */
+    [[nodiscard]] char* prepare(std::size_t size) {
+        value_.resize(size);
+        return value_.data();
+    }
+
+    /** The string, moved out. */
+    [[nodiscard]] result_type result() noexcept { return std::move(value_); }
+
+private:
+    String value_;
+};
+
+/** A token that gives `text<N>` or `bytes<N>`: the elements in place, nothing allocated. */
+template <class Fixed>
+class fixed_token {
+public:
+    /** The fixed result. */
+    using result_type = Fixed;
+
+    /** The most elements. */
+    static constexpr std::size_t capacity = Fixed::capacity();
+
+    /** Sets the size and returns a pointer to the elements, which the core made sure fit. */
+    [[nodiscard]] auto* prepare(std::size_t size) noexcept {
+        fixed_access::resize(value_, size);
+        return fixed_access::writable(value_).data();
+    }
+
+    /** The fixed result. */
+    [[nodiscard]] result_type result() noexcept { return value_; }
+
+private:
+    Fixed value_{};
+};
+
+/** Whether `T` is a `return_string_t`. */
+template <class T>
+inline constexpr bool is_return_string = false;
+
+/** A `return_string_t`. */
+template <class Allocator>
+inline constexpr bool is_return_string<tokens::return_string_t<Allocator>> = true;
+
+/** Whether `T` is a `tokens::fixed`. */
+template <class T>
+inline constexpr bool is_fixed_tag = false;
+
+/** A `tokens::fixed`. */
+template <std::size_t N>
+inline constexpr bool is_fixed_tag<tokens::fixed<N>> = true;
+
+/** A tag of `codecs::tokens` that is no token of itself: the core makes the token of it. */
+template <class T>
+concept token_tag = std::same_as<T, tokens::automatic> || is_return_string<T> || is_fixed_tag<T>;
+
+/** What `encode` and `decode` take as a token: a tag, or an object of the token contract. */
+template <class T>
+concept token_argument =
+    token_tag<std::remove_cvref_t<T>> || byte_token<std::remove_reference_t<T>>;
+
+/**
+ The concrete token of a `return_string`: the string made with the tag's allocator, rebound to
+ `char`.
+*/
+template <bool Bytes, class Allocator>
+[[nodiscard]] auto concrete_token(tokens::return_string_t<Allocator> const& tag_value) {
+    using string_allocator = typename std::allocator_traits<Allocator>::template rebind_alloc<char>;
+    using string_type = std::basic_string<char, std::char_traits<char>, string_allocator>;
+    return returning_token<string_type>{string_allocator{tag_value.allocator}};
+}
+
+/** The concrete token of `fixed<N>`: `text<N>` for text, `bytes<N>` for bytes. */
+template <bool Bytes, std::size_t N>
+[[nodiscard]] constexpr auto concrete_token(tokens::fixed<N> const& /*tag_value*/) noexcept {
+    if constexpr (Bytes) {
+        return fixed_token<bytes<N>>{};
+    } else {
+        return fixed_token<text<N>>{};
+    }
+}
+
+/** A token that is one already: used as given. */
+template <bool Bytes, class Token>
+    requires(byte_token<Token> && !token_tag<Token>)
+[[nodiscard]] constexpr Token& concrete_token(Token& token_object) noexcept {
+    return token_object;
+}
+
+/** The type of the concrete token of `Token`, the argument of the operation as it was passed. */
+template <bool Bytes, class Token>
+using concrete_token_t = std::remove_cvref_t<decltype(concrete_token<Bytes>(
+    std::declval<std::remove_reference_t<Token>&>()))>;
+
+/** Whether using `Token`, a concrete token, cannot throw: its `prepare` and `result` do not. */
+template <class Token>
+inline constexpr bool token_is_noexcept =
+    noexcept(std::declval<Token&>().prepare(std::size_t{0})) &&
+    noexcept(std::declval<Token&>().result());
+
+}  // namespace detail
+
+namespace tokens {
+
+/**
+ The tag that appends the result to `target`, a string of any traits and allocator, used with the
+ string's own allocator. The operation returns `target` by reference, as Boost.URL's does; the
+ bytes of a decode are appended as characters. The input must not be a part of `target`.
+
+ @param target The string to append to.
+ @return The token.
+*/
+template <class Traits, class Allocator>
+[[nodiscard]] auto append_to(std::basic_string<char, Traits, Allocator>& target) noexcept {
+    return detail::appending_token<std::basic_string<char, Traits, Allocator>>{target};
+}
+
+/**
+ The tag that appends the bytes of a decode to `target`, a vector of any allocator, used with the
+ vector's own allocator; decode only. The operation returns `target` by reference.
+
+ @param target The vector to append to.
+ @return The token.
+*/
+template <class Allocator>
+[[nodiscard]] auto append_to(std::vector<std::uint8_t, Allocator>& target) noexcept {
+    return detail::appending_token<std::vector<std::uint8_t, Allocator>>{target};
+}
+
+/**
+ The tag that replaces the content of `target`, a string of any traits and allocator, with the
+ result, used with the string's own allocator. The operation returns `target` by reference. The
+ input must not be a part of `target`.
+
+ @param target The string to assign to.
+ @return The token.
+*/
+template <class Traits, class Allocator>
+[[nodiscard]] auto assign_to(std::basic_string<char, Traits, Allocator>& target) noexcept {
+    return detail::assigning_token<std::basic_string<char, Traits, Allocator>>{target};
+}
+
+/**
+ The tag that replaces the content of `target`, a vector of any allocator, with the bytes of a
+ decode, used with the vector's own allocator; decode only. The operation returns `target` by
+ reference.
+
+ @param target The vector to assign to.
+ @return The token.
+*/
+template <class Allocator>
+[[nodiscard]] auto assign_to(std::vector<std::uint8_t, Allocator>& target) noexcept {
+    return detail::assigning_token<std::vector<std::uint8_t, Allocator>>{target};
+}
+
+}  // namespace tokens
+
+}  // namespace webcpp::codecs
+
+#endif  // WEBCPP_CODECS_DETAIL_CORE_TOKENS_HPP

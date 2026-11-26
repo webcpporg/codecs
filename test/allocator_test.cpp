@@ -1,0 +1,229 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+// The allocator rows of codecs (owner decision 23): every allocation of a form that takes an
+// allocator, or whose token holds a container with one, goes through that allocator, and the
+// global operator new, counted by support/counting.hpp, sees none. A recording memory resource is
+// the arena; the allocators of the tests' own are checked against the standard's rules, too. Later
+// tasks add their rows.
+
+#include "support/counting.hpp"
+
+#include "support/allocators.hpp"
+#include "support/arena.hpp"
+#include "support/letters.hpp"
+
+#include <webcpp/codecs.hpp>
+
+#include <boost/core/lightweight_test.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory_resource>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace {
+
+namespace codecs = webcpp::codecs;
+namespace test = webcpp::codecs::test;
+namespace tokens = webcpp::codecs::tokens;
+
+// Debug builds of the MSVC library allocate a proxy per container through the global operator
+// new, whatever the container's allocator: the global counter is not asked there.
+#if defined(_MSC_VER) && defined(_ITERATOR_DEBUG_LEVEL) && _ITERATOR_DEBUG_LEVEL != 0
+constexpr bool global_counter_is_asked = false;
+#else
+constexpr bool global_counter_is_asked = true;
+#endif
+
+/** The allocations of the whole program so far: operator new's and the C library's. */
+std::size_t global_allocations() {
+    return test::counted_new.load() + test::counted_c.load();
+}
+
+/** Runs `body`, and checks that the global operator new saw nothing of it. */
+template <class Body>
+void expect_no_global_allocation(char const* what, Body body) {
+    std::size_t const before = global_allocations();
+    body();
+    std::size_t const after = global_allocations();
+    if (global_counter_is_asked) {
+        if (after != before) {
+            std::printf("allocated globally: %s\n", what);
+        }
+        BOOST_TEST_EQ(after - before, 0U);
+    }
+}
+
+/** 32 bytes, and the text the format letters gives for them. */
+std::array<std::uint8_t, 32> bytes_32() {
+    std::array<std::uint8_t, 32> held_bytes{};
+    for (std::size_t index = 0; index < held_bytes.size(); ++index) {
+        held_bytes[index] = static_cast<std::uint8_t>((index * 37U) + 1U);
+    }
+    return held_bytes;
+}
+
+void return_string_over_an_arena() {
+    test::recording_resource arena;
+    auto const input = bytes_32();
+    std::string const expected =
+        codecs::encode(test::letters, input, tokens::return_string).value();
+    std::pmr::polymorphic_allocator<char> const allocator{&arena};
+    expect_no_global_allocation("return_string over an arena, encode", [&] {
+        auto const encoded = codecs::encode(test::letters, input, tokens::return_string(allocator));
+        static_assert(std::is_same_v<decltype(encoded), codecs::result<std::pmr::string> const>);
+        BOOST_TEST(encoded.has_value());
+        BOOST_TEST(std::string_view{encoded.value()} == expected);
+        BOOST_TEST(arena.owns(encoded.value().data()));
+        BOOST_TEST(encoded.value().get_allocator().resource() == &arena);
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    BOOST_TEST_GE(arena.allocation(0).size, expected.size() + 1);
+    // The decode gives the bytes as a string of the same kind.
+    std::size_t const before = arena.allocation_count();
+    expect_no_global_allocation("return_string over an arena, decode", [&] {
+        auto const decoded =
+            codecs::decode(test::letters, expected, tokens::return_string(allocator));
+        static_assert(std::is_same_v<decltype(decoded), codecs::result<std::pmr::string> const>);
+        BOOST_TEST(decoded.has_value());
+        BOOST_TEST_EQ(decoded.value().size(), input.size());
+        BOOST_TEST(arena.owns(decoded.value().data()));
+    });
+    BOOST_TEST_EQ(arena.allocation_count() - before, 1U);
+}
+
+void append_to_a_pmr_string() {
+    test::recording_resource arena;
+    auto const input = bytes_32();
+    std::string const expected =
+        codecs::encode(test::letters, input, tokens::return_string).value();
+    std::pmr::string target{&arena};
+    target = "kept";
+    BOOST_TEST_EQ(arena.allocation_count(), 0U);  // four characters stay in the string
+    expect_no_global_allocation("append_to a pmr string", [&] {
+        auto const encoded = codecs::encode(test::letters, input, tokens::append_to(target));
+        static_assert(std::is_same_v<decltype(encoded), codecs::result<std::pmr::string&> const>);
+        BOOST_TEST(encoded.has_value());
+        BOOST_TEST_EQ(&encoded.value(), &target);
+    });
+    BOOST_TEST(std::string_view{target} == "kept" + expected);
+    BOOST_TEST(arena.allocation_count() >= 1U);
+    BOOST_TEST(arena.owns(target.data()));
+}
+
+void assign_to_a_pmr_vector() {
+    test::recording_resource arena;
+    auto const input = bytes_32();
+    std::string const text_value =
+        codecs::encode(test::letters, input, tokens::return_string).value();
+    std::pmr::vector<std::uint8_t> target{&arena};
+    expect_no_global_allocation("assign_to a pmr vector", [&] {
+        auto const decoded = codecs::decode(test::letters, text_value, tokens::assign_to(target));
+        static_assert(std::is_same_v<decltype(decoded),
+                                     codecs::result<std::pmr::vector<std::uint8_t>&> const>);
+        BOOST_TEST(decoded.has_value());
+        BOOST_TEST_EQ(&decoded.value(), &target);
+    });
+    BOOST_TEST_EQ(target.size(), input.size());
+    BOOST_TEST(std::equal(input.begin(), input.end(), target.begin()));
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    BOOST_TEST(arena.owns(target.data()));
+    // The same for append_to.
+    std::pmr::vector<std::uint8_t> appended{&arena};
+    std::size_t const before = arena.allocation_count();
+    expect_no_global_allocation("append_to a pmr vector", [&] {
+        BOOST_TEST(
+            codecs::decode(test::letters, text_value, tokens::append_to(appended)).has_value());
+    });
+    BOOST_TEST_EQ(appended.size(), input.size());
+    BOOST_TEST(arena.allocation_count() > before);
+}
+
+void a_typed_decode_with_an_allocator() {
+    test::recording_resource arena;
+    auto const input = bytes_32();
+    std::string const text_value =
+        codecs::encode(test::letters, input, tokens::return_string).value();
+    std::pmr::polymorphic_allocator<std::uint8_t> const allocator{&arena};
+    expect_no_global_allocation("a typed decode into a pmr vector", [&] {
+        auto const decoded =
+            codecs::decode<std::pmr::vector<std::uint8_t>>(test::letters, text_value, allocator);
+        static_assert(std::is_same_v<decltype(decoded),
+                                     codecs::result<std::pmr::vector<std::uint8_t>> const>);
+        BOOST_TEST(decoded.has_value());
+        BOOST_TEST_EQ(decoded.value().size(), input.size());
+        BOOST_TEST(decoded.value().get_allocator().resource() == &arena);
+        BOOST_TEST(arena.owns(decoded.value().data()));
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    // A string takes an allocator too, and a heap type of std::allocator takes its own.
+    std::pmr::polymorphic_allocator<char> const char_allocator{&arena};
+    auto const as_string =
+        codecs::decode<std::pmr::string>(test::letters, text_value, char_allocator);
+    BOOST_TEST(as_string.has_value());
+    BOOST_TEST_EQ(as_string.value().size(), input.size());
+    BOOST_TEST(arena.owns(as_string.value().data()));
+    auto const plain = codecs::decode<std::vector<std::uint8_t>>(test::letters, text_value,
+                                                                 std::allocator<std::uint8_t>{});
+    BOOST_TEST(plain.has_value());
+    BOOST_TEST_EQ(plain.value().size(), input.size());
+    // The errors reach the caller, and the arena was given nothing.
+    std::size_t const before = arena.allocation_count();
+    auto const refused = codecs::decode<std::pmr::vector<std::uint8_t>>(
+        test::letters, std::string_view{"abq"}, allocator);
+    BOOST_TEST(refused.error() == codecs::error::invalid_character);
+    BOOST_TEST_EQ(arena.allocation_count(), before);
+}
+
+void the_allocators_of_the_tests_own() {
+    // non_propagating_allocator: equal only to a copy.
+    test::non_propagating_allocator<char> const first_allocator{1};
+    test::non_propagating_allocator<char> const second_allocator{2};
+    BOOST_TEST(first_allocator == test::non_propagating_allocator<char>{1});
+    BOOST_TEST(!(first_allocator == second_allocator));
+    static_assert(
+        !std::allocator_traits<
+            test::non_propagating_allocator<char>>::propagate_on_container_move_assignment::value);
+    // wipe_checking_allocator: a block is counted, and a zero one is told from a written one.
+    test::wipe_checking_allocator<std::uint8_t> checking;
+    std::uint8_t* const zeros = checking.allocate(16);
+    std::fill(zeros, zeros + 16, std::uint8_t{0});
+    checking.deallocate(zeros, 16);
+    std::uint8_t* const written = checking.allocate(16);
+    std::fill(written, written + 16, std::uint8_t{0x5a});
+    checking.deallocate(written, 16);
+    BOOST_TEST_EQ(checking.state()->allocations, 2U);
+    BOOST_TEST_EQ(checking.state()->deallocations, 2U);
+    BOOST_TEST_EQ(checking.state()->wiped_deallocations, 1U);
+    // The arena records sizes and pointers, and refuses past its buffer.
+    test::recording_resource arena;
+    void* const block = arena.allocate(100, 8);
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    BOOST_TEST_EQ(arena.allocation(0).size, 100U);
+    BOOST_TEST(arena.allocation(0).pointer == block);
+    BOOST_TEST(arena.owns(block));
+    int on_the_stack = 0;
+    BOOST_TEST(!arena.owns(&on_the_stack));
+    arena.deallocate(block, 100, 8);
+    BOOST_TEST_EQ(arena.deallocation_count(), 1U);
+}
+
+}  // namespace
+
+int main() {
+    return_string_over_an_arena();
+    append_to_a_pmr_string();
+    assign_to_a_pmr_vector();
+    a_typed_decode_with_an_allocator();
+    the_allocators_of_the_tests_own();
+    return boost::report_errors();
+}

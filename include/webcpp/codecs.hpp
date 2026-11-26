@@ -19,5 +19,6 @@
 #include <webcpp/codecs/detail/core/operations.hpp>
 #include <webcpp/codecs/detail/core/results.hpp>
 #include <webcpp/codecs/detail/core/sizes.hpp>
+#include <webcpp/codecs/detail/core/tokens.hpp>
 
 #endif  // WEBCPP_CODECS_HPP

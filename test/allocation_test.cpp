@@ -295,6 +295,47 @@ void check_fixed_results() {
     static_cast<void>(sink);
 }
 
+/** The token forms that hold their result in place (Task 4): `tokens::fixed<N>` allocates nothing,
+ on every path. */
+void check_fixed_tokens() {
+    std::array<std::uint8_t, 2> const input{0x01, 0xff};
+    std::vector<std::uint8_t> const heap_input{0x01, 0xff};  // built before the window
+    bool volatile verdict = false;
+    expect_no_allocation("encode into fixed<N>", [&] {
+        auto const from_array = codecs::encode(test::letters, input, codecs::tokens::fixed<8>{});
+        auto const from_heap =
+            codecs::encode(test::letters, heap_input, codecs::tokens::fixed<8>{});
+        verdict = from_array.has_value() && from_heap.has_value() &&
+                  from_array.value() == from_heap.value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("decode into fixed<N>", [&] {
+        auto const decoded = codecs::decode(test::letters, "abpp", codecs::tokens::fixed<8>{});
+        verdict = decoded.has_value() && decoded.value().size() == 2;
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("a value codec into fixed<N>", [&] {
+        auto const encoded =
+            codecs::encode(test::be16, test::number{0x1234}, codecs::tokens::fixed<2>{});
+        auto const text_encoded =
+            codecs::encode(test::be16, test::hex_number{0x1234}, codecs::tokens::fixed<4>{});
+        verdict = encoded.has_value() && text_encoded.has_value();
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("fixed<N> too small, and refused", [&] {
+        verdict = codecs::encode(test::letters, input, codecs::tokens::fixed<3>{}).has_value() ||
+                  codecs::decode(test::letters, "abpp", codecs::tokens::fixed<1>{}).has_value() ||
+                  codecs::decode(test::letters, "abpq", codecs::tokens::fixed<8>{}).has_value();
+    });
+    BOOST_TEST(!verdict);
+    expect_no_allocation("the default token of a fixed result", [&] {
+        verdict = codecs::encode(test::letters, input, codecs::tokens::automatic{}).has_value() &&
+                  codecs::decode(test::letters, codecs::text<4>{}, codecs::tokens::automatic{})
+                      .has_value();
+    });
+    BOOST_TEST(verdict);
+}
+
 /** The default and typed forms refuse an input whose bound saturates (Review Focus 2) before they
  allocate anything: the heap results are never built. */
 void check_saturating_refusals() {
@@ -339,6 +380,7 @@ int main() {
     control_counts_every_form();
     check_buffer_forms();
     check_fixed_results();
+    check_fixed_tokens();
     check_saturating_refusals();
     return boost::report_errors();
 }

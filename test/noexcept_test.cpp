@@ -15,6 +15,8 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <memory_resource>
 #include <span>
 #include <string>
 #include <string_view>
@@ -58,5 +60,42 @@ static_assert(noexcept(codecs::encode(test::be16, test::number{}, std::span<std:
 static_assert(noexcept(codecs::encode(test::be16, test::hex_number{}, std::span<char>{})));
 // The default result of a value codec of text with no stated bound is the heap.
 static_assert(!noexcept(codecs::encode(test::be16, test::hex_number{})));
+
+// The tokens (Task 4): the forms that allocate are not noexcept, fixed<N> is; the default token
+// follows the default result.
+namespace tokens = webcpp::codecs::tokens;
+static_assert(!noexcept(codecs::encode(test::letters, std::array<std::uint8_t, 2>{},
+                                       tokens::return_string)));
+static_assert(!noexcept(codecs::decode(test::letters, "ab", tokens::return_string)));
+static_assert(!noexcept(codecs::encode(test::letters, std::array<std::uint8_t, 2>{},
+                                       tokens::append_to(std::declval<std::string&>()))));
+static_assert(!noexcept(codecs::encode(test::letters, std::array<std::uint8_t, 2>{},
+                                       tokens::assign_to(std::declval<std::string&>()))));
+static_assert(!noexcept(codecs::decode(
+    test::letters, "ab", tokens::append_to(std::declval<std::vector<std::uint8_t>&>()))));
+static_assert(!noexcept(codecs::decode(
+    test::letters, "ab", tokens::assign_to(std::declval<std::vector<std::uint8_t>&>()))));
+static_assert(noexcept(codecs::encode(test::letters, std::array<std::uint8_t, 2>{},
+                                      tokens::fixed<8>{})));
+static_assert(noexcept(codecs::encode(test::letters, std::vector<std::uint8_t>{},
+                                      tokens::fixed<8>{})));
+static_assert(noexcept(codecs::decode(test::letters, "ab", tokens::fixed<8>{})));
+static_assert(noexcept(codecs::encode(test::be16, test::number{}, tokens::fixed<8>{})));
+static_assert(noexcept(codecs::encode(test::letters, std::array<std::uint8_t, 2>{},
+                                      tokens::automatic{})));
+static_assert(!noexcept(codecs::encode(test::letters, std::vector<std::uint8_t>{},
+                                       tokens::automatic{})));
+// The forms with an allocator.
+static_assert(
+    !noexcept(codecs::encode(test::letters, std::array<std::uint8_t, 2>{},
+                             tokens::return_string(std::pmr::polymorphic_allocator<char>{}))));
+static_assert(!noexcept(codecs::decode<std::pmr::vector<std::uint8_t>>(
+    test::letters, "ab", std::pmr::polymorphic_allocator<std::uint8_t>{})));
+static_assert(!noexcept(codecs::decode<std::string>(test::letters, "ab", std::allocator<char>{})));
+// append_to of a vector is for decode, and a vector token is no text token.
+static_assert(!codecs::detail::text_token<
+              decltype(tokens::append_to(std::declval<std::vector<std::uint8_t>&>()))>);
+static_assert(codecs::detail::byte_token<
+              decltype(tokens::append_to(std::declval<std::vector<std::uint8_t>&>()))>);
 
 }  // namespace
