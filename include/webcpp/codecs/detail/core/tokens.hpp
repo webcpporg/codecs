@@ -265,14 +265,35 @@ public:
     /** Constructs a token that assigns to `target`, which outlives it. */
     explicit assigning_token(Container& target) noexcept : target_(&target) {}
 
-    /** A copy of a token: of one not prepared yet, the use the core makes of it. */
-    assigning_token(assigning_token const&) = default;
-    /** A copy of a token: of one not prepared yet, the use the core makes of it. */
-    assigning_token& operator=(assigning_token const&) = default;
-    /** A move of a token. */
-    assigning_token(assigning_token&&) noexcept = default;
-    /** A move of a token. */
-    assigning_token& operator=(assigning_token&&) noexcept = default;
+    /**
+     A copy of a token takes its target alone and has no scratch: the scratch belongs to the
+     operation that prepared it, and a copy would duplicate an engaged secret one. The core copies
+     tokens that are not prepared yet.
+    */
+    assigning_token(assigning_token const& other) noexcept : target_(other.target_) {}
+
+    /**
+     A copy assignment takes the target of `other` and gives this token's own scratch back,
+     wiped when `Wiped`: it belonged to the old target's operation; `other` keeps its own.
+    */
+    assigning_token& operator=(assigning_token const& other) noexcept {
+        target_ = other.target_;
+        release_scratch();
+        return *this;
+    }
+
+    /**
+     A move takes the target alone, as a copy does: an engaged scratch stays with `other`, which
+     gives it back when it goes, so that none is dropped or duplicated.
+    */
+    assigning_token(assigning_token&& other) noexcept : target_(other.target_) {}
+
+    /** A move assignment takes the target alone, as the copy assignment does. */
+    assigning_token& operator=(assigning_token&& other) noexcept {
+        target_ = other.target_;
+        release_scratch();
+        return *this;
+    }
 
     /** Gives the scratch back, wiped when `Wiped`, if the operation did not. */
     ~assigning_token() { release_scratch(); }

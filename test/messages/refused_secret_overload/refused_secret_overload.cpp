@@ -12,7 +12,7 @@
 // clang's -verify reads a directive from one comment line: wrapped, it checks nothing, so the
 // whole text stays on one line.
 // clang-format off
-// expected-error@webcpp/codecs/detail/core/secrecy.hpp:* {{static assertion failed due to requirement 'webcpp::codecs::detail::secret_overloads_match<mismatched_t>': webcpp::codecs: an overload of a codec's encoded_size, decoded_size, encode or decode that takes detail::secret_tag first returns what the function without it returns: std::size_t for encoded_size, webcpp::codecs::result<std::size_t> for the others}}
+// expected-error@webcpp/codecs/detail/core/secrecy.hpp:* {{static assertion failed due to requirement 'webcpp::codecs::detail::secret_overloads_match<mismatched_t>': webcpp::codecs: an overload of a codec's encoded_size, decoded_size, encode or decode that takes detail::secret_tag first takes the parameters of the function without it and returns what it returns: std::size_t for encoded_size, webcpp::codecs::result<std::size_t> for the others}}
 // clang-format on
 
 #include "../../support/letters.hpp"

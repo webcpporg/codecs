@@ -194,32 +194,44 @@ struct secret_tag {
     explicit secret_tag() = default;
 };
 
-/** Whether `codec<F>` has an `encoded_size` that takes `secret_tag` first, of any result. */
-template <class F>
-concept takes_secret_encoded_size =
-    requires(F const& format_value, std::span<std::uint8_t const> input_view) {
-        codec<F>::encoded_size(secret_tag{}, format_value, input_view);
-    };
-
-/** Whether `codec<F>` has a `decoded_size` that takes `secret_tag` first, of any result. */
-template <class F>
-concept takes_secret_decoded_size =
-    requires(F const& format_value, std::string_view text_characters) {
-        codec<F>::decoded_size(secret_tag{}, format_value, text_characters);
-    };
-
-/** Whether `codec<F>` has an `encode` that takes `secret_tag` first, of any result. */
-template <class F>
-concept takes_secret_encode = requires(
-    F const& format_value, std::span<std::uint8_t const> input_view, std::span<char> output_span) {
-    codec<F>::encode(secret_tag{}, format_value, input_view, output_span);
+/**
+ An argument that converts to any type, which a probe passes where the core's own argument might
+ not convert to a parameter: unevaluated, never defined.
+*/
+struct any_argument {
+    /** Converts to any type, a reference to `const` included. */
+    template <class T>
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor):
+    // the probe's argument converts to anything
+    operator T() const noexcept;
 };
 
-/** Whether `codec<F>` has a `decode` that takes `secret_tag` first, of any result. */
+/**
+ Whether `codec<F>` has an `encoded_size` of the arity of the core's call that takes `secret_tag`
+ first, of any parameters after it and any result: an overload the core's arguments do not
+ convert to (a `std::span<std::uint8_t>` input) is found too, so that it cannot be passed over.
+*/
 template <class F>
-concept takes_secret_decode = requires(F const& format_value, std::string_view text_characters,
-                                       std::span<std::uint8_t> output_span) {
-    codec<F>::decode(secret_tag{}, format_value, text_characters, output_span);
+concept takes_secret_encoded_size = requires(F const& format_value) {
+    codec<F>::encoded_size(secret_tag{}, format_value, any_argument{});
+};
+
+/** Whether `codec<F>` has a `decoded_size` of that arity that takes `secret_tag` first. */
+template <class F>
+concept takes_secret_decoded_size = requires(F const& format_value) {
+    codec<F>::decoded_size(secret_tag{}, format_value, any_argument{});
+};
+
+/** Whether `codec<F>` has an `encode` of that arity that takes `secret_tag` first. */
+template <class F>
+concept takes_secret_encode = requires(F const& format_value) {
+    codec<F>::encode(secret_tag{}, format_value, any_argument{}, any_argument{});
+};
+
+/** Whether `codec<F>` has a `decode` of that arity that takes `secret_tag` first. */
+template <class F>
+concept takes_secret_decode = requires(F const& format_value) {
+    codec<F>::decode(secret_tag{}, format_value, any_argument{}, any_argument{});
 };
 
 /** Whether `codec<F>` has an `encoded_size` that takes `secret_tag` first and gives a size. */
@@ -259,8 +271,9 @@ concept has_secret_decode = requires(F const& format_value, std::string_view tex
 };
 
 /**
- Whether every overload of `codec<F>` that takes `secret_tag` first returns what the function of
- its name without the tag returns (D3): the requirement of the check below.
+ Whether every overload of `codec<F>` that takes `secret_tag` first, whatever its parameters, is
+ one the core calls and returns what the function of its name without the tag returns (D3): the
+ requirement of the check below.
 */
 template <class F>
 inline constexpr bool secret_overloads_match =
@@ -271,17 +284,18 @@ inline constexpr bool secret_overloads_match =
 
 /**
  Stops the build when an overload of `codec<F>` that takes `secret_tag` first returns another type
- than the function without the tag: such an overload would otherwise be passed over, and a secret
- operation would run the public arithmetic in silence (R7).
+ than the function without the tag, or takes parameters the core's arguments do not convert to:
+ such an overload would otherwise be passed over, and a secret operation would run the public
+ arithmetic in silence (R7).
 */
 template <class F>
 constexpr void check_secret_overloads() noexcept {
     // Qualified, so that the compiler's message names the requirement as the core's.
     static_assert(webcpp::codecs::detail::secret_overloads_match<F>,
                   "webcpp::codecs: an overload of a codec's encoded_size, decoded_size, encode or "
-                  "decode that takes detail::secret_tag first returns what the function without it "
-                  "returns: std::size_t for encoded_size, webcpp::codecs::result<std::size_t> for "
-                  "the others");
+                  "decode that takes detail::secret_tag first takes the parameters of the function "
+                  "without it and returns what it returns: std::size_t for encoded_size, "
+                  "webcpp::codecs::result<std::size_t> for the others");
 }
 
 /**

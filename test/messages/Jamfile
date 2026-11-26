@@ -21,3 +21,4 @@ build-project refused_input ;
 build-project refused_token ;
 build-project refused_allocator ;
 build-project refused_secret_overload ;
+build-project refused_secret_parameters ;

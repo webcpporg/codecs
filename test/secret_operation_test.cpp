@@ -630,6 +630,37 @@ void the_core_tokens_wipe_what_they_do_not_give() {
     BOOST_TEST(wiped_of_size(2));
 }
 
+void an_assigning_tokens_copy_and_move_take_the_target_alone() {
+    // A copy or a move of a token whose scratch is engaged takes the target and no scratch: the
+    // scratch is not duplicated (two wipes of one buffer) nor dropped (none), but given back,
+    // wiped, once, by the token that prepared it.
+    using wiping_token = codecs::detail::assigning_token<std::string, true>;
+    static_assert(std::is_nothrow_copy_constructible_v<wiping_token>);
+    static_assert(std::is_nothrow_copy_assignable_v<wiping_token>);
+    static_assert(std::is_nothrow_move_constructible_v<wiping_token>);
+    static_assert(std::is_nothrow_move_assignable_v<wiping_token>);
+    std::string target = "kept";
+    wiping_token prepared{target};
+    std::fill_n(prepared.prepare(40), 40, 'x');  // past a small string: the heap
+    test::clear_wipes();
+    {
+        wiping_token const copied{prepared};
+        wiping_token copy_assigned{target};
+        copy_assigned = prepared;
+        // NOLINTNEXTLINE(bugprone-use-after-move): the source of a move keeps its scratch, which
+        // is what the test pins
+        wiping_token const moved{std::move(prepared)};
+        wiping_token move_assigned{target};
+        move_assigned = std::move(prepared);
+    }
+    BOOST_TEST_EQ(test::wipes.count, 0U);
+    // The scratch is still the original's: its result is the text it holds, once.
+    // NOLINTNEXTLINE(bugprone-use-after-move): see above
+    BOOST_TEST_EQ(prepared.result().size(), 40U);
+    BOOST_TEST_EQ(test::wipes.count, 1U);
+    BOOST_TEST(target == std::string(40, 'x'));
+}
+
 void a_secret_shrink_wipes_the_tail() {
     // shrinking asks for one character more than it writes: a secret operation's shrink wipes the
     // tail it cuts.
@@ -777,6 +808,7 @@ int main() {
     secret_operation::a_failed_secret_operation_into_assign_to();
     secret_operation::a_programs_own_secret_token_makes_the_operation_secret();
     secret_operation::the_core_tokens_wipe_what_they_do_not_give();
+    secret_operation::an_assigning_tokens_copy_and_move_take_the_target_alone();
     secret_operation::a_secret_shrink_wipes_the_tail();
     secret_operation::a_public_operation_wipes_nothing();
     secret_operation::the_secret_arithmetic_runs_in_a_secret_operation_alone();
