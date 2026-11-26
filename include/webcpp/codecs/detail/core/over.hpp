@@ -116,9 +116,14 @@ struct over {
      @param inner_link The inner link.
      @param allocator_value The allocator of the heap intermediate.
     */
+    // The allocator is taken by reference to const and copied, as the standard containers take
+    // it: an allocator's copy cannot throw, and is cheap.
+    // NOLINTBEGIN(modernize-pass-by-value)
     constexpr over(Outer outer_link, Inner inner_link,
                    Allocator const& allocator_value = Allocator{})
         : outer(std::move(outer_link)), inner(std::move(inner_link)), allocator(allocator_value) {}
+
+    // NOLINTEND(modernize-pass-by-value)
 
     /** A copy of a chain: the links and the allocator. */
     constexpr over(over const&) = default;
