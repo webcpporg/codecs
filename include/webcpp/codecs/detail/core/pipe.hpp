@@ -228,8 +228,16 @@ public:
         return *this;
     }
 
-    /** Destroys both parts, the intermediate wiped first when the pipe is secret. */
-    ~piped() { wipe_intermediate(); }
+    /** Destroys both parts, the intermediate wiped first: a secret pipe's. */
+    ~piped()
+        requires(secret)
+    {
+        wipe_intermediate();
+    }
+
+    /** Destroys both parts; a public pipe wipes nothing, and is trivially destructible when they
+     * are. */
+    ~piped() = default;
 
     /**
      Gives `input` to `First` in `flow::needs_input`; accepts nothing in another state.

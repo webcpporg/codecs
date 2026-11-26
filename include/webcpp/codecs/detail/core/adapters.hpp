@@ -583,8 +583,15 @@ public:
         return *this;
     }
 
-    /** Destroys the transformer and the storage, wiped first when the stream is secret. */
-    ~each() { wipe_storage(); }
+    /** Destroys the transformer and the storage, wiped first: a secret stream's. */
+    ~each()
+        requires(secret)
+    {
+        wipe_storage();
+    }
+
+    /** Destroys the transformer and the storage; a public stream wipes nothing. */
+    ~each() = default;
 
     /**
      Accepts the first element of `input` as the item in `flow::needs_input`; accepts nothing in
@@ -953,8 +960,15 @@ public:
         return *this;
     }
 
-    /** Destroys the transformer and the storage, wiped first when the stream is secret. */
-    ~buffered() { wipe_storage(); }
+    /** Destroys the transformer and the storage, wiped first: a secret stream's. */
+    ~buffered()
+        requires(secret)
+    {
+        wipe_storage();
+    }
+
+    /** Destroys the transformer and the storage; a public stream wipes nothing. */
+    ~buffered() = default;
 
     /**
      Copies all of `input` into the storage in `flow::needs_input`, and accepts nothing in another

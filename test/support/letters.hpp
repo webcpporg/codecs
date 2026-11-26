@@ -273,7 +273,14 @@ struct stream_codec<test::letters_t> {
         }
 
         /** Wipes the waiting letter of a secret stream. */
-        ~encoder() { wipe_pending(); }
+        ~encoder()
+            requires(Options.secret)
+        {
+            wipe_pending();
+        }
+
+        /** A public stream wipes nothing. */
+        ~encoder() = default;
 
         /** Borrows all of `input` in `needs_input`. */
         result<step> send(std::span<std::uint8_t const> input) noexcept {
@@ -430,7 +437,14 @@ struct stream_codec<test::letters_t> {
         }
 
         /** Wipes the held letter and the error mask of a secret stream. */
-        ~decoder() { wipe_held(); }
+        ~decoder()
+            requires(Options.secret)
+        {
+            wipe_held();
+        }
+
+        /** A public stream wipes nothing. */
+        ~decoder() = default;
 
         /** Borrows all of `input` in `needs_input`; a lone letter is held at once. */
         result<step> send(std::span<char const> input) noexcept {

@@ -928,8 +928,9 @@ struct over_value_encoding {};
 template <class Outer, class Inner, class Allocator, class Value>
     requires value_encodable<Value, Inner>
 struct over_value_encoding<Outer, Inner, Allocator, Value> {
-    /** The exact size of the text of `held_value`, 0 for a chain whose configuration is at fault.
-     */
+    /**
+     The exact size of the text of `held_value`, 0 for a chain whose configuration is at fault.
+    */
     [[nodiscard]] static std::size_t
     encoded_size(over<Outer, Inner, Allocator> const& chain, Value const& held_value) noexcept(
         over_value_encode_is_noexcept<over_value_is_secret<Inner, Value>, Outer, Inner, Value>()) {

@@ -149,12 +149,45 @@ private:
     bool flushed_ = false;
 };
 
+/**
+ A one-shot transformer of the test's own, `std::uint8_t` to `std::uint8_t`, that states no output
+ size, so that a heap output starts at the input's size and doubles: it writes every byte of its
+ input twice, as many as fit, and reports `output_too_small` after writing a part. Secret when
+ `Secret`.
+*/
+template <bool Secret>
+class doubling_probe {
+public:
+    /** The bytes read. */
+    using input_type = std::uint8_t;
+    /** The bytes written. */
+    using output_type = std::uint8_t;
+
+    /** Writes each byte of `input` twice into `output`, as many as fit. */
+    [[nodiscard]] static codecs::result<std::size_t> transform(
+        std::span<std::uint8_t const> input, std::span<std::uint8_t> output) noexcept {
+        std::size_t written = 0;
+        for (std::uint8_t const byte : input) {
+            if (output.size() - written < 2) {
+                return codecs::error::output_too_small;
+            }
+            output[written++] = byte;
+            output[written++] = byte;
+        }
+        return written;
+    }
+};
+
 }  // namespace
 }  // namespace secret_stream
 
 /** dit_probe is secret. */
 template <>
 struct webcpp::codecs::is_secret<secret_stream::dit_probe> : std::true_type {};
+
+/** A secret doubling_probe is secret. */
+template <>
+struct webcpp::codecs::is_secret<secret_stream::doubling_probe<true>> : std::true_type {};
 
 namespace secret_stream {
 namespace {
@@ -187,8 +220,10 @@ static_assert(std::same_as<decltype(codecs::pipe(dit_probe{}, dit_probe{})),
                            codecs::piped<dit_probe, dit_probe, 512>>);
 static_assert(codecs::is_secret_v<codecs::piped<dit_probe, dit_probe, 512>>);
 
-/** Whether `T` is move-only: movable without throwing, and neither copy constructible nor
- * assignable. */
+/**
+ Whether `T` is move-only: movable without throwing, and neither copy constructible nor
+ assignable.
+*/
 template <class T>
 inline constexpr bool move_only_v =
     std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T> &&
@@ -210,6 +245,15 @@ static_assert(std::is_copy_constructible_v<public_decoder>);
 static_assert(std::is_copy_constructible_v<public_each> &&
               std::is_copy_constructible_v<public_buffered>);
 static_assert(std::is_copy_constructible_v<dit_probe>);
+
+// A public stream over trivially destructible parts stays trivially destructible: only a secret
+// one has a destructor that wipes.
+static_assert(std::is_trivially_destructible_v<public_each> &&
+              std::is_trivially_destructible_v<public_buffered> &&
+              std::is_trivially_destructible_v<public_pipe>);
+static_assert(!std::is_trivially_destructible_v<secret_each> &&
+              !std::is_trivially_destructible_v<secret_buffered> &&
+              !std::is_trivially_destructible_v<secret_pipe>);
 
 // A secret transformer keeps its concepts and its noexcept calls.
 static_assert(codecs::stream_transformer<secret_encoder> &&
@@ -784,6 +828,103 @@ void a_secret_streams_heap_storage_goes_back_wiped() {
 }
 
 /**
+ A move assignment wipes what the target held before it takes the source's: the whole intermediate
+ of a pipe (which takes only the elements the source's second part has not read, so that the
+ rest would stay), the storage of a buffered and of an each, each of the target populated by a
+ conversion that leaves its storage holding secret elements; the target then converts a new input
+ as a new stream does.
+*/
+void a_move_assignment_wipes_what_the_target_held() {
+    std::array<std::uint8_t, 31> const input = thirty_one_bytes();
+    std::string const text = letters_of(input);
+    {
+        constexpr std::size_t intermediate_size = codecs::default_capacity_v<char>;
+        secret_pipe source{codecs::encoder(test::letters, codecs::secret_operation),
+                           codecs::encoder(test::letters, codecs::secret_operation)};
+        secret_pipe target{codecs::encoder(test::letters, codecs::secret_operation),
+                           codecs::encoder(test::letters, codecs::secret_operation)};
+        BOOST_TEST(target.send(input).has_value());
+        std::array<char, 124> output{};
+        auto const received = target.receive(output);
+        BOOST_TEST(received.has_value() && received->flow == codecs::flow::needs_input);
+        test::clear_wipes();
+        target = std::move(source);
+        BOOST_TEST_EQ(wipes_in(target, intermediate_size), 1U);
+        BOOST_TEST_EQ(text_of(target, input, 64), letters_of_letters(input));
+    }
+    {
+        secret_buffered source{codecs::encoder(test::letters, codecs::secret_operation),
+                               codecs::capacity<31>};
+        secret_buffered target{codecs::encoder(test::letters, codecs::secret_operation),
+                               codecs::capacity<31>};
+        BOOST_TEST(target.send(input).has_value());
+        BOOST_TEST(target.flush().has_value());
+        test::clear_wipes();
+        target = std::move(source);
+        BOOST_TEST_EQ(wipes_in(target, 31), 1U);
+        BOOST_TEST_EQ(wipes_in(target, 62), 1U);
+        BOOST_TEST_EQ(text_of(target, input, 64), text);
+    }
+    {
+        secret_each source{codecs::encoder(test::letters, codecs::secret_operation),
+                           codecs::capacity<2>};
+        secret_each target{codecs::encoder(test::letters, codecs::secret_operation),
+                           codecs::capacity<2>};
+        BOOST_TEST(target.send(input).has_value());
+        std::array<char, 1> letter{};
+        auto const first = target.receive(letter);
+        BOOST_TEST(first.has_value() && first->flow == codecs::flow::output_pending);
+        test::clear_wipes();
+        target = std::move(source);
+        BOOST_TEST_EQ(wipes_in(target, 2), 1U);
+        BOOST_TEST_EQ(text_of(target, input, 1), text);
+    }
+}
+
+/**
+ A heap output that outgrows a block holding secret bytes gives that block back wiped: a
+ transformer that states no output size starts the output at the input's size, writes part of the
+ output into it and reports `output_too_small`, and the output doubles over the secret bytes it
+ holds; a short input first and a longer one after a reset, as a reused stream does. A public
+ twin's blocks go back as they are, so that the count is not vacuous.
+*/
+void a_secret_heap_output_wipes_the_block_it_outgrows() {
+    std::array<std::uint8_t, 31> const input = thirty_one_bytes();
+    auto const convert = [&input](auto& stream, std::size_t size) {
+        BOOST_TEST(stream.send(std::span{input}.first(size)).has_value());
+        BOOST_TEST(stream.flush().has_value());
+        std::vector<std::uint8_t> output(size * 2);
+        auto const received = stream.receive(output);
+        BOOST_TEST(received.has_value() && received->count == output.size());
+        for (std::size_t index = 0; index < size; ++index) {
+            BOOST_TEST_EQ(output[2 * index], input[index]);
+            BOOST_TEST_EQ(output[(2 * index) + 1], input[index]);
+        }
+    };
+    test::wipe_checking_allocator<std::uint8_t> const allocator;
+    {
+        auto stream = codecs::buffered(doubling_probe<true>{}, allocator);
+        convert(stream, 3);
+        stream.reset();
+        convert(stream, 31);
+    }
+    BOOST_TEST_GT(allocator.state()->deallocations, 2U);
+    BOOST_TEST_EQ(allocator.state()->deallocations, allocator.state()->allocations);
+    BOOST_TEST_EQ(allocator.state()->wiped_deallocations, allocator.state()->deallocations);
+
+    test::wipe_checking_allocator<std::uint8_t> const public_allocator;
+    {
+        auto stream = codecs::buffered(doubling_probe<false>{}, public_allocator);
+        convert(stream, 3);
+        stream.reset();
+        convert(stream, 31);
+    }
+    BOOST_TEST_GT(public_allocator.state()->deallocations, 2U);
+    BOOST_TEST_LT(public_allocator.state()->wiped_deallocations,
+                  public_allocator.state()->deallocations);
+}
+
+/**
  A drain of a secret transformer wipes its own buffer before it returns, of the default capacity
  and of a capacity named; a drain of a public one does not.
 */
@@ -833,6 +974,8 @@ int main() {
     secret_stream::a_secret_buffereds_storage_is_wiped();
     secret_stream::a_secret_eachs_storage_is_wiped();
     secret_stream::a_secret_streams_heap_storage_goes_back_wiped();
+    secret_stream::a_move_assignment_wipes_what_the_target_held();
+    secret_stream::a_secret_heap_output_wipes_the_block_it_outgrows();
     secret_stream::a_drain_of_a_secret_stream_wipes_its_buffer();
     return boost::report_errors();
 }
