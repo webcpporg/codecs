@@ -150,10 +150,10 @@ public:
     }
 
     /** Cuts the container to the `written` elements appended. */
-    void shrink_to(std::size_t written) noexcept { target_->resize(old_size_ + written); }
+    void shrink_to(std::size_t written) { target_->resize(old_size_ + written); }
 
     /** Puts the container back as it was before `prepare`. */
-    void abandon() noexcept { target_->resize(old_size_); }
+    void abandon() { target_->resize(old_size_); }
 
     /** The container. */
     [[nodiscard]] result_type result() noexcept { return *target_; }
@@ -180,7 +180,7 @@ public:
     }
 
     /** Cuts the container to the `written` elements. */
-    void shrink_to(std::size_t written) noexcept { target_->resize(written); }
+    void shrink_to(std::size_t written) { target_->resize(written); }
 
     /** The container. */
     [[nodiscard]] result_type result() noexcept { return *target_; }
@@ -207,7 +207,7 @@ public:
     }
 
     /** Cuts the string to the `written` characters. */
-    void shrink_to(std::size_t written) noexcept { value_.resize(written); }
+    void shrink_to(std::size_t written) { value_.resize(written); }
 
     /** The string, moved out. */
     [[nodiscard]] result_type result() noexcept { return std::move(value_); }
