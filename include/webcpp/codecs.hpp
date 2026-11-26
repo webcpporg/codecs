@@ -23,5 +23,6 @@
 #include <webcpp/codecs/detail/core/secret_types.hpp>
 #include <webcpp/codecs/detail/core/sizes.hpp>
 #include <webcpp/codecs/detail/core/tokens.hpp>
+#include <webcpp/codecs/detail/core/transformer.hpp>
 
 #endif  // WEBCPP_CODECS_HPP

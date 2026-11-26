@@ -73,6 +73,13 @@ codecs-run timing : timing_test.cpp ;
 # allocator, wiped when the chain is secret, as secure's wipe seam records it;
 # the links' secret overloads (R7) run in a secret chain.
 codecs-run over : over_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# The conversion contract (D17, D18): the transformer concepts, the stream
+# protocol's states over a stream transformer of the tests' own, the tags and
+# the traits the compositions read.
+codecs-run transformer : transformer_test.cpp ;
+# The toy media types: transformers of packets, frames and images, no byte or
+# character among their elements, satisfy the contract.
+codecs-run toy_media : toy_media_test.cpp ;
 # The default result of encode and decode without a token (D9).
 codecs-run default_result : default_result_test.cpp ;
 # The typed decode into fixed byte types, the heap and a value codec's value.

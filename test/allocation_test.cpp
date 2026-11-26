@@ -14,8 +14,10 @@
 
 #include "support/be16.hpp"
 #include "support/bookkeeping.hpp"
+#include "support/doubler.hpp"
 #include "support/letters.hpp"
 #include "support/saturating.hpp"
+#include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/secure/secret.hpp>
@@ -544,6 +546,58 @@ void check_over() {
     static_cast<void>(sink);
 }
 
+/** The transformers of the tests' own, a stream and the one-shots of the toy media, convert in the
+ caller's spans and allocate nothing (D17, D18). */
+void check_transformers() {
+    std::array<test::packet, 3> const packets{{{0, 1}, {1, 2}, {2, 0}}};
+    std::array<test::frame, 4> frames{};
+    std::array<std::uint8_t, 16> frame_bytes{};
+    std::array<test::image, 4> images{};
+    std::array<char, 8> doubled{};
+    std::size_t volatile sink = 0;
+    bool volatile verdict = false;
+    expect_no_allocation("doubler, a stream", [&] {
+        test::doubler transformer;
+        bool streamed = transformer.send(std::string_view{"abc"}).has_value();
+        auto const received = transformer.receive(doubled);
+        streamed = streamed && received.has_value() && received->count == 6 &&
+                   transformer.flush().has_value();
+        test::doubler moved{std::move(transformer)};
+        moved.reset();
+        verdict = streamed && std::string_view{doubled.data(), 6} == "aabbcc";
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("packets_to_frames, a stream", [&] {
+        test::packets_to_frames decoder;
+        std::size_t received_count = 0;
+        for (test::packet const& input_packet : packets) {
+            auto const sent = decoder.send(std::span{&input_packet, 1});
+            auto const received = decoder.receive(std::span{frames}.subspan(received_count));
+            received_count += sent.has_value() && received.has_value() ? received->count : 0;
+        }
+        auto const flushed = decoder.flush();
+        auto const tail = decoder.receive(std::span{frames}.subspan(received_count));
+        received_count += flushed.has_value() && tail.has_value() ? tail->count : 0;
+        test::packets_to_frames moved{std::move(decoder)};
+        moved.reset();
+        verdict = received_count == 3 && frames[0].index == 0 && frames[1].index == 2 &&
+                  frames[2].index == 3;
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("frame_to_bytes and frame_to_image, one-shot", [&] {
+        auto const written =
+            test::frame_to_bytes::transform(std::span{frames}.first(3), frame_bytes);
+        auto const bounded =
+            test::frame_to_bytes_bounded::transform(std::span{frames}.first(3), frame_bytes);
+        auto const imaged = test::frame_to_image::transform(std::span{frames}.first(3), images);
+        sink = written.has_value() ? written.value() : 0;
+        verdict =
+            written.has_value() && bounded.has_value() && imaged.has_value() && imaged.value() == 3;
+    });
+    BOOST_TEST(verdict);
+    static_cast<void>(sink);
+}
+
 /** The default and typed forms refuse an input whose bound saturates (Review Focus 2) before they
  allocate anything: the heap results are never built. */
 void check_saturating_refusals() {
@@ -593,6 +647,7 @@ int main() {
     check_secret_operations();
     check_assign_to_scratch();
     check_over();
+    check_transformers();
     check_saturating_refusals();
     return boost::report_errors();
 }
