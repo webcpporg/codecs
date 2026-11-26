@@ -31,6 +31,9 @@
 #include <utility>
 #include <vector>
 
+namespace contract_formats {
+namespace {
+
 /** A program's own format, whose codec's functions take D3's exact parameter types. */
 struct exact_t {
     /** The format's name. */
@@ -43,11 +46,14 @@ struct loose_t {
     static constexpr std::string_view name = "loose";
 };
 
+}  // namespace
+}  // namespace contract_formats
+
 namespace webcpp::codecs {
 
 /** letters' arithmetic, behind functions of D3's exact parameter types, none a template. */
 template <>
-struct codec<exact_t> {
+struct codec<contract_formats::exact_t> {
     /** letters branches on its data. */
     static constexpr bool constant_time = false;
 
@@ -62,26 +68,27 @@ struct codec<exact_t> {
     }
 
     /** The letters of `input_bytes`. */
-    static std::size_t encoded_size(exact_t const& /*format*/,
+    static std::size_t encoded_size(contract_formats::exact_t const& /*format*/,
                                     std::span<std::uint8_t const> input_bytes) noexcept {
         return codec<test::letters_t>::encoded_size(test::letters, input_bytes);
     }
 
     /** The bytes of `text_characters`. */
-    static result<std::size_t> decoded_size(exact_t const& /*format*/,
+    static result<std::size_t> decoded_size(contract_formats::exact_t const& /*format*/,
                                             std::string_view text_characters) noexcept {
         return codec<test::letters_t>::decoded_size(test::letters, text_characters);
     }
 
     /** Writes the letters of `input_bytes`. */
-    static result<std::size_t> encode(exact_t const& /*format*/,
+    static result<std::size_t> encode(contract_formats::exact_t const& /*format*/,
                                       std::span<std::uint8_t const> input_bytes,
                                       std::span<char> output_characters) noexcept {
         return codec<test::letters_t>::encode(test::letters, input_bytes, output_characters);
     }
 
     /** Writes the bytes of `text_characters`. */
-    static result<std::size_t> decode(exact_t const& /*format*/, std::string_view text_characters,
+    static result<std::size_t> decode(contract_formats::exact_t const& /*format*/,
+                                      std::string_view text_characters,
                                       std::span<std::uint8_t> output_bytes) noexcept {
         return codec<test::letters_t>::decode(test::letters, text_characters, output_bytes);
     }
@@ -89,31 +96,36 @@ struct codec<exact_t> {
 
 /** exact's codec, with an encode that is not declared noexcept. */
 template <>
-struct codec<loose_t> : codec<exact_t> {
+struct codec<contract_formats::loose_t> : codec<contract_formats::exact_t> {
     /** The letters of `input_bytes`. */
-    static std::size_t encoded_size(loose_t const& /*format*/,
+    static std::size_t encoded_size(contract_formats::loose_t const& /*format*/,
                                     std::span<std::uint8_t const> input_bytes) noexcept {
-        return codec<exact_t>::encoded_size(exact_t{}, input_bytes);
+        return codec<contract_formats::exact_t>::encoded_size(contract_formats::exact_t{},
+                                                              input_bytes);
     }
 
     /** The bytes of `text_characters`. */
-    static result<std::size_t> decoded_size(loose_t const& /*format*/,
+    static result<std::size_t> decoded_size(contract_formats::loose_t const& /*format*/,
                                             std::string_view text_characters) noexcept {
-        return codec<exact_t>::decoded_size(exact_t{}, text_characters);
+        return codec<contract_formats::exact_t>::decoded_size(contract_formats::exact_t{},
+                                                              text_characters);
     }
 
     /** Writes the letters of `input_bytes`, declared as one that may throw. */
     // NOLINTNEXTLINE(bugprone-exception-escape): the missing noexcept is the case under test
-    static result<std::size_t> encode(loose_t const& /*format*/,
+    static result<std::size_t> encode(contract_formats::loose_t const& /*format*/,
                                       std::span<std::uint8_t const> input_bytes,
                                       std::span<char> output_characters) {
-        return codec<exact_t>::encode(exact_t{}, input_bytes, output_characters);
+        return codec<contract_formats::exact_t>::encode(contract_formats::exact_t{}, input_bytes,
+                                                        output_characters);
     }
 
     /** Writes the bytes of `text_characters`. */
-    static result<std::size_t> decode(loose_t const& /*format*/, std::string_view text_characters,
+    static result<std::size_t> decode(contract_formats::loose_t const& /*format*/,
+                                      std::string_view text_characters,
                                       std::span<std::uint8_t> output_bytes) noexcept {
-        return codec<exact_t>::decode(exact_t{}, text_characters, output_bytes);
+        return codec<contract_formats::exact_t>::decode(contract_formats::exact_t{},
+                                                        text_characters, output_bytes);
     }
 };
 
@@ -123,6 +135,8 @@ namespace {
 
 namespace codecs = webcpp::codecs;
 namespace test = webcpp::codecs::test;
+using contract_formats::exact_t;
+using contract_formats::loose_t;
 
 // A format: copyable, with a name that converts to std::string_view.
 static_assert(codecs::format<test::letters_t>);
@@ -250,6 +264,10 @@ static_assert(
 static_assert(std::is_nothrow_convertible_v<codecs::detail::bounded_text<4>, std::string_view>);
 static_assert(!std::ranges::range<codecs::detail::bounded_bytes<2>>);
 static_assert(!std::ranges::range<codecs::detail::bounded_text<4>>);
+
+// The codec states its constant time as D3's does, and the loose one inherits it.
+static_assert(!codecs::codec<exact_t>::constant_time);
+static_assert(!codecs::codec<loose_t>::constant_time);
 
 // The forms that allocate nothing are noexcept for a format of D3's exact types, with an input of
 // a static size, as for one of a dynamic size.
