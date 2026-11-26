@@ -175,7 +175,8 @@ constexpr bool token_is_secret() noexcept {
 
  @tparam Format The format's type.
  @tparam Value The value's type.
- @tparam Token The token's type, as it was passed; `tokens::automatic` for none.
+ @tparam Token The token's type, as it was passed; `void` for none (the forms without a token,
+ and `automatic`, which gives their result).
 */
 template <class Format, class Value, class Token>
 inline constexpr bool secret_operation_v =
@@ -185,14 +186,43 @@ inline constexpr bool secret_operation_v =
  The tag a format's codec takes first in the overloads of its functions whose arithmetic differs
  when the operation is secret (ruling R7): base58's, whose public arithmetic exits early. The core
  calls such an overload of `encoded_size`, `decoded_size`, `encode` or `decode` in a secret
- operation when it exists, and the format's function of D3 otherwise.
+ operation when it exists, and the format's function of D3 otherwise; an overload that returns
+ another type than the function without the tag stops the build.
 */
 struct secret_tag {
     /** Constructed by name only, so that `{}` never stands for it. */
     explicit secret_tag() = default;
 };
 
-/** Whether `codec<F>` has an `encoded_size` that takes `secret_tag` first. */
+/** Whether `codec<F>` has an `encoded_size` that takes `secret_tag` first, of any result. */
+template <class F>
+concept takes_secret_encoded_size =
+    requires(F const& format_value, std::span<std::uint8_t const> input_view) {
+        codec<F>::encoded_size(secret_tag{}, format_value, input_view);
+    };
+
+/** Whether `codec<F>` has a `decoded_size` that takes `secret_tag` first, of any result. */
+template <class F>
+concept takes_secret_decoded_size =
+    requires(F const& format_value, std::string_view text_characters) {
+        codec<F>::decoded_size(secret_tag{}, format_value, text_characters);
+    };
+
+/** Whether `codec<F>` has an `encode` that takes `secret_tag` first, of any result. */
+template <class F>
+concept takes_secret_encode = requires(
+    F const& format_value, std::span<std::uint8_t const> input_view, std::span<char> output_span) {
+    codec<F>::encode(secret_tag{}, format_value, input_view, output_span);
+};
+
+/** Whether `codec<F>` has a `decode` that takes `secret_tag` first, of any result. */
+template <class F>
+concept takes_secret_decode = requires(F const& format_value, std::string_view text_characters,
+                                       std::span<std::uint8_t> output_span) {
+    codec<F>::decode(secret_tag{}, format_value, text_characters, output_span);
+};
+
+/** Whether `codec<F>` has an `encoded_size` that takes `secret_tag` first and gives a size. */
 template <class F>
 concept has_secret_encoded_size =
     requires(F const& format_value, std::span<std::uint8_t const> input_view) {
@@ -201,7 +231,7 @@ concept has_secret_encoded_size =
         } -> std::same_as<std::size_t>;
     };
 
-/** Whether `codec<F>` has a `decoded_size` that takes `secret_tag` first. */
+/** Whether `codec<F>` has a `decoded_size` that takes `secret_tag` first and gives a result. */
 template <class F>
 concept has_secret_decoded_size =
     requires(F const& format_value, std::string_view text_characters) {
@@ -210,7 +240,7 @@ concept has_secret_decoded_size =
         } -> std::same_as<result<std::size_t>>;
     };
 
-/** Whether `codec<F>` has an `encode` that takes `secret_tag` first. */
+/** Whether `codec<F>` has an `encode` that takes `secret_tag` first and gives a result. */
 template <class F>
 concept has_secret_encode = requires(
     F const& format_value, std::span<std::uint8_t const> input_view, std::span<char> output_span) {
@@ -219,7 +249,7 @@ concept has_secret_encode = requires(
     } -> std::same_as<result<std::size_t>>;
 };
 
-/** Whether `codec<F>` has a `decode` that takes `secret_tag` first. */
+/** Whether `codec<F>` has a `decode` that takes `secret_tag` first and gives a result. */
 template <class F>
 concept has_secret_decode = requires(F const& format_value, std::string_view text_characters,
                                      std::span<std::uint8_t> output_span) {
@@ -229,12 +259,39 @@ concept has_secret_decode = requires(F const& format_value, std::string_view tex
 };
 
 /**
+ Whether every overload of `codec<F>` that takes `secret_tag` first returns what the function of
+ its name without the tag returns (D3): the requirement of the check below.
+*/
+template <class F>
+inline constexpr bool secret_overloads_match =
+    (!takes_secret_encoded_size<F> || has_secret_encoded_size<F>) &&
+    (!takes_secret_decoded_size<F> || has_secret_decoded_size<F>) &&
+    (!takes_secret_encode<F> || has_secret_encode<F>) &&
+    (!takes_secret_decode<F> || has_secret_decode<F>);
+
+/**
+ Stops the build when an overload of `codec<F>` that takes `secret_tag` first returns another type
+ than the function without the tag: such an overload would otherwise be passed over, and a secret
+ operation would run the public arithmetic in silence (R7).
+*/
+template <class F>
+constexpr void check_secret_overloads() noexcept {
+    // Qualified, so that the compiler's message names the requirement as the core's.
+    static_assert(webcpp::codecs::detail::secret_overloads_match<F>,
+                  "webcpp::codecs: an overload of a codec's encoded_size, decoded_size, encode or "
+                  "decode that takes detail::secret_tag first returns what the function without it "
+                  "returns: std::size_t for encoded_size, webcpp::codecs::result<std::size_t> for "
+                  "the others");
+}
+
+/**
  The exact size of the text of `input_view`: the format's secret arithmetic in a secret operation
  when it has one (R7), its `encoded_size` otherwise.
 */
 template <bool Secret, class F>
 [[nodiscard]] constexpr std::size_t codec_encoded_size(
     F const& format_value, std::span<std::uint8_t const> input_view) noexcept {
+    check_secret_overloads<F>();
     if constexpr (Secret && has_secret_encoded_size<F>) {
         return codec<F>::encoded_size(secret_tag{}, format_value, input_view);
     } else {
@@ -249,6 +306,7 @@ template <bool Secret, class F>
 template <bool Secret, class F>
 [[nodiscard]] constexpr result<std::size_t> codec_decoded_size(
     F const& format_value, std::string_view text_characters) noexcept {
+    check_secret_overloads<F>();
     if constexpr (Secret && has_secret_decoded_size<F>) {
         return codec<F>::decoded_size(secret_tag{}, format_value, text_characters);
     } else {
@@ -264,6 +322,7 @@ template <bool Secret, class F>
 [[nodiscard]] constexpr result<std::size_t> codec_encode(F const& format_value,
                                                          std::span<std::uint8_t const> input_view,
                                                          std::span<char> output_span) noexcept {
+    check_secret_overloads<F>();
     if constexpr (Secret && has_secret_encode<F>) {
         return codec<F>::encode(secret_tag{}, format_value, input_view, output_span);
     } else {
@@ -279,6 +338,7 @@ template <bool Secret, class F>
 [[nodiscard]] constexpr result<std::size_t> codec_decode(
     F const& format_value, std::string_view text_characters,
     std::span<std::uint8_t> output_span) noexcept {
+    check_secret_overloads<F>();
     if constexpr (Secret && has_secret_decode<F>) {
         return codec<F>::decode(secret_tag{}, format_value, text_characters, output_span);
     } else {
