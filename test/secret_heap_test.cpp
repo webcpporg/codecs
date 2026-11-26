@@ -156,7 +156,7 @@ void the_buffers_of_a_string_are_wiped_on_growth_and_destruction() {
         secret.append(expected);
         BOOST_TEST_EQ(counts.allocations, 1U);
         secret.append("z");
-        expected += "z";
+        expected += 'z';
         BOOST_TEST_EQ(counts.allocations, 2U);
         std::string const many_more = letter_run(secret.capacity(), 'k');
         secret.append(many_more);

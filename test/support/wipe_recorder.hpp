@@ -64,6 +64,8 @@ inline bool wiped(void const* address, std::size_t size) noexcept {
 
 }  // namespace webcpp::codecs::test
 
+// The seam's one definition, in a header that one translation unit of a program includes.
+// NOLINTNEXTLINE(misc-definitions-in-headers)
 void webcpp::secure::test::wipe_record(void const* wiped_data, std::size_t byte_count) noexcept {
     bool all_zero = true;
     auto const* const wiped_bytes = static_cast<unsigned char const*>(wiped_data);

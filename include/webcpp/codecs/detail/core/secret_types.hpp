@@ -278,8 +278,8 @@ class secret_buffer {
 
 public:
     /** Constructs an empty buffer that allocates through `allocator_value`. */
-    explicit secret_buffer(Allocator const& allocator_value) noexcept
-        : allocator_(allocator_value) {}
+    explicit secret_buffer(Allocator allocator_value) noexcept
+        : allocator_(std::move(allocator_value)) {}
 
     /** Takes the buffer and the allocator of `moved_buffer`, which is left empty. */
     secret_buffer(secret_buffer&& moved_buffer) noexcept
@@ -295,6 +295,9 @@ public:
      `moved_buffer`'s, wiped. `moved_buffer` is left empty; a move to itself changes nothing. When
      the copy's allocation throws, neither changed.
     */
+    // It is noexcept for allocators that propagate or are always equal, which take no copy, the
+    // one path that allocates and so may throw what the allocator throws (owner decision 24).
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     secret_buffer& operator=(secret_buffer&& moved_buffer) noexcept(
         traits::propagate_on_container_move_assignment::value || traits::is_always_equal::value) {
         if (this == &moved_buffer) {
@@ -526,11 +529,16 @@ public:
 
      It takes the allocator too when the allocator propagates on move assignment; between unequal
      allocators that do not, it copies the characters into this string's memory and wipes
-     `moved_string`'s. `moved_string` is left empty.
+     `moved_string`'s. `moved_string` is left empty. The copy allocates, and may throw what the
+     allocator throws, which leaves both strings as they were; it is `noexcept` for an allocator
+     that propagates on move assignment or is always equal, `std::allocator` among them.
 
      @param moved_string The string to take the characters of.
      @return This string.
     */
+    // It is noexcept for allocators that propagate or are always equal, which take no copy, the
+    // one path that allocates and so may throw what the allocator throws (owner decision 24).
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     basic_secret_string& operator=(basic_secret_string&& moved_string) = default;
 
     /** Not copyable: a copy is asked for by name, with `clone`. */
@@ -690,11 +698,16 @@ public:
 
      It takes the allocator too when the allocator propagates on move assignment; between unequal
      allocators that do not, it copies the bytes into this vector's memory and wipes
-     `moved_bytes`'s. `moved_bytes` are left empty.
+     `moved_bytes`'s. `moved_bytes` are left empty. The copy allocates, and may throw what the
+     allocator throws, which leaves both as they were; it is `noexcept` for an allocator that
+     propagates on move assignment or is always equal, `std::allocator` among them.
 
      @param moved_bytes The bytes to take.
      @return These bytes.
     */
+    // It is noexcept for allocators that propagate or are always equal, which take no copy, the
+    // one path that allocates and so may throw what the allocator throws (owner decision 24).
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     basic_secret_byte_vector& operator=(basic_secret_byte_vector&& moved_bytes) = default;
 
     /** Not copyable: a copy is asked for by name, with `clone`. */
