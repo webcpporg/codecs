@@ -345,14 +345,28 @@ struct base64_configuration {
 
     /** The configuration's name, for a failed check's line. */
     static constexpr char const* encode_name() noexcept {
-        return Url ? (Padded ? "base64url(written) encode" : "base64url encode")
-                   : (Padded ? "base64 encode" : "base64(omitted) encode");
+        if constexpr (Url && Padded) {
+            return "base64url(written) encode";
+        } else if constexpr (Url) {
+            return "base64url encode";
+        } else if constexpr (Padded) {
+            return "base64 encode";
+        } else {
+            return "base64(omitted) encode";
+        }
     }
 
     /** The configuration's name, for a failed check's line. */
     static constexpr char const* decode_name() noexcept {
-        return Url ? (Padded ? "base64url(written) decode" : "base64url decode")
-                   : (Padded ? "base64 decode" : "base64(omitted) decode");
+        if constexpr (Url && Padded) {
+            return "base64url(written) decode";
+        } else if constexpr (Url) {
+            return "base64url decode";
+        } else if constexpr (Padded) {
+            return "base64 decode";
+        } else {
+            return "base64(omitted) decode";
+        }
     }
 
     /** The text of `hex_plain_bytes`, written plainly from public bytes by the reference. */
