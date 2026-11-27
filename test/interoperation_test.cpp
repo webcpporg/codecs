@@ -22,6 +22,8 @@
 #include "support/timing_seam.hpp"
 
 #include "support/base58_checksum.hpp"
+#include "support/samples.hpp"
+#include "support/steps.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/base58.hpp>
@@ -94,24 +96,6 @@ std::vector<std::uint8_t> with_checksum(std::span<std::uint8_t const> payload) {
     return bytes;
 }
 
-/** The text of a result that holds characters. */
-template <class Text>
-std::string_view text_of(Text const& held_text) {
-    return {held_text.data(), held_text.size()};
-}
-
-/** The bytes of a result that holds bytes. */
-template <class Bytes>
-std::span<std::uint8_t const> bytes_in(Bytes const& held_bytes) {
-    return {held_bytes.data(), held_bytes.size()};
-}
-
-/** Whether `actual` failed with `expected`. */
-template <class Result>
-bool failed_with(Result const& actual, codecs::error expected) {
-    return !actual.has_value() && actual.error() == expected;
-}
-
 /** `text` with its character at `index` replaced by another of Bitcoin's alphabet. */
 std::string changed_at(std::string_view text, std::size_t index) {
     std::string changed{text};
@@ -160,19 +144,20 @@ void a_checksum_as_the_third_parameter() {
         // A changed last character, the number's lowest digit: the bytes keep their count and the
         // checksum no longer matches.
         std::string const changed = changed_at(encoded.value(), encoded.value().size() - 1);
-        BOOST_TEST(failed_with(codecs::decode(test::base58_with_checksum, changed),
-                               codecs::error::checksum_mismatch));
+        BOOST_TEST(test::failed_with(codecs::decode(test::base58_with_checksum, changed),
+                                     codecs::error::checksum_mismatch));
     }
     // An empty payload is its checksum alone, of a zero state: four zero bytes, "1111".
     BOOST_TEST(codecs::encode(test::base58_with_checksum, std::vector<std::uint8_t>{}).value() ==
                "1111");
-    BOOST_TEST(failed_with(codecs::decode(test::base58_with_checksum, std::string_view{"2g"}),
-                           codecs::error::invalid_length));
-    BOOST_TEST(failed_with(codecs::decode(test::base58_with_checksum, std::string_view{"111"}),
-                           codecs::error::invalid_length));
+    BOOST_TEST(test::failed_with(codecs::decode(test::base58_with_checksum, std::string_view{"2g"}),
+                                 codecs::error::invalid_length));
+    BOOST_TEST(
+        test::failed_with(codecs::decode(test::base58_with_checksum, std::string_view{"111"}),
+                          codecs::error::invalid_length));
     // A character outside the alphabet wins over the length (B23).
-    BOOST_TEST(failed_with(codecs::decode(test::base58_with_checksum, std::string_view{"2l"}),
-                           codecs::error::invalid_character));
+    BOOST_TEST(test::failed_with(codecs::decode(test::base58_with_checksum, std::string_view{"2l"}),
+                                 codecs::error::invalid_character));
 }
 
 /**
@@ -181,13 +166,13 @@ void a_checksum_as_the_third_parameter() {
 */
 void the_bounds_with_a_checksum() {
     std::vector<std::uint8_t> const past(101, 0x01);
-    BOOST_TEST(failed_with(codecs::encode(test::base58_with_checksum, past),
-                           codecs::error::input_too_long));
-    BOOST_TEST(failed_with(codecs::decode(test::base58_with_checksum, std::string(144, '2')),
-                           codecs::error::input_too_long));
-    BOOST_TEST(failed_with(codecs::decode(test::base58_with_checksum, std::string(143, 'z')),
-                           codecs::error::input_too_long));
-    BOOST_TEST(failed_with(
+    BOOST_TEST(test::failed_with(codecs::encode(test::base58_with_checksum, past),
+                                 codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(codecs::decode(test::base58_with_checksum, std::string(144, '2')),
+                                 codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(codecs::decode(test::base58_with_checksum, std::string(143, 'z')),
+                                 codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(
         codecs::decode(test::base58_with_checksum, std::string(143, 'z'), tokens::secret),
         codecs::error::input_too_long));
     std::vector<std::uint8_t> const most(100, 0xff);
@@ -215,14 +200,18 @@ void a_secret_payload_with_a_checksum() {
     reset_guards();
     auto const encoded = codecs::encode(test::base58_with_checksum, key, tokens::secret);
     BOOST_TEST_EQ(test::timing_entries, 1U);
-    BOOST_TEST(encoded.has_value() && text_of(encoded.value()) == expected);
+    BOOST_TEST(encoded.has_value() && test::text_of(encoded.value()) == expected);
 
     reset_guards();
     auto const decoded = codecs::decode(test::base58_with_checksum, expected, tokens::secret);
     BOOST_TEST_EQ(test::timing_entries, 1U);
-    // The comparison's own guard, secure's, nests inside codecs'.
-    BOOST_TEST_GE(test::timing_all_entries, 2U);
-    BOOST_TEST(decoded.has_value() && std::ranges::equal(bytes_in(decoded.value()), payload));
+    // codecs' guard is the first entered; secure's comparison guard nests inside it, one for each
+    // of decoded_size and decode, each comparing the checksum: three guards in all.
+    BOOST_TEST_EQ(test::timing_all_entries, 3U);
+    BOOST_TEST(test::timing_first_entry != nullptr &&
+               std::string_view{test::timing_first_entry}.find("webcpp::codecs::decode(") !=
+                   std::string_view::npos);
+    BOOST_TEST(decoded.has_value() && std::ranges::equal(test::bytes_in(decoded.value()), payload));
 
     reset_guards();
     auto const typed = codecs::decode<secure::secret<32>>(test::base58_with_checksum, expected);
@@ -231,8 +220,9 @@ void a_secret_payload_with_a_checksum() {
 
     reset_guards();
     std::string const changed = changed_at(expected, 7);
-    BOOST_TEST(failed_with(codecs::decode(test::base58_with_checksum, changed, tokens::secret),
-                           codecs::error::checksum_mismatch));
+    BOOST_TEST(
+        test::failed_with(codecs::decode(test::base58_with_checksum, changed, tokens::secret),
+                          codecs::error::checksum_mismatch));
     BOOST_TEST_EQ(test::timing_entries, 1U);
 
     // A public operation holds no guard of codecs'.

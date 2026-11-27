@@ -23,6 +23,8 @@
 
 #include "support/base58_checksum.hpp"
 #include "support/bitcoin_base58_vectors.hpp"
+#include "support/samples.hpp"
+#include "support/steps.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/base58.hpp>
@@ -60,6 +62,10 @@ public:
     std::array<std::uint8_t, N> held_bytes{};
 };
 
+}  // namespace
+
+namespace webcpp::codecs::test {
+
 /** An alphabet of the test's own: Bitcoin's characters reversed. */
 struct reversed_alphabet {
     /** The characters, digit 0 first. */
@@ -67,7 +73,7 @@ struct reversed_alphabet {
         "zyxwvutsrqponmkjihgfedcbaZYXWVUTSRQPNMLKJHGFEDCBA987654321";
 };
 
-}  // namespace
+}  // namespace webcpp::codecs::test
 
 namespace webcpp::codecs {
 
@@ -92,7 +98,7 @@ using base58_codec = codecs::codec<formats::base58_bitcoin_t>;
 using base58_256_t = formats::basic_base58<256, formats::bitcoin_alphabet>;
 using base58_1024_t = formats::basic_base58<1024, formats::bitcoin_alphabet>;
 using base58_16384_t = formats::basic_base58<16384, formats::bitcoin_alphabet>;
-using reversed_t = formats::basic_base58<100, reversed_alphabet>;
+using reversed_t = formats::basic_base58<100, test::reversed_alphabet>;
 
 constexpr base58_256_t base58_256{};
 constexpr base58_1024_t base58_1024{};
@@ -116,7 +122,7 @@ static_assert(
 static_assert(std::is_same_v<formats::base58_bitcoin_t::alphabet_type, formats::bitcoin_alphabet>);
 static_assert(std::is_same_v<formats::base58_bitcoin_t::checksum_type, formats::no_checksum>);
 static_assert(formats::base58_alphabet<formats::bitcoin_alphabet>);
-static_assert(formats::base58_alphabet<reversed_alphabet>);
+static_assert(formats::base58_alphabet<test::reversed_alphabet>);
 static_assert(!formats::base58_alphabet<int>);
 static_assert(formats::base58_checksum<formats::no_checksum>);
 static_assert(!formats::base58_checksum<int>);
@@ -226,28 +232,10 @@ static_assert(noexcept(codecs::encoded_size(base58_16384_t{}, std::declval<secre
 static_assert(noexcept(codecs::encode(base58_16384_t{}, std::declval<secret_key<2>>(),
                                       std::span<char>{})));
 
-/** The text of a result that holds characters. */
-template <class Text>
-std::string_view text_of(Text const& held_text) {
-    return {held_text.data(), held_text.size()};
-}
-
-/** The bytes of a result that holds bytes. */
-template <class Bytes>
-std::span<std::uint8_t const> bytes_in(Bytes const& held_bytes) {
-    return {held_bytes.data(), held_bytes.size()};
-}
-
 /** Whether `decoded` holds `expected`. */
 template <class Result>
 bool decodes_to(Result const& decoded, std::span<std::uint8_t const> expected) {
-    return decoded.has_value() && std::ranges::equal(bytes_in(decoded.value()), expected);
-}
-
-/** Whether `actual` failed with `expected`. */
-template <class Result>
-bool failed_with(Result const& actual, codecs::error expected) {
-    return !actual.has_value() && actual.error() == expected;
+    return decoded.has_value() && std::ranges::equal(test::bytes_in(decoded.value()), expected);
 }
 
 /** `count` bytes of `value`. */
@@ -276,6 +264,9 @@ void expect_public_pair(Format const& format, test::bitcoin_base58_vector const&
     BOOST_TEST(decoded_count.has_value() && decoded_count.value() == vector.bytes.size());
     BOOST_TEST(std::ranges::equal(std::span{decoded}.first(vector.bytes.size()), vector.bytes));
     BOOST_TEST_EQ(decoded.back(), 0x5aU);
+    // The typed form: the bytes as the type of the program's choice.
+    auto const typed = codecs::decode<std::vector<std::uint8_t>>(format, vector.text);
+    BOOST_TEST(typed.has_value() && std::ranges::equal(typed.value(), vector.bytes));
     std::vector<std::uint8_t> appended{0x01};
     BOOST_TEST(codecs::decode(format, vector.text, tokens::append_to(appended)).has_value());
     BOOST_TEST_EQ(appended.size(), vector.bytes.size() + 1);
@@ -288,7 +279,7 @@ template <class Format, std::size_t N>
 void expect_secret_pair(Format const& format, secret_key<N> const& key,
                         test::bitcoin_base58_vector const& vector) {
     auto const encoded = codecs::encode(format, key, tokens::secret);
-    BOOST_TEST(encoded.has_value() && text_of(encoded.value()) == vector.text);
+    BOOST_TEST(encoded.has_value() && test::text_of(encoded.value()) == vector.text);
     BOOST_TEST_EQ(codecs::encoded_size(format, key), vector.text.size());
     auto const decoded = codecs::decode(format, vector.text, tokens::secret);
     BOOST_TEST(decodes_to(decoded, vector.bytes));
@@ -317,15 +308,16 @@ std::size_t check_pairs_of_length(std::vector<test::bitcoin_base58_vector> const
             expect_public_pair(formats::base58, vector);
             expect_secret_pair(formats::base58, key, vector);
         } else {
-            BOOST_TEST(failed_with(codecs::encode(formats::base58, vector.bytes),
-                                   codecs::error::input_too_long));
-            BOOST_TEST(failed_with(codecs::encode(formats::base58, key, tokens::secret),
-                                   codecs::error::input_too_long));
+            BOOST_TEST(test::failed_with(codecs::encode(formats::base58, vector.bytes),
+                                         codecs::error::input_too_long));
+            BOOST_TEST(test::failed_with(codecs::encode(formats::base58, key, tokens::secret),
+                                         codecs::error::input_too_long));
             BOOST_TEST_EQ(codecs::encoded_size(formats::base58, vector.bytes), size_maximum);
-            BOOST_TEST(failed_with(codecs::decode(formats::base58, vector.text),
-                                   codecs::error::input_too_long));
-            BOOST_TEST(failed_with(codecs::decode(formats::base58, vector.text, tokens::secret),
-                                   codecs::error::input_too_long));
+            BOOST_TEST(test::failed_with(codecs::decode(formats::base58, vector.text),
+                                         codecs::error::input_too_long));
+            BOOST_TEST(
+                test::failed_with(codecs::decode(formats::base58, vector.text, tokens::secret),
+                                  codecs::error::input_too_long));
         }
     }
     return checked;
@@ -408,7 +400,8 @@ void the_alphabets() {
                flickr.value() == translated(bitcoin.value(), formats::flickr_alphabet::characters));
     auto const reversed = codecs::encode(base58_reversed, input);
     BOOST_TEST(reversed.has_value() &&
-               reversed.value() == translated(bitcoin.value(), reversed_alphabet::characters));
+               reversed.value() ==
+                   translated(bitcoin.value(), test::reversed_alphabet::characters));
     BOOST_TEST(reversed.value().starts_with("zz"));
     BOOST_TEST(decodes_to(codecs::decode(formats::base58_ripple, ripple.value()), input));
     BOOST_TEST(decodes_to(codecs::decode(formats::base58_flickr, flickr.value()), input));
@@ -416,8 +409,9 @@ void the_alphabets() {
     // The secret conversions read each alphabet too.
     secret_key<17> key;
     std::ranges::copy(input, key.held_bytes.begin());
-    BOOST_TEST(text_of(codecs::encode(formats::base58_ripple, key).value()) == ripple.value());
-    BOOST_TEST(text_of(codecs::encode(base58_reversed, key).value()) == reversed.value());
+    BOOST_TEST(test::text_of(codecs::encode(formats::base58_ripple, key).value()) ==
+               ripple.value());
+    BOOST_TEST(test::text_of(codecs::encode(base58_reversed, key).value()) == reversed.value());
     BOOST_TEST(
         decodes_to(codecs::decode(base58_reversed, reversed.value(), tokens::secret), input));
     BOOST_TEST(
@@ -432,12 +426,12 @@ void the_alphabets_refusals() {
     std::vector<std::uint8_t> const input = alphabets_input();
     auto const bitcoin = codecs::encode(formats::base58_bitcoin, input);
     for (std::string_view const zero : {"0", "z0", "10"}) {
-        BOOST_TEST(
-            failed_with(codecs::decode(base58_reversed, zero), codecs::error::invalid_character));
-        BOOST_TEST(failed_with(codecs::decode(formats::base58_ripple, zero),
-                               codecs::error::invalid_character));
-        BOOST_TEST(failed_with(codecs::decode(base58_reversed, zero, tokens::secret),
-                               codecs::error::invalid_character));
+        BOOST_TEST(test::failed_with(codecs::decode(base58_reversed, zero),
+                                     codecs::error::invalid_character));
+        BOOST_TEST(test::failed_with(codecs::decode(formats::base58_ripple, zero),
+                                     codecs::error::invalid_character));
+        BOOST_TEST(test::failed_with(codecs::decode(base58_reversed, zero, tokens::secret),
+                                     codecs::error::invalid_character));
     }
     BOOST_TEST(!decodes_to(codecs::decode(formats::base58_ripple, bitcoin.value()), input));
 }
@@ -460,58 +454,60 @@ void the_refusals() {
              std::string_view{"2g\n"},
              std::string_view{"2\0g", 3},
          }) {
-        BOOST_TEST(
-            failed_with(codecs::decode(formats::base58, text), codecs::error::invalid_character));
-        BOOST_TEST(failed_with(codecs::decode(formats::base58, text, tokens::secret),
-                               codecs::error::invalid_character));
-        BOOST_TEST(failed_with(base58_codec::decoded_size(formats::base58, text),
-                               codecs::error::invalid_character));
+        BOOST_TEST(test::failed_with(codecs::decode(formats::base58, text),
+                                     codecs::error::invalid_character));
+        BOOST_TEST(test::failed_with(codecs::decode(formats::base58, text, tokens::secret),
+                                     codecs::error::invalid_character));
+        BOOST_TEST(test::failed_with(base58_codec::decoded_size(formats::base58, text),
+                                     codecs::error::invalid_character));
     }
     // A short buffer: nothing is written.
     std::vector<std::uint8_t> const input{0x00, 0x61, 0x62};
     std::array<char, 8> buffer{};
     buffer.fill('~');
-    BOOST_TEST(failed_with(codecs::encode(formats::base58, input, std::span{buffer}.first(3)),
-                           codecs::error::output_too_small));
-    BOOST_TEST(failed_with(base58_codec::encode(formats::base58, input, std::span{buffer}.first(3)),
-                           codecs::error::output_too_small));
+    BOOST_TEST(test::failed_with(codecs::encode(formats::base58, input, std::span{buffer}.first(3)),
+                                 codecs::error::output_too_small));
+    BOOST_TEST(
+        test::failed_with(base58_codec::encode(formats::base58, input, std::span{buffer}.first(3)),
+                          codecs::error::output_too_small));
     BOOST_TEST(std::ranges::all_of(buffer, [](char character) { return character == '~'; }));
     std::array<std::uint8_t, 4> bytes{};
     bytes.fill(0x5a);
-    BOOST_TEST(failed_with(
+    BOOST_TEST(test::failed_with(
         codecs::decode(formats::base58, std::string_view{"1a3gV"}, std::span{bytes}.first(3)),
         codecs::error::output_too_small));
-    BOOST_TEST(failed_with(
+    BOOST_TEST(test::failed_with(
         base58_codec::decode(formats::base58, std::string_view{"1a3gV"}, std::span{bytes}.first(3)),
         codecs::error::output_too_small));
-    BOOST_TEST(
-        failed_with(base58_codec::decode(detail::secret_tag{}, formats::base58,
-                                         std::string_view{"1a3gV"}, std::span{bytes}.first(3)),
-                    codecs::error::output_too_small));
+    BOOST_TEST(test::failed_with(
+        base58_codec::decode(detail::secret_tag{}, formats::base58, std::string_view{"1a3gV"},
+                             std::span{bytes}.first(3)),
+        codecs::error::output_too_small));
     BOOST_TEST(std::ranges::all_of(bytes, [](std::uint8_t byte) { return byte == 0x5a; }));
     // 137 characters whose payload would be 101 bytes, with a character outside the alphabet:
     // invalid_character, the lowest value.
     std::string with_fault(137, 'z');
     with_fault[70] = '0';
-    BOOST_TEST(
-        failed_with(codecs::decode(formats::base58, with_fault), codecs::error::invalid_character));
-    BOOST_TEST(failed_with(codecs::decode(formats::base58, with_fault, tokens::secret),
-                           codecs::error::invalid_character));
+    BOOST_TEST(test::failed_with(codecs::decode(formats::base58, with_fault),
+                                 codecs::error::invalid_character));
+    BOOST_TEST(test::failed_with(codecs::decode(formats::base58, with_fault, tokens::secret),
+                                 codecs::error::invalid_character));
     // A text past the bound is refused by its length before it is read: input_too_long, the only
     // fault reported.
     std::string past_bound(138, '2');
     past_bound[0] = '0';
-    BOOST_TEST(
-        failed_with(codecs::decode(formats::base58, past_bound), codecs::error::input_too_long));
-    BOOST_TEST(failed_with(base58_codec::decoded_size(formats::base58, past_bound),
-                           codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(codecs::decode(formats::base58, past_bound),
+                                 codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(base58_codec::decoded_size(formats::base58, past_bound),
+                                 codecs::error::input_too_long));
     // Every form gives the error, and a token is left as it was.
     std::vector<std::uint8_t> appended{0x5a};
-    BOOST_TEST(failed_with(codecs::decode(formats::base58, "2gO", tokens::append_to(appended)),
-                           codecs::error::invalid_character));
+    BOOST_TEST(
+        test::failed_with(codecs::decode(formats::base58, "2gO", tokens::append_to(appended)),
+                          codecs::error::invalid_character));
     BOOST_TEST(appended == std::vector<std::uint8_t>{0x5a});
-    BOOST_TEST(failed_with(codecs::decode<codecs::bytes<4>>(formats::base58, "zl"),
-                           codecs::error::invalid_character));
+    BOOST_TEST(test::failed_with(codecs::decode<codecs::bytes<4>>(formats::base58, "zl"),
+                                 codecs::error::invalid_character));
 }
 
 /**
@@ -529,10 +525,10 @@ void expect_text_verdict(std::string_view text, bool valid) {
     auto const secret_size =
         base58_codec::decoded_size(detail::secret_tag{}, formats::base58, text);
     if (!valid) {
-        BOOST_TEST(failed_with(written, codecs::error::invalid_character));
-        BOOST_TEST(failed_with(secret_written, codecs::error::invalid_character));
-        BOOST_TEST(failed_with(size, codecs::error::invalid_character));
-        BOOST_TEST(failed_with(secret_size, codecs::error::invalid_character));
+        BOOST_TEST(test::failed_with(written, codecs::error::invalid_character));
+        BOOST_TEST(test::failed_with(secret_written, codecs::error::invalid_character));
+        BOOST_TEST(test::failed_with(size, codecs::error::invalid_character));
+        BOOST_TEST(test::failed_with(secret_size, codecs::error::invalid_character));
         BOOST_TEST(std::ranges::all_of(decoded, [](std::uint8_t byte) { return byte == 0x5a; }));
         return;
     }
@@ -598,7 +594,7 @@ void the_default_bound() {
         decodes_to(codecs::decode(formats::base58, hundred_text.value(), tokens::secret), hundred));
     secret_key<100> hundred_key;
     std::ranges::copy(hundred, hundred_key.held_bytes.begin());
-    BOOST_TEST(text_of(codecs::encode(formats::base58, hundred_key).value()) ==
+    BOOST_TEST(test::text_of(codecs::encode(formats::base58, hundred_key).value()) ==
                hundred_text.value());
 
     // 100 `1`s decode to 100 zero bytes, and 100 zero bytes encode to them.
@@ -614,34 +610,35 @@ void the_default_bound() {
 */
 void past_the_default_bound() {
     std::vector<std::uint8_t> const past = repeated_bytes(101, 0xff);
-    BOOST_TEST(failed_with(codecs::encode(formats::base58, past), codecs::error::input_too_long));
+    BOOST_TEST(
+        test::failed_with(codecs::encode(formats::base58, past), codecs::error::input_too_long));
     BOOST_TEST_EQ(codecs::encoded_size(formats::base58, past), size_maximum);
     BOOST_TEST_EQ(base58_codec::encoded_size(formats::base58, past), size_maximum);
     BOOST_TEST_EQ(base58_codec::encoded_size(detail::secret_tag{}, formats::base58, past),
                   size_maximum);
     std::array<char, 200> buffer{};
-    BOOST_TEST(failed_with(codecs::encode(formats::base58, past, std::span{buffer}),
-                           codecs::error::input_too_long));
-    BOOST_TEST(failed_with(base58_codec::encode(formats::base58, past, std::span{buffer}),
-                           codecs::error::input_too_long));
-    BOOST_TEST(failed_with(codecs::encode(formats::base58, past, tokens::return_string),
-                           codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(codecs::encode(formats::base58, past, std::span{buffer}),
+                                 codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(base58_codec::encode(formats::base58, past, std::span{buffer}),
+                                 codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(codecs::encode(formats::base58, past, tokens::return_string),
+                                 codecs::error::input_too_long));
     secret_key<101> past_key;
     past_key.held_bytes.fill(0xff);
-    BOOST_TEST(failed_with(codecs::encode(formats::base58, past_key, tokens::secret),
-                           codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(codecs::encode(formats::base58, past_key, tokens::secret),
+                                 codecs::error::input_too_long));
     BOOST_TEST_EQ(codecs::encoded_size(formats::base58, past_key), size_maximum);
     std::array<std::uint8_t, 200> bytes{};
     for (std::string const& text :
          {std::string(138, '2'), std::string(137, '1'), std::string(137, 'z')}) {
-        BOOST_TEST(
-            failed_with(codecs::decode(formats::base58, text), codecs::error::input_too_long));
-        BOOST_TEST(failed_with(codecs::decode(formats::base58, text, std::span{bytes}),
-                               codecs::error::input_too_long));
-        BOOST_TEST(failed_with(codecs::decode(formats::base58, text, tokens::secret),
-                               codecs::error::input_too_long));
-        BOOST_TEST(failed_with(base58_codec::decoded_size(formats::base58, text),
-                               codecs::error::input_too_long));
+        BOOST_TEST(test::failed_with(codecs::decode(formats::base58, text),
+                                     codecs::error::input_too_long));
+        BOOST_TEST(test::failed_with(codecs::decode(formats::base58, text, std::span{bytes}),
+                                     codecs::error::input_too_long));
+        BOOST_TEST(test::failed_with(codecs::decode(formats::base58, text, tokens::secret),
+                                     codecs::error::input_too_long));
+        BOOST_TEST(test::failed_with(base58_codec::decoded_size(formats::base58, text),
+                                     codecs::error::input_too_long));
     }
 }
 
@@ -658,23 +655,25 @@ void a_larger_instance() {
     auto const past_text = codecs::encode(base58_1024, past);
     BOOST_TEST(past_text.has_value() && past_text.value().size() == 138);
     BOOST_TEST(decodes_to(codecs::decode(base58_1024, past_text.value()), past));
-    BOOST_TEST(text_of(codecs::encode(base58_1024, past_key, tokens::secret).value()).size() ==
-               138);
+    BOOST_TEST(
+        test::text_of(codecs::encode(base58_1024, past_key, tokens::secret).value()).size() == 138);
     std::vector<std::uint8_t> const most = repeated_bytes(1024, 0xff);
     auto const most_text = codecs::encode(base58_1024, most);
     BOOST_TEST(most_text.has_value() && most_text.value().size() == 1399);
     BOOST_TEST(decodes_to(codecs::decode(base58_1024, most_text.value()), most));
     BOOST_TEST(decodes_to(codecs::decode(base58_1024, most_text.value(), tokens::secret), most));
-    BOOST_TEST(text_of(codecs::encode(base58_1024, most, tokens::secret).value()) ==
+    BOOST_TEST(test::text_of(codecs::encode(base58_1024, most, tokens::secret).value()) ==
                most_text.value());
     std::vector<std::uint8_t> const too_many = repeated_bytes(1025, 0xff);
-    BOOST_TEST(failed_with(codecs::encode(base58_1024, too_many), codecs::error::input_too_long));
+    BOOST_TEST(
+        test::failed_with(codecs::encode(base58_1024, too_many), codecs::error::input_too_long));
     BOOST_TEST_EQ(codecs::encoded_size(base58_1024, too_many), size_maximum);
     for (std::string const& text :
          {std::string(1400, '2'), std::string(1399, '1'), std::string(1399, 'z')}) {
-        BOOST_TEST(failed_with(codecs::decode(base58_1024, text), codecs::error::input_too_long));
-        BOOST_TEST(failed_with(codecs::decode(base58_1024, text, tokens::secret),
-                               codecs::error::input_too_long));
+        BOOST_TEST(
+            test::failed_with(codecs::decode(base58_1024, text), codecs::error::input_too_long));
+        BOOST_TEST(test::failed_with(codecs::decode(base58_1024, text, tokens::secret),
+                                     codecs::error::input_too_long));
     }
 }
 
@@ -732,10 +731,10 @@ void the_secret_forms() {
         BOOST_TEST(written.has_value() &&
                    std::string_view(buffer.data(), written.value()) == address);
         auto const text = codecs::encode(formats::base58, key.value());
-        BOOST_TEST(text.has_value() && text_of(text.value()) == address);
+        BOOST_TEST(text.has_value() && test::text_of(text.value()) == address);
     }
-    BOOST_TEST(failed_with(codecs::decode<secure::secret<24>>(formats::base58, address),
-                           codecs::error::invalid_length));
+    BOOST_TEST(test::failed_with(codecs::decode<secure::secret<24>>(formats::base58, address),
+                                 codecs::error::invalid_length));
 }
 
 /**

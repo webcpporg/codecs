@@ -8,7 +8,7 @@
 // bytes of std::mt19937_64{20261126}'s outputs, the seed of chunkings.hpp, through no distribution,
 // so that every lane and every run sees the same; digest_bytes, 32 bytes in which every nibble
 // appears; bytes_of and characters_of, a text read as the span an encoder reads and as the span a
-// decoder reads.
+// decoder reads; text_of and bytes_in, the characters and the bytes a result holds, as views.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_SAMPLES_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_SAMPLES_HPP
@@ -55,6 +55,18 @@ inline std::span<char const> characters_of(std::string_view text) {
 inline std::span<std::uint8_t const> bytes_of(std::string_view characters) {
     // A char is read through an unsigned char, which may alias any object.
     return {reinterpret_cast<std::uint8_t const*>(characters.data()), characters.size()};
+}
+
+/** The text of a result that holds characters. */
+template <class Text>
+std::string_view text_of(Text const& held_text) {
+    return {held_text.data(), held_text.size()};
+}
+
+/** The bytes of a result that holds bytes. */
+template <class Bytes>
+std::span<std::uint8_t const> bytes_in(Bytes const& held_bytes) {
+    return {held_bytes.data(), held_bytes.size()};
 }
 
 }  // namespace webcpp::codecs::test
