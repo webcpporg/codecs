@@ -798,7 +798,8 @@ void a_secret_base64_streams_state_is_wiped() {
     BOOST_TEST_EQ(wipes_at_destruction(source, 3), 1U);
     BOOST_TEST(!secure::dit_is_set());
 
-    // The decoder: a group's bits, the masks and the padding seen, a byte each.
+    // The decoder: a group's bits, the masks and the padding seen, six bytes wiped as one, and
+    // its two held and two waiting bytes.
     std::optional<base64_secret_decoder> decoder_source;
     decoder_source.emplace(formats::base64);
     BOOST_TEST(guarded([&] {
@@ -810,7 +811,8 @@ void a_secret_base64_streams_state_is_wiped() {
     test::clear_wipes();
     std::optional<base64_secret_decoder> decoder_target;
     decoder_target.emplace(std::move(*decoder_source));
-    BOOST_TEST_EQ(wipes_in(*decoder_source, 1), 6U);
+    BOOST_TEST_EQ(wipes_in(*decoder_source, 6), 1U);
+    BOOST_TEST_EQ(wipes_in(*decoder_source, 2), 2U);
     std::vector<std::uint8_t> decoded(bytes.begin(), bytes.begin() + 4);
     BOOST_TEST(stream_guarded(*decoder_target, test::characters_of(text).subspan(6), 3, decoded));
     BOOST_TEST(std::ranges::equal(decoded, input));
@@ -820,9 +822,10 @@ void a_secret_base64_streams_state_is_wiped() {
     decoder_target->reset();
     test::clear_wipes();
     guarded([&] { decoder_target->reset(); });
-    BOOST_TEST_EQ(wipes_in(*decoder_target, 1), 6U);
-    BOOST_TEST_EQ(wipes_at_destruction(decoder_target, 1), 6U);
-    BOOST_TEST_EQ(wipes_at_destruction(decoder_source, 1), 6U);
+    BOOST_TEST_EQ(wipes_in(*decoder_target, 6), 1U);
+    BOOST_TEST_EQ(wipes_in(*decoder_target, 2), 2U);
+    BOOST_TEST_EQ(wipes_at_destruction(decoder_target, 6), 1U);
+    BOOST_TEST_EQ(wipes_at_destruction(decoder_source, 6), 1U);
 }
 
 /**

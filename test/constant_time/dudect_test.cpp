@@ -9,8 +9,13 @@
 // every character '0', class 1 random hex digits of either case) and hex's encode of a
 // secure::secret<32> against its bytes (class 0 zeros, class 1 random), and base64's decode of 64
 // characters into a secure::secret<48> against its text (class 0 every character 'A', class 1
-// random symbols), base64url's likewise with its alphabet, and base64's encode of a
-// secure::secret<48> against its bytes (class 0 zeros, class 1 random). Each case is measured once
+// random symbols), base64url's likewise with its alphabet, base64's encode of a
+// secure::secret<48> against its bytes (class 0 zeros, class 1 random), and base64's decode of an
+// invalid text of 64 characters, one-shot and through the secret stream, whose `=` lie where a
+// class puts them (class 0 in the last group alone, class 1 also at the third and fourth places of
+// the 15 groups before it, drawn at random), the verdict invalid_padding in both: only the input's
+// length, the output's length and the result's success are public, so that where the `=` of an
+// invalid text are is secret, and no time may depend on it. Each case is measured once
 // more as its A/A control (<case>_aa), both classes the class 0 input, prepared by the same
 // instructions. `--case <name>` measures one case alone. Each operation is secret, so that it holds
 // secure's timing guard, which sets DIT where the CPU has it, as a program's secret operation
@@ -31,6 +36,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -104,6 +110,27 @@ char base64_symbol_of(std::uint8_t drawn) {
         codecs::detail::base64_arithmetic::symbol_of<Url>(static_cast<std::uint8_t>(drawn & 63U)));
 }
 
+/**
+ * The invalid text of the padding layout cases from 64 drawn bytes, with no branch on a drawn
+ * byte: every character 'A' but, at the third and fourth places of the 15 groups before the last,
+ * a `=` where the drawn byte's low bit is set, and the last group "AA=A" (a symbol after a `=`).
+ * The bytes 0 give the class 0 text, whose `=` is the last group's alone. Every layout is
+ * invalid_padding: no character is bad and the length is a multiple of 4.
+ * @param draws The drawn bytes, one a character.
+ * @param text The text written.
+ */
+void padding_layout_of(std::array<std::uint8_t, 64> const& draws, std::array<char, 64>& text) {
+    constexpr std::size_t last_group = 60;
+    for (std::size_t index = 0; index < last_group; ++index) {
+        // A public place: the third and fourth of a group take a drawn `=`.
+        unsigned const place_mask = index % 4 >= 2 ? 1U : 0U;
+        unsigned const padding_mask = 0U - (draws[index] & place_mask);
+        text[index] =
+            static_cast<char>(unsigned{'A'} ^ (padding_mask & (unsigned{'A'} ^ unsigned{'='})));
+    }
+    std::ranges::copy(std::string_view{"AA=A"}, text.begin() + last_group);
+}
+
 }  // namespace
 
 // NOLINTNEXTLINE(misc-const-correctness): main's arguments have the type the standard gives them
@@ -120,6 +147,10 @@ int main(int argc, char** argv) {
                                                  "base64url_decode_aa",
                                                  "base64_encode",
                                                  "base64_encode_aa",
+                                                 "base64_padding_layout",
+                                                 "base64_padding_layout_aa",
+                                                 "base64_stream_padding_layout",
+                                                 "base64_stream_padding_layout_aa",
                                              });
     if (!selection) {
         return 2;
@@ -213,6 +244,44 @@ int main(int argc, char** argv) {
             character_sink = encoded ? encoded->data()[0] : '\0';
         },
         {{"key", long_key.bytes().data()}});
+
+    // base64 decode of an invalid text, one-shot: the `=` of the last group alone, against `=` at
+    // the third and fourth places of the groups before it too, the verdict invalid_padding.
+    std::array<std::uint8_t, 64> layout_draws{};
+    std::array<char, 64> layout_text{};
+    measure_with_control(
+        results, *selection, "base64_padding_layout",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_symbols, layout_draws);
+            padding_layout_of(layout_draws, layout_text);
+        },
+        [&] {
+            auto const key = codecs::decode<secure::secret<48>>(
+                formats::base64, std::string_view{layout_text.data(), layout_text.size()});
+            byte_sink = key ? key->bytes()[0] : static_cast<std::uint8_t>(key.error().value());
+        },
+        {{"text", layout_text.data()}});
+
+    // The same texts through the secret stream: sent whole, received into 48 bytes, flushed and
+    // received again, which reports the verdict.
+    std::array<std::uint8_t, 48> streamed{};
+    measure_with_control(
+        results, *selection, "base64_stream_padding_layout",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_symbols, layout_draws);
+            padding_layout_of(layout_draws, layout_text);
+        },
+        [&] {
+            auto decoder = codecs::decoder(formats::base64, codecs::secret_operation);
+            bool const sent = decoder.send(std::span<char const>{layout_text}).has_value();
+            bool const received = decoder.receive(std::span{streamed}).has_value();
+            auto const flushed = decoder.flush();
+            auto const verdict = decoder.receive(std::span{streamed});
+            byte_sink = static_cast<std::uint8_t>(
+                static_cast<unsigned>(sent) + static_cast<unsigned>(received) +
+                static_cast<unsigned>(flushed.has_value()) + static_cast<unsigned>(!verdict));
+        },
+        {{"text", layout_text.data()}});
 
     static_cast<void>(byte_sink);
     static_cast<void>(character_sink);

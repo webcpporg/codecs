@@ -329,40 +329,73 @@ void send_while_output_is_pending() {
     encoder.reset();
     BOOST_TEST(is_step(encoder.send({}), 0, codecs::flow::needs_input));
     // The first character of a group is absorbed into the decoder's state, which frees the input
-    // at once; the rest of the group is read by the receive.
+    // at once; the rest of the group is read by the receive. With the padding written, the bytes
+    // of a group's third and fourth places are held until the group is known not to be the last,
+    // which a `=` there would make it: the next character delivers them, or the flush.
     auto decoder = codecs::decoder(formats::base64);
     BOOST_TEST(is_step(decoder.send(test::characters_of("Z")), 1, codecs::flow::needs_input));
     BOOST_TEST(is_step(decoder.send(test::characters_of("m9v")), 3, codecs::flow::output_pending));
     std::array<std::uint8_t, 3> decoded{};
-    BOOST_TEST(is_step(decoder.receive(decoded), 3, codecs::flow::needs_input));
-    BOOST_TEST((decoded == std::array<std::uint8_t, 3>{'f', 'o', 'o'}));
-    // A span of one byte takes one byte at a time out of a group of three.
+    BOOST_TEST(is_step(decoder.receive(decoded), 1, codecs::flow::needs_input));
+    BOOST_TEST_EQ(decoded[0], 'f');
+    // A span of one byte takes one byte at a time: the next group's first character delivers the
+    // two held bytes, then its second character the group's first byte.
     BOOST_TEST(is_step(decoder.send(test::characters_of("Zm9v")), 4, codecs::flow::output_pending));
     std::array<std::uint8_t, 1> one_byte{};
     BOOST_TEST(is_step(decoder.receive(one_byte), 1, codecs::flow::output_pending));
-    BOOST_TEST_EQ(one_byte[0], 'f');
+    BOOST_TEST_EQ(one_byte[0], 'o');
     BOOST_TEST(is_step(decoder.receive(one_byte), 1, codecs::flow::output_pending));
     BOOST_TEST_EQ(one_byte[0], 'o');
     BOOST_TEST(is_step(decoder.receive(one_byte), 1, codecs::flow::needs_input));
+    BOOST_TEST_EQ(one_byte[0], 'f');
+    // The flush delivers the last group's held bytes, its `=` none.
+    auto const decoder_flushed = decoder.flush();
+    BOOST_TEST(decoder_flushed.has_value() &&
+               decoder_flushed.value() == codecs::flow::output_pending);
+    BOOST_TEST(is_step(decoder.receive(one_byte), 1, codecs::flow::output_pending));
     BOOST_TEST_EQ(one_byte[0], 'o');
+    BOOST_TEST(is_step(decoder.receive(one_byte), 1, codecs::flow::finished));
+    BOOST_TEST_EQ(one_byte[0], 'o');
+    // With the padding omitted, every byte is delivered as its character is read.
+    auto url_decoder = codecs::decoder(formats::base64url);
+    BOOST_TEST(
+        is_step(url_decoder.send(test::characters_of("Zm9v")), 4, codecs::flow::output_pending));
+    BOOST_TEST(is_step(url_decoder.receive(decoded), 3, codecs::flow::needs_input));
+    BOOST_TEST((decoded == std::array<std::uint8_t, 3>{'f', 'o', 'o'}));
 }
 
 /**
  A decoder given a span of exactly the room its bytes need reads the padding as well: the characters
- that deliver no byte are read with or without room, so that the stream reaches needs_input or
- finished and a caller with a fixed buffer never waits for room that no byte needs.
+ that deliver no byte are read with or without room, so that the stream reaches needs_input, and
+ finished after the flush and the receive of the last group's held bytes into the rest of the span,
+ and a caller with a fixed buffer never waits for room that no byte needs.
 */
 template <class Decoder>
 void expect_exact_room_reads_the_padding(Decoder decoder) {
-    for (std::string_view const text : {"Zg==", "Zm8=", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"}) {
+    /** A text and the bytes of its last group that wait for the flush: its third and fourth
+        places' but those of its `=`. */
+    struct exact_case {
+        std::string_view text;
+        std::size_t held;
+    };
+
+    for (auto const [text, held] :
+         {exact_case{"Zg==", 0}, exact_case{"Zm8=", 1}, exact_case{"Zm9vYg==", 0},
+          exact_case{"Zm9vYmE=", 1}, exact_case{"Zm9vYmFy", 2}}) {
         auto const bytes = codecs::decode(formats::base64, text).value();
         decoder.reset();
         std::vector<std::uint8_t> exact(bytes.size());
         BOOST_TEST(decoder.send(test::characters_of(text)).has_value());
-        BOOST_TEST(is_step(decoder.receive(exact), exact.size(), codecs::flow::needs_input));
-        BOOST_TEST(exact == bytes);
+        BOOST_TEST(is_step(decoder.receive(exact), exact.size() - held, codecs::flow::needs_input));
         auto const flushed = decoder.flush();
-        BOOST_TEST(flushed.has_value() && flushed.value() == codecs::flow::finished);
+        BOOST_TEST(flushed.has_value() &&
+                   flushed.value() ==
+                       (held == 0 ? codecs::flow::finished : codecs::flow::output_pending));
+        if (held != 0) {
+            BOOST_TEST(is_step(decoder.receive(std::span{exact}.last(held)), held,
+                               codecs::flow::finished));
+        }
+        BOOST_TEST(exact == bytes);
         // A span of nothing: what delivers no byte is read, and a byte with no room waits.
         decoder.reset();
         BOOST_TEST(decoder.send(test::characters_of(text)).has_value());
@@ -435,7 +468,8 @@ void after_an_error() {
 
     decoder.reset();
     BOOST_TEST(decoder.send(test::characters_of("Zm9")).has_value());
-    BOOST_TEST(is_step(decoder.receive(decoded), 2, codecs::flow::needs_input));
+    // The third place's byte is held: the group may be the last, and its third character a `=`.
+    BOOST_TEST(is_step(decoder.receive(decoded), 1, codecs::flow::needs_input));
     BOOST_TEST(failed_with(decoder.flush(), codecs::error::invalid_length));
     decoder.reset();
     BOOST_TEST(decoder.send(test::characters_of("Zh==")).has_value());
@@ -466,7 +500,9 @@ void the_call_that_fails_writes_nothing() {
         decoder.send(test::characters_of(std::string_view{text}.substr(0, 4000))).has_value());
     auto const drained = codecs::drain(decoder, sink);
     BOOST_TEST(drained.has_value() && drained.value() == codecs::flow::needs_input);
-    BOOST_TEST(std::ranges::equal(delivered, std::span{bytes}.first(3000)));
+    // The last group's third and fourth bytes are held until the group is known not to be the
+    // last, which the next character, never delivered here, would make it.
+    BOOST_TEST(std::ranges::equal(delivered, std::span{bytes}.first(2998)));
 
     std::string tail = text.substr(4000, 96);
     tail.back() = '*';
@@ -647,9 +683,10 @@ std::size_t wipes_at_destruction(std::optional<T>& held, std::size_t size) {
 
 /**
  A secret stream wipes its pending state (D21): the encoder's waiting bytes (3) and characters
- (4), and the decoder's six bytes of bits, masks and waiting byte, in the source after a move, at
- reset and at destruction; a public stream wipes nothing. The encoder is given 31 bytes, which
- leaves one byte pending, the spec's scenario "A secret stream's state is wiped".
+ (4), and the decoder's six bytes of bits and masks, its two held bytes and its two waiting bytes,
+ in the source after a move, at reset and at destruction; a public stream wipes nothing. The encoder
+ is given 31 bytes, which leaves one byte pending, the spec's scenario "A secret stream's state is
+ wiped".
 */
 void a_secret_streams_state_is_wiped() {
     std::vector<std::uint8_t> const bytes = test::random_bytes(31);
@@ -681,11 +718,14 @@ void a_secret_streams_state_is_wiped() {
     BOOST_TEST(is_step(decoder->receive(decoded), 4, codecs::flow::needs_input));
     test::clear_wipes();
     secret_stream_decoder moved_decoder{std::move(*decoder)};
-    BOOST_TEST_EQ(wipes_in(*decoder, 1), 6U);
+    BOOST_TEST_EQ(wipes_in(*decoder, 6), 1U);
+    BOOST_TEST_EQ(wipes_in(*decoder, 2), 2U);
     test::clear_wipes();
     moved_decoder.reset();
-    BOOST_TEST_EQ(wipes_in(moved_decoder, 1), 6U);
-    BOOST_TEST_EQ(wipes_at_destruction(decoder, 1), 6U);
+    BOOST_TEST_EQ(wipes_in(moved_decoder, 6), 1U);
+    BOOST_TEST_EQ(wipes_in(moved_decoder, 2), 2U);
+    BOOST_TEST_EQ(wipes_at_destruction(decoder, 6), 1U);
+    BOOST_TEST_EQ(test::wipes.count, 3U);
 
     // A public stream wipes nothing.
     test::clear_wipes();

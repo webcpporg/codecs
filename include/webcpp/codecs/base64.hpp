@@ -175,16 +175,19 @@ struct base64_codec {
     [[nodiscard]] static result<std::size_t> decoded_size(
         Format const& format_value, std::string_view text_characters) noexcept {
         base64_reader<Url> reader{base64_is_padded(format_value)};
-        std::size_t byte_count = 0;
         for (char const text_character : text_characters) {
-            if (reader.read(text_character).delivers) {
-                ++byte_count;
-            }
+            static_cast<void>(reader.read(text_character));
         }
-        if (auto const fault = reader.verdict()) {
-            return *fault;
+        // The count of `=` is public with the verdict alone, for a valid text: the result's length.
+        result<std::size_t> const padding_count = reader.verdict();
+        // The reader's bits and masks may be secret, and a one-shot form is not told whether its
+        // operation is: it wipes them always, six bytes.
+        reader.wipe();
+        if (!padding_count) {
+            return padding_count.error();
         }
-        return byte_count;
+        // Read unchecked: the error was returned above.
+        return base64_max_byte_size(text_characters.size()) - padding_count.unsafe_value();
     }
 
     /**
@@ -230,15 +233,23 @@ struct base64_codec {
         if (output_bytes.size() < byte_count) {
             return error::output_too_small;
         }
-        // Each byte is written after the character that completes it is read, and the bytes of a
-        // group lie before the characters of the next: the text may be the output's own storage.
+        // The character at column c of group g gives the byte at 3g + c - 1, which is a byte of the
+        // result when it is below the public count: every byte is written after the character that
+        // completes it is read, below that character, so that the text may be the output's own
+        // storage. Which characters are `=` decides nothing here.
         base64_reader<Url> reader{base64_is_padded(format_value)};
         std::size_t byte_index = 0;
         for (char const text_character : text_characters) {
-            if (auto const reading = reader.read(text_character); reading.delivers) {
-                output_bytes[byte_index++] = reading.byte;
+            bool const completes_a_byte = reader.column() != 0;
+            std::uint8_t const byte = reader.read(text_character);
+            if (completes_a_byte) {
+                if (byte_index < byte_count) {
+                    output_bytes[byte_index] = byte;
+                }
+                ++byte_index;
             }
         }
+        reader.wipe();
         return byte_count;
     }
 };
@@ -484,24 +495,31 @@ struct base64_stream_codec {
     };
 
     /**
-     The stream decoder: a byte as soon as its two characters are read, written straight into the
-     caller's span.
+     The stream decoder: the bytes of a group written straight into the caller's span as its
+     characters are read.
 
-     It holds the bits of a group not yet in a byte and the masks of what is wrong, and the one
-     byte of a character whose place the span had no room for, so that every character that
-     delivers nothing (a `=`) is read whether the span has room or not: a caller that gives a span
-     of exactly the room the bytes need reaches `flow::needs_input` or `flow::finished` with the
-     padding read. Every character's verdict is accumulated
-     in the masks, and reported after `flush` by the call that reads the end of the input, which
-     runs it over everything still borrowed before it writes, as the one-shot form reports it
-     (B44): @ref error::invalid_character, else @ref error::invalid_length, else
+     It holds the bits of a group not yet in a byte and the masks of what is wrong, and decides
+     which bytes it delivers from public facts alone, never from whether a character is a `=`. With
+     the padding omitted, the byte of every character but the first of a group is delivered at
+     once (any `=` is a fault, which the verdict reports). With the padding written, the first byte
+     of a group is delivered at once, and the bytes of its third and fourth places, which are `=`
+     in the last group of a short input, are held until the group is known not to be the last: the
+     next character delivers them; at the end, the count of `=` of the last group, made public
+     with the verdict once the input is valid (it is the result's length), says how many of them
+     are bytes. Bytes the span has no room for wait for the next `receive`, and every character
+     that delivers nothing is read whether the span has room or not: a caller that gives a span of
+     exactly the room the bytes need reaches `flow::needs_input` with the padding read, and
+     `flow::finished` after `flush` and the receive of the held bytes. Every character's verdict
+     is accumulated in the masks, and reported after `flush` by the call that reads the end of the
+     input, which runs it over everything still borrowed before it writes, as the one-shot form
+     reports it (B44): @ref error::invalid_character, else @ref error::invalid_length, else
      @ref error::invalid_padding. The bytes delivered before `flush` may come from characters that
      later fail that verdict (the error is reported after `flush` so that the time does not depend
      on where the text is invalid): a caller discards what was delivered when the stream reports an
-     error. For "Zm9v*A==", three bytes are delivered and `flush` then reports
-     @ref error::invalid_character. With `Options.secret` it is move-only and wipes the bits, the
-     masks and the waiting byte by `secure::erase_secret` on `reset`, on destruction and in the
-     moved-from decoder.
+     error. For "Zm9v*A==" received into a span of 3, the bytes of the first group are delivered
+     and the call after `flush` that reads the end reports @ref error::invalid_character. With
+     `Options.secret` it is move-only and wipes the bits, the masks and the held and waiting bytes
+     by `secure::erase_secret` on `reset`, on destruction and in the moved-from decoder.
 
      @tparam Options The stream's options.
     */
@@ -546,8 +564,12 @@ struct base64_stream_codec {
             : borrowed_(other.borrowed_),
               position_(other.position_),
               reader_(other.reader_),
-              waiting_byte_(other.waiting_byte_),
-              has_waiting_byte_(other.has_waiting_byte_),
+              held_(other.held_),
+              held_count_(other.held_count_),
+              waiting_(other.waiting_),
+              waiting_count_(other.waiting_count_),
+              waiting_position_(other.waiting_position_),
+              last_padding_(other.last_padding_),
               flushed_(other.flushed_),
               verdict_passed_(other.verdict_passed_),
               error_(other.error_) {
@@ -566,8 +588,12 @@ struct base64_stream_codec {
                 borrowed_ = other.borrowed_;
                 position_ = other.position_;
                 reader_ = other.reader_;
-                waiting_byte_ = other.waiting_byte_;
-                has_waiting_byte_ = other.has_waiting_byte_;
+                held_ = other.held_;
+                held_count_ = other.held_count_;
+                waiting_ = other.waiting_;
+                waiting_count_ = other.waiting_count_;
+                waiting_position_ = other.waiting_position_;
+                last_padding_ = other.last_padding_;
                 flushed_ = other.flushed_;
                 verdict_passed_ = other.verdict_passed_;
                 error_ = other.error_;
@@ -576,7 +602,7 @@ struct base64_stream_codec {
             return *this;
         }
 
-        /** Wipes the bits, the masks and the waiting byte of a secret stream. */
+        /** Wipes the bits, the masks and the held and waiting bytes of a secret stream. */
         ~decoder()
             requires wipes
         {
@@ -587,8 +613,9 @@ struct base64_stream_codec {
         ~decoder() = default;
 
         /**
-         Borrows all of `input` in `flow::needs_input`, and accepts nothing in another state; a
-         first character of a group is read at once, which frees a lone one.
+         Borrows all of `input` in `flow::needs_input`, and accepts nothing in another state; the
+         characters that deliver no byte at the front of it are read at once, which frees a lone
+         first character of a group.
 
          @param input The characters to decode.
          @return The characters accepted and the state after, or the error found after `flush`.
@@ -602,12 +629,16 @@ struct base64_stream_codec {
             }
             borrowed_ = input;
             position_ = 0;
-            read_first_character();
+            std::size_t none_written = 0;
+            while (position_ < borrowed_.size() && delivered_by_next() == 0) {
+                read_next({}, none_written);
+            }
             return step{.count = input.size(), .flow = state()};
         }
 
         /**
-         Writes a byte as each character that completes one is read, as `output` has room.
+         Writes the bytes each character delivers as it is read, as `output` has room, and after
+         `flush` the held bytes of the last group.
 
          After `flush`, the first call runs the verdict over what is still borrowed and returns its
          error, writing nothing.
@@ -623,26 +654,26 @@ struct base64_stream_codec {
                 return error_;
             }
             std::size_t written = 0;
-            if (has_waiting_byte_ && written < output.size()) {
-                output[written++] = waiting_byte_;
-                waiting_byte_ = 0;
-                has_waiting_byte_ = false;
-            }
-            // A character delivers at most one byte; one the span has no room for waits, and a
-            // character that delivers none is read with or without room.
-            while (!has_waiting_byte_ && position_ < borrowed_.size()) {
-                auto const reading = reader_.read(borrowed_[position_++]);
-                if (!reading.delivers) {
-                    continue;
+            // A character is read when no byte waits, so that the at most two it delivers have
+            // room to wait; one that delivers none is read with or without room in `output`.
+            for (;;) {
+                while (waiting_position_ < waiting_count_ && written < output.size()) {
+                    output[written++] = waiting_[waiting_position_++];
                 }
-                if (written < output.size()) {
-                    output[written++] = reading.byte;
+                if (waiting_position_ < waiting_count_) {
+                    break;
+                }
+                waiting_count_ = 0;
+                waiting_position_ = 0;
+                if (position_ < borrowed_.size()) {
+                    read_next(output, written);
+                } else if (flushed_ && held_count_ != 0) {
+                    end_input();
+                    release_held(output, written);
                 } else {
-                    waiting_byte_ = reading.byte;
-                    has_waiting_byte_ = true;
+                    break;
                 }
             }
-            read_first_character();
             if (position_ == borrowed_.size()) {
                 borrowed_ = {};
                 position_ = 0;
@@ -661,8 +692,11 @@ struct base64_stream_codec {
             }
             if (!flushed_) {
                 flushed_ = true;
-                if (position_ == borrowed_.size() && !pass_verdict()) {
-                    return error_;
+                if (position_ == borrowed_.size()) {
+                    if (!pass_verdict()) {
+                        return error_;
+                    }
+                    end_input();
                 }
             }
             return state();
@@ -670,43 +704,97 @@ struct base64_stream_codec {
 
         /**
          Back to `flow::needs_input`, nothing borrowed, the verdict and the error forgotten; the
-         bits and the masks of a secret stream wiped.
+         bits, the masks and the held and waiting bytes of a secret stream wiped.
         */
         void reset() noexcept {
             wipe_state();
             borrowed_ = {};
             position_ = 0;
             reader_.reset();
-            waiting_byte_ = 0;
-            has_waiting_byte_ = false;
+            held_ = {};
+            held_count_ = 0;
+            waiting_ = {};
+            waiting_count_ = 0;
+            waiting_position_ = 0;
+            last_padding_ = 0;
             flushed_ = false;
             verdict_passed_ = false;
             error_.clear();
         }
 
     private:
-        /** Wipes the bits, the masks and the waiting byte when the stream is secret. */
+        /** Wipes the bits, the masks and the held and waiting bytes when the stream is secret. */
         void wipe_state() noexcept {
             if constexpr (Options.secret) {
                 reader_.wipe();
-                secure::erase_secret(std::span<std::uint8_t, 1>{&waiting_byte_, 1});
+                secure::erase_secret(held_);
+                secure::erase_secret(waiting_);
             }
         }
 
         /**
-         Reads the next borrowed character when it is the first of a group, which delivers
-         nothing, so that a lone character leaves nothing borrowed.
+         How many bytes the next character delivers, from public facts alone: its column, the
+         padding option and how many bytes are held.
+
+         @return 0, 1 or 2.
         */
-        void read_first_character() noexcept {
-            if (position_ < borrowed_.size() && reader_.column() == 0) {
-                static_cast<void>(reader_.read(borrowed_[position_++]));
+        [[nodiscard]] std::size_t delivered_by_next() const noexcept {
+            unsigned const column = reader_.column();
+            if (!reader_.padded()) {
+                return column != 0 ? 1 : 0;
             }
+            if (column == 0) {
+                return held_count_;
+            }
+            return column == 1 ? 1 : 0;
+        }
+
+        /** Writes `byte` into `output` when it has room and no byte waits, else makes it wait. */
+        void deliver(std::uint8_t byte, std::span<std::uint8_t> output,
+                     std::size_t& written) noexcept {
+            if (waiting_count_ == 0 && written < output.size()) {
+                output[written++] = byte;
+            } else {
+                waiting_[waiting_count_++] = byte;
+            }
+        }
+
+        /** Delivers the held bytes: the third and fourth places of a group that is not the last. */
+        void release_held(std::span<std::uint8_t> output, std::size_t& written) noexcept {
+            for (std::size_t index = 0; index < held_count_; ++index) {
+                deliver(held_[index], output, written);
+            }
+            held_count_ = 0;
+        }
+
+        /** Reads the next borrowed character and delivers or holds the byte its place gives. */
+        void read_next(std::span<std::uint8_t> output, std::size_t& written) noexcept {
+            unsigned const column = reader_.column();
+            std::uint8_t const byte = reader_.read(borrowed_[position_++]);
+            if (column == 0) {
+                // A group follows the one whose bytes are held: they are bytes of the result.
+                release_held(output, written);
+            } else if (column == 1 || !reader_.padded()) {
+                deliver(byte, output, written);
+            } else {
+                held_[held_count_++] = byte;
+            }
+        }
+
+        /**
+         At the end of a valid input, nothing borrowed: of the held bytes of the last group, those
+         of its `=` are no bytes.
+        */
+        void end_input() noexcept {
+            held_count_ -= last_padding_;
+            last_padding_ = 0;
         }
 
         /**
          The verdict over the whole input, what is still borrowed included, as `decoded_size`
          gives it for the whole text: a copy of the reader reads the rest, so that the characters
-         are read again, and delivered, by the calls that follow.
+         are read again, and delivered, by the calls that follow. For a valid input, it keeps the
+         count of `=` of the last group, public with the verdict.
 
          @return Whether the input is valid; the error is set when it is not.
         */
@@ -715,14 +803,18 @@ struct base64_stream_codec {
             for (char const unread : borrowed_.subspan(position_)) {
                 static_cast<void>(scan.read(unread));
             }
-            if (auto const fault = scan.verdict()) {
-                error_ = *fault;
-            }
+            result<std::size_t> const padding_count = scan.verdict();
             if constexpr (Options.secret) {
                 scan.wipe();
             }
-            verdict_passed_ = !error_;
-            return verdict_passed_;
+            if (!padding_count) {
+                error_ = padding_count.error();
+                return false;
+            }
+            // Read unchecked: the error was returned above.
+            last_padding_ = padding_count.unsafe_value();
+            verdict_passed_ = true;
+            return true;
         }
 
         /** Whether a call reports an error, which stays until `reset`. */
@@ -730,10 +822,13 @@ struct base64_stream_codec {
 
         /** The state the next call sees. */
         [[nodiscard]] flow state() const noexcept {
-            if (has_waiting_byte_ || position_ < borrowed_.size()) {
+            if (waiting_position_ < waiting_count_ || position_ < borrowed_.size()) {
                 return flow::output_pending;
             }
-            return flushed_ ? flow::finished : flow::needs_input;
+            if (!flushed_) {
+                return flow::needs_input;
+            }
+            return held_count_ != 0 ? flow::output_pending : flow::finished;
         }
 
         /** The characters `send` accepted. */
@@ -742,10 +837,18 @@ struct base64_stream_codec {
         std::size_t position_ = 0;
         /** The bits of the group in progress, the masks and the padding seen. */
         base64_reader<Url> reader_;
-        /** The byte of a character read whose place the output had no room for. */
-        std::uint8_t waiting_byte_ = 0;
-        /** Whether `waiting_byte_` waits. */
-        bool has_waiting_byte_ = false;
+        /** With the padding written, the bytes of the third and fourth places of a group. */
+        std::array<std::uint8_t, 2> held_{};
+        /** How many of `held_` are held: 0, 1 or 2, by the column, public. */
+        std::size_t held_count_ = 0;
+        /** The bytes delivered that the output had no room for. */
+        std::array<std::uint8_t, 2> waiting_{};
+        /** How many bytes `waiting_` holds. */
+        std::size_t waiting_count_ = 0;
+        /** The next byte of `waiting_` to write. */
+        std::size_t waiting_position_ = 0;
+        /** The count of `=` of the last group, public once the verdict passed. */
+        std::size_t last_padding_ = 0;
         /** Whether `flush` ended the input. */
         bool flushed_ = false;
         /** Whether the verdict over the whole input passed. */

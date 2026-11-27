@@ -26,11 +26,9 @@
 #include <webcpp/secure/declassify.hpp>
 #include <webcpp/secure/erase_secret.hpp>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <optional>
 #include <span>
 
 namespace webcpp::codecs::detail::base64_arithmetic {
@@ -113,12 +111,13 @@ inline constexpr char base64_padding_character = '=';
 
  @tparam Url Whether the alphabet is the URL one.
  @param group_bytes One to three bytes, which may be secret; their count is public.
- @param symbols The four characters of a full group; the ones past the count are left as they were.
+ @param symbols Room for `group_bytes.size() + 1` characters at least; the ones past them are left
+ as they were.
  @return The symbols written: 2, 3 or 4.
 */
 template <bool Url>
 constexpr std::size_t base64_group_symbols(std::span<std::uint8_t const> group_bytes,
-                                           std::span<char, 4> symbols) noexcept {
+                                           std::span<char> symbols) noexcept {
     unsigned const first_byte = group_bytes[0];
     unsigned const second_byte = group_bytes.size() > 1 ? unsigned{group_bytes[1]} : 0U;
     unsigned const third_byte = group_bytes.size() > 2 ? unsigned{group_bytes[2]} : 0U;
@@ -144,12 +143,12 @@ constexpr std::size_t base64_group_symbols(std::span<std::uint8_t const> group_b
  @tparam Url Whether the alphabet is the URL one.
  @param group_bytes One or two bytes, which may be secret.
  @param padded Whether the padding is written, which is public.
- @param characters The four characters of a full group.
+ @param characters Room for the characters of the group: 4 when padded, else 2 or 3.
  @return The characters of the group: 4 when padded, else 2 or 3.
 */
 template <bool Url>
 constexpr std::size_t base64_last_group(std::span<std::uint8_t const> group_bytes, bool padded,
-                                        std::span<char, 4> characters) noexcept {
+                                        std::span<char> characters) noexcept {
     std::size_t const symbol_count = base64_group_symbols<Url>(group_bytes, characters);
     if (!padded) {
         return symbol_count;
@@ -179,13 +178,11 @@ constexpr void base64_encode_bytes(std::span<std::uint8_t const> input_bytes,
             input_bytes.subspan(byte_index, 3),
             output_characters.subspan(character_index).template first<4>()));
     }
-    if (std::size_t const rest = input_bytes.size() - byte_index; rest != 0) {
-        std::array<char, 4> last{};
-        std::size_t const last_count =
-            base64_last_group<Url>(input_bytes.subspan(byte_index), padded, last);
-        for (std::size_t index = 0; index < last_count; ++index) {
-            output_characters[character_index + index] = last[index];
-        }
+    // The last group straight into the output, which has exactly its room: no secret symbol is
+    // left in a temporary.
+    if (byte_index != input_bytes.size()) {
+        static_cast<void>(base64_last_group<Url>(input_bytes.subspan(byte_index), padded,
+                                                 output_characters.subspan(character_index)));
     }
 }
 
@@ -238,39 +235,41 @@ constexpr void base64_encode_bytes(std::span<std::uint8_t const> input_bytes,
  The decoder's state machine, one character at a time, for the alphabet of `Url` and the format's
  padding, written or omitted.
 
- Each character is read by masks alone. A byte is delivered as soon as its two characters are in:
- the second of a group gives the first byte, the third the second and the fourth the third, so that
- a stream never holds more than the bits of a group. A character that is no symbol and no `=`
- accumulates into a mask of invalid characters; a `=` that is not where the padding is, a character
- after the padding, and non-zero bits at the end of the last group accumulate into a mask of
- padding faults. Neither is branched on before @ref verdict, which gives the fault of the lowest
- value of @ref error over the whole text (B23): @ref error::invalid_character, then
- @ref error::invalid_length, then @ref error::invalid_padding. Whether a character delivers a
- byte is the one thing a character decides in the open: the count of the bytes is the result's
- length, which is public, and it passes through `secure::declassify`. The column of a character in
- its group is public, being its place in a text of a public length.
+ Each character is read by masks alone, and the reader decides nothing in the open about a
+ character: it gives the byte the character's place completes (the second place of a group the
+ first byte, the third the second, the fourth the third) whatever the character is, so that a
+ stream never holds more than the bits of a group. Which of those bytes are the result's is the
+ caller's to know from public facts alone: the place, which is public, being a character's position
+ in a text of a public length, and, for a padded text, the count of `=` of the last group, which
+ @ref verdict gives once the text is valid, as the result's length makes it public. A character
+ that is no symbol and no `=` accumulates into a mask of invalid characters; a `=` that is not where
+ the padding is, a character after the padding, and non-zero bits at the end of the last group
+ accumulate into a mask of padding faults. Neither is branched on before @ref verdict, which gives
+ the fault of the lowest value of @ref error over the whole text (B23): @ref
+ error::invalid_character, then @ref error::invalid_length, then @ref error::invalid_padding.
+ Nothing else passes through `secure::declassify`: for an invalid text, where its `=` are stays
+ secret.
 
- The state is what a stream decoder holds, and is wiped by a secret one.
+ The state is what a stream decoder holds, and is wiped by a secret one and by the one-shot form.
 
  @tparam Url Whether the alphabet is the URL one.
 */
 template <bool Url>
 class base64_reader {
 public:
-    /** What a character delivered. */
-    struct reading {
-        /** Whether the character completes a byte. */
-        bool delivers;
-        /** The byte, when it does. */
-        std::uint8_t byte;
-    };
-
     /**
      A reader at the start of a text.
 
      @param padded Whether the format writes its padding, which decides what a `=` is.
     */
     explicit constexpr base64_reader(bool padded) noexcept : padded_(padded) {}
+
+    /**
+     Whether the format writes its padding, which is public.
+
+     @return Whether a `=` completes the last group.
+    */
+    [[nodiscard]] constexpr bool padded() const noexcept { return padded_; }
 
     /**
      The column of the next character in its group of four: 0 to 3, which is public.
@@ -280,12 +279,13 @@ public:
     [[nodiscard]] constexpr unsigned column() const noexcept { return column_; }
 
     /**
-     Reads a character: accumulates its faults and delivers a byte when it completes one.
+     Reads a character: accumulates its faults, by masks, and gives the byte its place completes.
 
      @param character The character, which may be secret.
-     @return The byte it completes, if any.
+     @return At columns 1, 2 and 3, the group's first, second and third byte, which is no byte of
+     the result when the character is a `=` or the text is invalid; 0 at column 0.
     */
-    [[nodiscard]] reading read(char character) noexcept {
+    [[nodiscard]] std::uint8_t read(char character) noexcept {
         auto const code = static_cast<std::uint8_t>(character);
         std::uint8_t symbol_error = 0;
         unsigned const value = base64_arithmetic::six_bits_of<Url>(code, symbol_error);
@@ -293,19 +293,19 @@ public:
             secure::constant_time::is_equal_mask(unsigned{code}, unsigned{'='});
         unsigned const not_a_symbol = unsigned{symbol_error} & ~padding_mask;
         // Every character after a group that ended in padding is a fault.
-        auto padding_fault = static_cast<unsigned>(pad_seen_);
+        auto padding_fault = static_cast<unsigned>(state_.pad_seen);
         if (!padded_) {
             padding_fault |= padding_mask;
         }
-        reading outcome{.delivers = false, .byte = 0};
+        std::uint8_t byte = 0;
         switch (column_) {
-            case 0: outcome = read_first(value, padding_mask, padding_fault); break;
-            case 1: outcome = read_second(value, padding_mask, padding_fault); break;
-            case 2: outcome = read_third(value, padding_mask, padding_fault); break;
-            default: outcome = read_fourth(value, padding_mask, padding_fault); break;
+            case 0: read_first(value, padding_mask, padding_fault); break;
+            case 1: byte = read_second(value, padding_mask, padding_fault); break;
+            case 2: byte = read_third(value, padding_mask, padding_fault); break;
+            default: byte = read_fourth(value, padding_mask, padding_fault); break;
         }
-        character_fault_ = static_cast<std::uint8_t>(character_fault_ | not_a_symbol);
-        return outcome;
+        state_.character_fault = static_cast<std::uint8_t>(state_.character_fault | not_a_symbol);
+        return byte;
     }
 
     /**
@@ -313,18 +313,22 @@ public:
      when a character was no symbol and no `=`, else @ref error::invalid_length for a length no
      encoding has (not a multiple of 4 with the padding written, 4k + 1 without it), else
      @ref error::invalid_padding for a `=` out of its place, a `=` against the option, a
-     character after the padding or non-zero bits at the end.
+     character after the padding or non-zero bits at the end; for a valid text, the count of `=`
+     of its last group.
 
      The faults pass through `secure::declassify` as one value before the one branch: the result's
-     success is public, the place of a bad character is not.
+     success is public, the place of a bad character is not. Then, for a valid text alone, the
+     count of `=` passes through it: the result's length, which is public.
 
-     @return The fault, or `std::nullopt` for a valid text.
+     @return The count of `=` of the last group, 0 to 2 (always 0 with the padding omitted), or the
+     fault.
     */
-    [[nodiscard]] std::optional<error> verdict() const noexcept {
+    [[nodiscard]] result<std::size_t> verdict() const noexcept {
         // The bits left at the end of a last short group must be zero.
-        unsigned const trailing_bits = ~secure::constant_time::is_zero_mask(unsigned{leftover_});
-        unsigned const padding_fault = unsigned{padding_fault_} | trailing_bits;
-        auto const character_fault = static_cast<unsigned>(character_fault_);
+        unsigned const trailing_bits =
+            ~secure::constant_time::is_zero_mask(unsigned{state_.leftover});
+        unsigned const padding_fault = unsigned{state_.padding_fault} | trailing_bits;
+        auto const character_fault = static_cast<unsigned>(state_.character_fault);
         // Bit 0: a bad character. Bit 1: a padding fault, when no character is bad.
         auto faults = static_cast<std::uint8_t>((character_fault & 1U) |
                                                 (~character_fault & padding_fault & 2U));
@@ -338,109 +342,106 @@ public:
         if ((faults & 2U) != 0) {
             return error::invalid_padding;
         }
-        return std::nullopt;
+        std::uint8_t padding_count = state_.last_padding;
+        secure::declassify(padding_count);
+        return std::size_t{padding_count};
     }
 
-    /** Wipes the state a secret stream holds: the bits, the masks and the padding seen. */
-    void wipe() noexcept {
-        secure::erase_secret(std::span<std::uint8_t, 1>{&leftover_, 1});
-        secure::erase_secret(std::span<std::uint8_t, 1>{&character_fault_, 1});
-        secure::erase_secret(std::span<std::uint8_t, 1>{&padding_fault_, 1});
-        secure::erase_secret(std::span<std::uint8_t, 1>{&pad_seen_, 1});
-        secure::erase_secret(std::span<std::uint8_t, 1>{&padding_at_third_, 1});
-    }
+    /** Wipes the state that may be secret: the bits, the masks and the padding seen. */
+    void wipe() noexcept { secure::erase_secret(std::span<secret_state, 1>{&state_, 1}); }
 
     /** Back to the start of a text; the format's padding stays. */
     constexpr void reset() noexcept {
         column_ = 0;
-        leftover_ = 0;
-        character_fault_ = 0;
-        padding_fault_ = 0;
-        pad_seen_ = 0;
-        padding_at_third_ = 0;
+        state_ = secret_state{};
     }
 
 private:
-    /** Whether a mask, all ones or zero, is set, passed to `secure::declassify` first. */
-    [[nodiscard]] static bool is_set_in_the_open(unsigned mask) noexcept {
-        auto flag = static_cast<std::uint8_t>(mask & 1U);
-        secure::declassify(flag);
-        return flag != 0;
-    }
+    /** What the reader holds that may be secret, wiped as one. */
+    struct secret_state {
+        /** The bits of the group not yet in a byte: six after the first character, then four, two.
+         */
+        std::uint8_t leftover = 0;
+        /** All ones once a character was no symbol and no `=`. */
+        std::uint8_t character_fault = 0;
+        /** All ones once a padding fault was found. */
+        std::uint8_t padding_fault = 0;
+        /** All ones once a group ended in padding: nothing may follow. */
+        std::uint8_t pad_seen = 0;
+        /** All ones when the third character of this group was a `=`. */
+        std::uint8_t padding_at_third = 0;
+        /** The count of `=` at the third and fourth places of the last whole group, 0 to 2. */
+        std::uint8_t last_padding = 0;
+    };
 
     /** Accumulates a mask of padding faults. */
     void add_padding_fault(unsigned padding_fault) noexcept {
-        padding_fault_ = static_cast<std::uint8_t>(padding_fault_ | padding_fault);
+        state_.padding_fault = static_cast<std::uint8_t>(state_.padding_fault | padding_fault);
     }
 
     /** The first character of a group: six bits, no byte; a `=` here is a fault. */
-    reading read_first(unsigned value, unsigned padding_mask, unsigned padding_fault) noexcept {
+    void read_first(unsigned value, unsigned padding_mask, unsigned padding_fault) noexcept {
         add_padding_fault(padding_fault | padding_mask);
-        leftover_ = static_cast<std::uint8_t>(value);
+        state_.leftover = static_cast<std::uint8_t>(value);
+        // A group follows the last whole one: its padding, a fault if any, is no longer the end's.
+        state_.last_padding = 0;
         column_ = 1;
-        return reading{.delivers = false, .byte = 0};
     }
 
     /** The second: the group's first byte, four bits left; a `=` here is a fault. */
-    reading read_second(unsigned value, unsigned padding_mask, unsigned padding_fault) noexcept {
+    std::uint8_t read_second(unsigned value, unsigned padding_mask,
+                             unsigned padding_fault) noexcept {
         add_padding_fault(padding_fault | padding_mask);
-        unsigned const bits = (unsigned{leftover_} << 6U) | value;
-        leftover_ = static_cast<std::uint8_t>(bits & 15U);
+        unsigned const bits = (unsigned{state_.leftover} << 6U) | value;
+        state_.leftover = static_cast<std::uint8_t>(bits & 15U);
         column_ = 2;
-        return reading{.delivers = true, .byte = static_cast<std::uint8_t>(bits >> 4U)};
+        return static_cast<std::uint8_t>(bits >> 4U);
     }
 
     /**
      The third: the second byte, two bits left; or a `=`, which ends the group, whose four bits
      left must be zero.
     */
-    reading read_third(unsigned value, unsigned padding_mask, unsigned padding_fault) noexcept {
-        unsigned const four_bits_left = ~secure::constant_time::is_zero_mask(unsigned{leftover_});
+    std::uint8_t read_third(unsigned value, unsigned padding_mask,
+                            unsigned padding_fault) noexcept {
+        unsigned const four_bits_left =
+            ~secure::constant_time::is_zero_mask(unsigned{state_.leftover});
         add_padding_fault(padding_fault | (padding_mask & four_bits_left));
-        padding_at_third_ = static_cast<std::uint8_t>(padding_mask);
-        unsigned const bits = (unsigned{leftover_} << 6U) | value;
+        state_.padding_at_third = static_cast<std::uint8_t>(padding_mask);
+        unsigned const bits = (unsigned{state_.leftover} << 6U) | value;
         // A padding character leaves the bits as they were: they were checked above.
-        leftover_ = static_cast<std::uint8_t>(
-            secure::constant_time::select(padding_mask, unsigned{leftover_}, bits & 3U));
+        state_.leftover = static_cast<std::uint8_t>(
+            secure::constant_time::select(padding_mask, unsigned{state_.leftover}, bits & 3U));
         column_ = 3;
-        return reading{
-            .delivers = !is_set_in_the_open(padding_mask),
-            .byte = static_cast<std::uint8_t>(bits >> 2U),
-        };
+        return static_cast<std::uint8_t>(bits >> 2U);
     }
 
     /**
      The fourth: the third byte; or a `=`, which ends the group: after a symbol its two bits left
      must be zero, after a `=` there is nothing left. A symbol after a `=` is a fault.
     */
-    reading read_fourth(unsigned value, unsigned padding_mask, unsigned padding_fault) noexcept {
-        auto const padded_third = static_cast<unsigned>(padding_at_third_);
-        unsigned const two_bits_left = ~secure::constant_time::is_zero_mask(unsigned{leftover_});
+    std::uint8_t read_fourth(unsigned value, unsigned padding_mask,
+                             unsigned padding_fault) noexcept {
+        auto const padded_third = static_cast<unsigned>(state_.padding_at_third);
+        unsigned const two_bits_left =
+            ~secure::constant_time::is_zero_mask(unsigned{state_.leftover});
         add_padding_fault(padding_fault | (padding_mask & ~padded_third & two_bits_left) |
                           (padded_third & ~padding_mask));
-        unsigned const bits = (unsigned{leftover_} << 6U) | value;
-        bool const delivers = !is_set_in_the_open(padding_mask | padded_third);
-        pad_seen_ = static_cast<std::uint8_t>(pad_seen_ | padding_mask | padded_third);
-        padding_at_third_ = 0;
-        leftover_ = 0;
+        unsigned const bits = (unsigned{state_.leftover} << 6U) | value;
+        state_.pad_seen = static_cast<std::uint8_t>(state_.pad_seen | padding_mask | padded_third);
+        state_.last_padding = static_cast<std::uint8_t>((padded_third & 1U) + (padding_mask & 1U));
+        state_.padding_at_third = 0;
+        state_.leftover = 0;
         column_ = 0;
-        return reading{.delivers = delivers, .byte = static_cast<std::uint8_t>(bits)};
+        return static_cast<std::uint8_t>(bits);
     }
 
     /** Whether the format writes its padding. */
     bool padded_;
     /** The column of the next character in its group: 0 to 3, public. */
     unsigned column_ = 0;
-    /** The bits of the group not yet in a byte: six after the first character, then four, two. */
-    std::uint8_t leftover_ = 0;
-    /** All ones once a character was no symbol and no `=`. */
-    std::uint8_t character_fault_ = 0;
-    /** All ones once a padding fault was found. */
-    std::uint8_t padding_fault_ = 0;
-    /** All ones once a group ended in padding: nothing may follow. */
-    std::uint8_t pad_seen_ = 0;
-    /** All ones when the third character of this group was a `=`. */
-    std::uint8_t padding_at_third_ = 0;
+    /** The bits, the masks and the padding seen. */
+    secret_state state_{};
 };
 
 }  // namespace webcpp::codecs::detail
