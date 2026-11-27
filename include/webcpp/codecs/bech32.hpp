@@ -497,9 +497,11 @@ struct codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
     */
     [[nodiscard]] static constexpr detail::bech32_expectation expectation(
         format_type const& format_value) noexcept {
-        return detail::bech32_expectation{.part = format_value.human_readable_part(),
-                                          .final_constant = detail::bech32_final_constant(Variant),
-                                          .words = words};
+        return detail::bech32_expectation{
+            .part = format_value.human_readable_part(),
+            .final_constant = detail::bech32_final_constant(Variant),
+            .words = words,
+        };
     }
 };
 
@@ -544,7 +546,7 @@ struct value_codec<formats::basic_bech32<Variant, MaximumLength, Data>,
         detail::bech32_layout const& found = layout.unsafe_value();
         parts_type parts{};
         detail::bech32_write_part(
-            text_characters.substr(0, found.separator),
+            detail::bech32_part_of(text_characters, found.separator),
             detail::fixed_access::writable(parts.human_readable_part).first(found.separator));
         detail::fixed_access::resize(parts.human_readable_part, found.separator);
         detail::bech32_write_data(text_characters, found, format_codec::words,
@@ -1185,9 +1187,12 @@ struct stream_codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
                 return false;
             }
             std::string_view const text{hold_.data(), received_};
-            result<detail::bech32_layout> const layout = detail::bech32_check(
-                text, detail::bech32_expectation{
-                          .part = part_.view(), .final_constant = final_constant, .words = words});
+            detail::bech32_expectation const expected{
+                .part = part_.view(),
+                .final_constant = final_constant,
+                .words = words,
+            };
+            result<detail::bech32_layout> const layout = detail::bech32_check(text, expected);
             if (!layout) {
                 error_ = layout.error();
                 return false;
@@ -1195,7 +1200,8 @@ struct stream_codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
             // Read unchecked: the error was returned above.
             layout_ = layout.unsafe_value();
             std::span<char> const part_storage = std::span{hold_}.first(layout_.separator);
-            detail::bech32_write_part(text.substr(0, layout_.separator), part_storage);
+            detail::bech32_write_part(detail::bech32_part_of(text, layout_.separator),
+                                      part_storage);
             // The elements are written over the characters, through an unsigned char, which may
             // alias them; each after the characters it comes from are read.
             std::span<char> const data_characters_held =

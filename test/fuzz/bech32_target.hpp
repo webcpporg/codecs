@@ -53,10 +53,10 @@ struct bech32_encoding {
      @param text The text, which decoded.
      @return The format with that part.
     */
-    [[nodiscard]] Format reencoding(std::string_view text) const noexcept {
+    [[nodiscard]] Format reencoding(std::string_view text) const {
         auto const parts = codecs::decode<typename Format::parts_type>(format, text);
         fuzz_detail::expect(parts.has_value(), "a text that decodes has no parts");
-        return format(parts->human_readable_part.view());
+        return format(parts.value().human_readable_part.view());
     }
 
     /**

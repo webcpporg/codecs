@@ -240,16 +240,10 @@ void expect_refusal(Format const& format, std::string_view text, codecs::error e
     }
 }
 
-/**
- Checks that `format` decodes `text` in every form to the reference's data and part, and that the
- data encode back, under the part read, to the text in small letters.
-*/
+/** Checks that `format` decodes `text` to `reference`'s data in the buffer and default forms. */
 template <class Format>
-void expect_decodes_back(Format const& format, std::string_view text) {
-    auto const reference =
-        test::reference_bech32_decode(text, format.human_readable_part(), is_bech32m<Format>,
-                                      is_words<Format>, Format::maximum_length);
-    BOOST_TEST(!reference.fault.has_value());
+void expect_buffer_decodes(Format const& format, std::string_view text,
+                           test::bech32_reference_reading const& reference) {
     auto const defaulted = codecs::decode(format, text);
     BOOST_TEST(defaulted.has_value() && defaulted.value() == reference.data);
     auto const size = codecs::codec<Format>::decoded_size(format, text);
@@ -267,6 +261,19 @@ void expect_decodes_back(Format const& format, std::string_view text) {
         BOOST_TEST(!short_buffer.has_value() &&
                    short_buffer.error() == codecs::error::output_too_small);
     }
+}
+
+/**
+ Checks that `format` decodes `text` in every form to the reference's data and part, and that the
+ data encode back, under the part read, to the text in small letters.
+*/
+template <class Format>
+void expect_decodes_back(Format const& format, std::string_view text) {
+    auto const reference =
+        test::reference_bech32_decode(text, format.human_readable_part(), is_bech32m<Format>,
+                                      is_words<Format>, Format::maximum_length);
+    BOOST_TEST(!reference.fault.has_value());
+    expect_buffer_decodes(format, text, reference);
     std::vector<std::uint8_t> appended{0x5a};
     BOOST_TEST(codecs::decode(format, text, tokens::append_to(appended)).has_value());
     BOOST_TEST_EQ(appended.size(), reference.data.size() + 1);
@@ -693,10 +700,10 @@ void a_configuration_fault_wins() {
     BOOST_TEST_EQ(codecs::encoded_size(formats::bech32, bytes), 0U);
     BOOST_TEST_EQ(codecs::encoded_size(overflowed, bytes), 0U);
     // A text past the maximum through a buffer: input_too_long, nothing written.
-    std::array<std::uint8_t, 60> long_input{};
+    std::array<std::uint8_t, 60> const long_input{};
     BOOST_TEST(codecs::encode(formats::bech32("bc"), long_input).error() ==
                codecs::error::input_too_long);
-    std::array<std::uint8_t, 51> fits_short_part{};
+    std::array<std::uint8_t, 51> const fits_short_part{};
     BOOST_TEST(codecs::encode(formats::bech32("a"), fits_short_part).has_value());
     // 51 bytes are 82 characters: 90 with "a", 91 with "ab"; the fixed default result of 90 is
     // not too small, the text too long.
@@ -741,7 +748,7 @@ void expect_the_reference_reading_everywhere(std::string_view text) {
  Review Focus 1: each of the 256 byte values as a character, `char` signed, at every place of a
  text: in its human-readable part (where a `1` moves the separator), at the separator, in its data
  and in its checksum, and appended; the verdict and the data equal the plain reference's in each
- variant and mode. NUL, 0x80 to 0xff, the characters one past each range (`/`, `:`, `@`, `[`,
+ variant and mode. NUL, 0x80 to 0xff, the characters one past each range (`/`, `:`, `\@`, `[`,
  the backquote, `{`) and the excluded `1`, `b`, `i` and `o` are among them.
 */
 void every_byte_value_as_a_character() {
@@ -807,7 +814,9 @@ void texts_near_the_valid_ones() {
                 case 0: text[at] = static_cast<char>(generator()); break;
                 case 1: text[at] = test::bech32_characters[generator() % 32]; break;
                 case 2: text[at] = '1'; break;
-                default: text[at] = static_cast<char>(text[at] ^ 0x20); break;
+                default:
+                    text[at] = static_cast<char>(static_cast<unsigned char>(text[at]) ^ 0x20U);
+                    break;
             }
         }
         if (generator() % 6 == 0 && !text.empty()) {

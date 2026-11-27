@@ -106,6 +106,57 @@ struct bech32_reference_reading {
     std::vector<std::uint8_t> data;
 };
 
+namespace bech32_reference_detail {
+
+/** Whether `text` holds a small letter and a capital one. */
+inline bool mixes_case(std::string_view text) {
+    bool const has_small = std::ranges::any_of(text, [](char c) { return c >= 'a' && c <= 'z'; });
+    bool const has_capital = std::ranges::any_of(text, [](char c) { return c >= 'A' && c <= 'Z'; });
+    return has_small && has_capital;
+}
+
+/** Whether `part` is no human-readable part, or not the `expected` one when that is not empty. */
+inline bool bad_part(std::string_view part, std::string_view expected) {
+    bool const out_of_range = std::ranges::any_of(part, [](char c) {
+        auto const code = static_cast<std::uint8_t>(c);
+        return code < 33 || code > 126;
+    });
+    return part.empty() || part.size() > 83 || out_of_range ||
+           (!expected.empty() && ascii_lower(part) != ascii_lower(expected));
+}
+
+/** The values of a data part's characters, 0 for one outside the alphabet, which `bad` says. */
+inline std::vector<std::uint32_t> values_of(std::string_view data, bool& bad) {
+    std::vector<std::uint32_t> values;
+    for (char const character : ascii_lower(data)) {
+        std::size_t const value = bech32_characters.find(character);
+        bad = bad || value == std::string_view::npos;
+        values.push_back(value == std::string_view::npos ? 0U : static_cast<std::uint32_t>(value));
+    }
+    return values;
+}
+
+/**
+ BIP-173's convertbits from 5 to 8 of the first `count` values, with no padding added, into
+ `bytes`; whether the padding is right: at most 4 bits, all zero.
+*/
+inline bool regroup(std::vector<std::uint32_t> const& values, std::size_t count,
+                    std::vector<std::uint8_t>& bytes) {
+    std::uint32_t bits = 0;
+    std::size_t bit_count = 0;
+    for (std::size_t index = 0; index < count; ++index) {
+        bits = (bits << 5U) | values[index];
+        bit_count += 5;
+        if (bit_count >= 8) {
+            bit_count -= 8;
+            bytes.push_back(static_cast<std::uint8_t>(bits >> bit_count));
+        }
+    }
+    return bit_count <= 4 && (bits & ((1U << bit_count) - 1U)) == 0;
+}
+
+}  // namespace bech32_reference_detail
+
 /**
  Decodes `text` plainly: in bech32m when `bech32m`, in words mode when `words`, in an instance of
  `maximum_length`, accepting the part `expected` alone, or any when it is empty.
@@ -116,74 +167,40 @@ inline bech32_reference_reading reference_bech32_decode(std::string_view text,
                                                         std::size_t maximum_length = 90) {
     namespace reference = bech32_reference_detail;
     bech32_reference_reading reading;
-    if (text.size() > maximum_length) {
-        reading.fault = codecs::error::input_too_long;
-        return reading;
-    }
     std::size_t const separator = text.rfind('1');
-    if (separator == std::string_view::npos) {
-        reading.fault = codecs::error::invalid_prefix;
+    if (text.size() > maximum_length || separator == std::string_view::npos) {
+        reading.fault = text.size() > maximum_length ? codecs::error::input_too_long
+                                                     : codecs::error::invalid_prefix;
         return reading;
     }
     std::string_view const part = text.substr(0, separator);
     std::string_view const data = text.substr(separator + 1);
     std::vector<codecs::error> faults;
-    bool const has_small = std::ranges::any_of(text, [](char c) { return c >= 'a' && c <= 'z'; });
-    bool const has_capital = std::ranges::any_of(text, [](char c) { return c >= 'A' && c <= 'Z'; });
-    if (has_small && has_capital) {
+    if (reference::mixes_case(text)) {
         faults.push_back(codecs::error::mixed_case);
     }
-    bool const part_out_of_range = std::ranges::any_of(part, [](char c) {
-        auto const code = static_cast<std::uint8_t>(c);
-        return code < 33 || code > 126;
-    });
-    if (part.empty() || part.size() > 83 || part_out_of_range ||
-        (!expected.empty() && ascii_lower(part) != ascii_lower(expected))) {
+    if (reference::bad_part(part, expected)) {
         faults.push_back(codecs::error::invalid_prefix);
     }
-    std::vector<std::uint32_t> values;
     bool bad_character = false;
-    for (char const character : ascii_lower(data)) {
-        std::size_t const value = bech32_characters.find(character);
-        if (value == std::string_view::npos || character == '\0') {
-            bad_character = true;
-            values.push_back(0);
-        } else {
-            values.push_back(static_cast<std::uint32_t>(value));
-        }
-    }
+    std::vector<std::uint32_t> const values = reference::values_of(data, bad_character);
     if (bad_character) {
         faults.push_back(codecs::error::invalid_character);
     }
+    std::vector<std::uint32_t> checked = reference::expand(ascii_lower(part));
+    checked.insert(checked.end(), values.begin(), values.end());
     if (data.size() < 6) {
         faults.push_back(codecs::error::invalid_length);
-    } else {
-        std::vector<std::uint32_t> checked = reference::expand(ascii_lower(part));
-        checked.insert(checked.end(), values.begin(), values.end());
-        if (!bad_character && reference::polymod(checked) != reference::final_constant(bech32m)) {
-            faults.push_back(codecs::error::checksum_mismatch);
-        }
+    } else if (!bad_character &&
+               reference::polymod(checked) != reference::final_constant(bech32m)) {
+        faults.push_back(codecs::error::checksum_mismatch);
     }
     std::size_t const word_count = data.size() < 6 ? 0 : data.size() - 6;
-    if (!words) {
-        // BIP-173's convertbits from 5 to 8, with no padding added.
-        std::uint32_t bits = 0;
-        std::size_t bit_count = 0;
-        for (std::size_t index = 0; index < word_count; ++index) {
-            bits = (bits << 5U) | values[index];
-            bit_count += 5;
-            while (bit_count >= 8) {
-                bit_count -= 8;
-                reading.data.push_back(static_cast<std::uint8_t>(bits >> bit_count));
-            }
-        }
-        if (bit_count > 4 || (bits & ((1U << bit_count) - 1U)) != 0) {
-            faults.push_back(codecs::error::invalid_padding);
-        }
-    } else {
-        for (std::size_t index = 0; index < word_count; ++index) {
-            reading.data.push_back(static_cast<std::uint8_t>(values[index]));
-        }
+    if (words) {
+        reading.data.assign(values.begin(),
+                            values.begin() + static_cast<std::ptrdiff_t>(word_count));
+    } else if (!reference::regroup(values, word_count, reading.data)) {
+        faults.push_back(codecs::error::invalid_padding);
     }
     if (!faults.empty()) {
         reading.fault = *std::ranges::min_element(faults);

@@ -281,6 +281,26 @@ void invalid_texts_give_the_one_shot_error_after_flush() {
 }
 
 /**
+ Sends `text` to `decoder` one character at a time, receiving after each, and checks that each
+ send takes its character and each receive delivers nothing, writing nothing.
+*/
+template <class Decoder>
+void send_one_at_a_time(Decoder& decoder, std::string_view text) {
+    std::array<std::uint8_t, 64> span{};
+    span.fill(0x5a);
+    std::size_t delivered = 0;
+    for (char const character : text) {
+        std::array<char, 1> const one{character};
+        BOOST_TEST(is_step(decoder.send(one), 1, codecs::flow::needs_input));
+        auto const received = decoder.receive(span);
+        BOOST_TEST(is_step(received, 0, codecs::flow::needs_input));
+        delivered += received.has_value() ? received->count : 0;
+    }
+    BOOST_TEST_EQ(delivered, 0U);
+    BOOST_TEST(std::ranges::all_of(span, [](std::uint8_t byte) { return byte == 0x5a; }));
+}
+
+/**
  The spec's "The stream decoder holds until the checksum": a valid text sent to
  decoder(bech32("bc")) one character at a time, receiving after each, gives zero bytes before
  flush and the data after it; with its last character changed, checksum_mismatch, with no byte
@@ -293,22 +313,8 @@ void the_decoder_holds_until_the_checksum() {
     std::string_view const address = encoded.value().view();
     auto const expected = codecs::decode(formats::bech32("bc"), address);
     BOOST_TEST(expected.has_value());
-    auto const one_at_a_time = [](auto& decoder, std::string_view text) {
-        std::array<std::uint8_t, 64> span{};
-        std::size_t delivered = 0;
-        for (char const character : text) {
-            std::array<char, 1> const one{character};
-            BOOST_TEST(is_step(decoder.send(one), 1, codecs::flow::needs_input));
-            span.fill(0x5a);
-            auto const received = decoder.receive(span);
-            BOOST_TEST(is_step(received, 0, codecs::flow::needs_input));
-            delivered += received ? received->count : 0;
-        }
-        BOOST_TEST_EQ(delivered, 0U);
-        BOOST_TEST(std::ranges::all_of(span, [](std::uint8_t byte) { return byte == 0x5a; }));
-    };
     auto decoder = codecs::decoder(formats::bech32("bc"));
-    one_at_a_time(decoder, address);
+    send_one_at_a_time(decoder, address);
     BOOST_TEST(decoder.human_readable_part().empty());
     auto const flushed = decoder.flush();
     BOOST_TEST(flushed.has_value() && flushed.value() == codecs::flow::output_pending);
@@ -319,9 +325,9 @@ void the_decoder_holds_until_the_checksum() {
     BOOST_TEST(std::ranges::equal(std::span{data}.first(expected->size()), expected.value()));
 
     std::string changed{address};
-    changed.back() = 'q';
+    changed.back() = changed.back() == 'q' ? 'p' : 'q';
     decoder.reset();
-    one_at_a_time(decoder, changed);
+    send_one_at_a_time(decoder, changed);
     BOOST_TEST(failed_with(decoder.flush(), codecs::error::checksum_mismatch));
     data.fill(0x5a);
     BOOST_TEST(failed_with(decoder.receive(data), codecs::error::checksum_mismatch));
@@ -488,7 +494,8 @@ void the_encoders_faults_after_flush() {
     BOOST_TEST(failed_with(bytes_encoder.flush(), codecs::error::input_too_long));
     bytes_encoder.reset();
     std::vector<std::span<std::uint8_t const>> const short_input{
-        std::span<std::uint8_t const>{long_bytes}.first(32)};
+        std::span<std::uint8_t const>{long_bytes}.first(32),
+    };
     auto const again = test::stream_whole(bytes_encoder, short_input, 5);
     auto const short_text = codecs::encode(format, std::span{long_bytes}.first(32));
     BOOST_TEST(again.has_value() &&

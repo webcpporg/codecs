@@ -58,157 +58,243 @@ struct segwit_address {
 
 /** BIP-173's valid strings, of bech32. */
 inline constexpr std::array bip173_valid_strings{
-    valid_string{.text = "A12UEL5L", .bytes_fault = std::nullopt},
-    valid_string{.text = "a12uel5l", .bytes_fault = std::nullopt},
-    valid_string{.text = "an83characterlonghumanreadablepartthatcontainsthenumber1andtheexcludedcha"
-                         "ractersbio1tt5tgs",
-                 .bytes_fault = std::nullopt},
-    valid_string{.text = "abcdef1qpzry9x8gf2tvdw0s3jn54khce6mua7lmqqqxw",
-                 .bytes_fault = std::nullopt},
-    valid_string{.text = "11qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
-                         "qqqqqqqqqqqc8247j",
-                 .bytes_fault = std::nullopt},
-    valid_string{.text = "split1checkupstagehandshakeupstreamerranterredcaperred2y9e3w",
-                 .bytes_fault = std::nullopt},
-    valid_string{.text = "?1ezyfcl", .bytes_fault = std::nullopt},
+    valid_string{
+        .text = "A12UEL5L",
+        .bytes_fault = std::nullopt,
+    },
+    valid_string{
+        .text = "a12uel5l",
+        .bytes_fault = std::nullopt,
+    },
+    valid_string{
+        .text = "an83characterlonghumanreadablepartthatcontainsthenumber1andtheexcludedcha"
+                "ractersbio1tt5tgs",
+        .bytes_fault = std::nullopt,
+    },
+    valid_string{
+        .text = "abcdef1qpzry9x8gf2tvdw0s3jn54khce6mua7lmqqqxw",
+        .bytes_fault = std::nullopt,
+    },
+    valid_string{
+        .text = "11qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+                "qqqqqqqqqqqc8247j",
+        .bytes_fault = std::nullopt,
+    },
+    valid_string{
+        .text = "split1checkupstagehandshakeupstreamerranterredcaperred2y9e3w",
+        .bytes_fault = std::nullopt,
+    },
+    valid_string{
+        .text = "?1ezyfcl",
+        .bytes_fault = std::nullopt,
+    },
 };
 
 /** BIP-350's valid strings, of bech32m. */
 inline constexpr std::array bip350_valid_strings{
-    valid_string{.text = "A1LQFN3A", .bytes_fault = std::nullopt},
-    valid_string{.text = "a1lqfn3a", .bytes_fault = std::nullopt},
-    valid_string{.text = "an83characterlonghumanreadablepartthatcontainsthetheexcludedcharactersbio"
-                         "andnumber11sg7hg6",
-                 .bytes_fault = std::nullopt},
-    valid_string{.text = "abcdef1l7aum6echk45nj3s0wdvt2fg8x9yrzpqzd3ryx",
-                 .bytes_fault = std::nullopt},
-    valid_string{.text = "11lllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
-                         "lllllllllllludsr8",
-                 .bytes_fault = codecs::error::invalid_padding},
-    valid_string{.text = "split1checkupstagehandshakeupstreamerranterredcaperredlc445v",
-                 .bytes_fault = std::nullopt},
-    valid_string{.text = "?1v759aa", .bytes_fault = std::nullopt},
+    valid_string{
+        .text = "A1LQFN3A",
+        .bytes_fault = std::nullopt,
+    },
+    valid_string{
+        .text = "a1lqfn3a",
+        .bytes_fault = std::nullopt,
+    },
+    valid_string{
+        .text = "an83characterlonghumanreadablepartthatcontainsthetheexcludedcharactersbio"
+                "andnumber11sg7hg6",
+        .bytes_fault = std::nullopt,
+    },
+    valid_string{
+        .text = "abcdef1l7aum6echk45nj3s0wdvt2fg8x9yrzpqzd3ryx",
+        .bytes_fault = std::nullopt,
+    },
+    valid_string{
+        .text = "11lllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+                "lllllllllllludsr8",
+        .bytes_fault = codecs::error::invalid_padding,
+    },
+    valid_string{
+        .text = "split1checkupstagehandshakeupstreamerranterredcaperredlc445v",
+        .bytes_fault = std::nullopt,
+    },
+    valid_string{
+        .text = "?1v759aa",
+        .bytes_fault = std::nullopt,
+    },
 };
 
 /** BIP-173's invalid strings, of bech32. */
 inline constexpr std::array bip173_invalid_strings{
-    invalid_string{.text = "\x20"
-                           "1nwldj5",
-                   .reason = "HRP character out of range",
-                   .bytes_error = codecs::error::invalid_prefix,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "\x7f"
-                           "1axkwrx",
-                   .reason = "HRP character out of range",
-                   .bytes_error = codecs::error::invalid_prefix,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "\x80"
-                           "1eym55h",
-                   .reason = "HRP character out of range",
-                   .bytes_error = codecs::error::invalid_prefix,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "an84characterslonghumanreadablepartthatcontainsthenumber1andtheexcluded"
-                           "charactersbio1569pvx",
-                   .reason = "overall max length exceeded",
-                   .bytes_error = codecs::error::input_too_long,
-                   .words_error = codecs::error::input_too_long},
-    invalid_string{.text = "pzry9x0s0muk",
-                   .reason = "No separator character",
-                   .bytes_error = codecs::error::invalid_prefix,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "1pzry9x0s0muk",
-                   .reason = "Empty HRP",
-                   .bytes_error = codecs::error::invalid_padding,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "x1b4n0q5v",
-                   .reason = "Invalid data character",
-                   .bytes_error = codecs::error::invalid_character,
-                   .words_error = codecs::error::invalid_character},
-    invalid_string{.text = "li1dgmt3",
-                   .reason = "Too short checksum",
-                   .bytes_error = codecs::error::invalid_length,
-                   .words_error = codecs::error::invalid_length},
-    invalid_string{.text = "de1lg7wt"
-                           "\xff",
-                   .reason = "Invalid character in checksum",
-                   .bytes_error = codecs::error::invalid_character,
-                   .words_error = codecs::error::invalid_character},
-    invalid_string{.text = "A1G7SGD8",
-                   .reason = "checksum calculated with uppercase form of HRP",
-                   .bytes_error = codecs::error::checksum_mismatch,
-                   .words_error = codecs::error::checksum_mismatch},
-    invalid_string{.text = "10a06t8",
-                   .reason = "empty HRP",
-                   .bytes_error = codecs::error::invalid_prefix,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "1qzzfhee",
-                   .reason = "empty HRP",
-                   .bytes_error = codecs::error::invalid_padding,
-                   .words_error = codecs::error::invalid_prefix},
+    invalid_string{
+        .text = "\x20"
+                "1nwldj5",
+        .reason = "HRP character out of range",
+        .bytes_error = codecs::error::invalid_prefix,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "\x7f"
+                "1axkwrx",
+        .reason = "HRP character out of range",
+        .bytes_error = codecs::error::invalid_prefix,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "\x80"
+                "1eym55h",
+        .reason = "HRP character out of range",
+        .bytes_error = codecs::error::invalid_prefix,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "an84characterslonghumanreadablepartthatcontainsthenumber1andtheexcluded"
+                "charactersbio1569pvx",
+        .reason = "overall max length exceeded",
+        .bytes_error = codecs::error::input_too_long,
+        .words_error = codecs::error::input_too_long,
+    },
+    invalid_string{
+        .text = "pzry9x0s0muk",
+        .reason = "No separator character",
+        .bytes_error = codecs::error::invalid_prefix,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "1pzry9x0s0muk",
+        .reason = "Empty HRP",
+        .bytes_error = codecs::error::invalid_padding,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "x1b4n0q5v",
+        .reason = "Invalid data character",
+        .bytes_error = codecs::error::invalid_character,
+        .words_error = codecs::error::invalid_character,
+    },
+    invalid_string{
+        .text = "li1dgmt3",
+        .reason = "Too short checksum",
+        .bytes_error = codecs::error::invalid_length,
+        .words_error = codecs::error::invalid_length,
+    },
+    invalid_string{
+        .text = "de1lg7wt"
+                "\xff",
+        .reason = "Invalid character in checksum",
+        .bytes_error = codecs::error::invalid_character,
+        .words_error = codecs::error::invalid_character,
+    },
+    invalid_string{
+        .text = "A1G7SGD8",
+        .reason = "checksum calculated with uppercase form of HRP",
+        .bytes_error = codecs::error::checksum_mismatch,
+        .words_error = codecs::error::checksum_mismatch,
+    },
+    invalid_string{
+        .text = "10a06t8",
+        .reason = "empty HRP",
+        .bytes_error = codecs::error::invalid_prefix,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "1qzzfhee",
+        .reason = "empty HRP",
+        .bytes_error = codecs::error::invalid_padding,
+        .words_error = codecs::error::invalid_prefix,
+    },
 };
 
 /** BIP-350's invalid strings, of bech32m. */
 inline constexpr std::array bip350_invalid_strings{
-    invalid_string{.text = "\x20"
-                           "1xj0phk",
-                   .reason = "HRP character out of range",
-                   .bytes_error = codecs::error::invalid_prefix,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "\x7f"
-                           "1g6xzxy",
-                   .reason = "HRP character out of range",
-                   .bytes_error = codecs::error::invalid_prefix,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "\x80"
-                           "1vctc34",
-                   .reason = "HRP character out of range",
-                   .bytes_error = codecs::error::invalid_prefix,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "an84characterslonghumanreadablepartthatcontainsthetheexcludedcharacters"
-                           "bioandnumber11d6pts4",
-                   .reason = "overall max length exceeded",
-                   .bytes_error = codecs::error::input_too_long,
-                   .words_error = codecs::error::input_too_long},
-    invalid_string{.text = "qyrz8wqd2c9m",
-                   .reason = "No separator character",
-                   .bytes_error = codecs::error::invalid_prefix,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "1qyrz8wqd2c9m",
-                   .reason = "Empty HRP",
-                   .bytes_error = codecs::error::invalid_padding,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "y1b0jsk6g",
-                   .reason = "Invalid data character",
-                   .bytes_error = codecs::error::invalid_character,
-                   .words_error = codecs::error::invalid_character},
-    invalid_string{.text = "lt1igcx5c0",
-                   .reason = "Invalid data character",
-                   .bytes_error = codecs::error::invalid_character,
-                   .words_error = codecs::error::invalid_character},
-    invalid_string{.text = "in1muywd",
-                   .reason = "Too short checksum",
-                   .bytes_error = codecs::error::invalid_length,
-                   .words_error = codecs::error::invalid_length},
-    invalid_string{.text = "mm1crxm3i",
-                   .reason = "Invalid character in checksum",
-                   .bytes_error = codecs::error::invalid_character,
-                   .words_error = codecs::error::invalid_character},
-    invalid_string{.text = "au1s5cgom",
-                   .reason = "Invalid character in checksum",
-                   .bytes_error = codecs::error::invalid_character,
-                   .words_error = codecs::error::invalid_character},
-    invalid_string{.text = "M1VUXWEZ",
-                   .reason = "checksum calculated with uppercase form of HRP",
-                   .bytes_error = codecs::error::checksum_mismatch,
-                   .words_error = codecs::error::checksum_mismatch},
-    invalid_string{.text = "16plkw9",
-                   .reason = "empty HRP",
-                   .bytes_error = codecs::error::invalid_prefix,
-                   .words_error = codecs::error::invalid_prefix},
-    invalid_string{.text = "1p2gdwpf",
-                   .reason = "empty HRP",
-                   .bytes_error = codecs::error::invalid_padding,
-                   .words_error = codecs::error::invalid_prefix},
+    invalid_string{
+        .text = "\x20"
+                "1xj0phk",
+        .reason = "HRP character out of range",
+        .bytes_error = codecs::error::invalid_prefix,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "\x7f"
+                "1g6xzxy",
+        .reason = "HRP character out of range",
+        .bytes_error = codecs::error::invalid_prefix,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "\x80"
+                "1vctc34",
+        .reason = "HRP character out of range",
+        .bytes_error = codecs::error::invalid_prefix,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "an84characterslonghumanreadablepartthatcontainsthetheexcludedcharacters"
+                "bioandnumber11d6pts4",
+        .reason = "overall max length exceeded",
+        .bytes_error = codecs::error::input_too_long,
+        .words_error = codecs::error::input_too_long,
+    },
+    invalid_string{
+        .text = "qyrz8wqd2c9m",
+        .reason = "No separator character",
+        .bytes_error = codecs::error::invalid_prefix,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "1qyrz8wqd2c9m",
+        .reason = "Empty HRP",
+        .bytes_error = codecs::error::invalid_padding,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "y1b0jsk6g",
+        .reason = "Invalid data character",
+        .bytes_error = codecs::error::invalid_character,
+        .words_error = codecs::error::invalid_character,
+    },
+    invalid_string{
+        .text = "lt1igcx5c0",
+        .reason = "Invalid data character",
+        .bytes_error = codecs::error::invalid_character,
+        .words_error = codecs::error::invalid_character,
+    },
+    invalid_string{
+        .text = "in1muywd",
+        .reason = "Too short checksum",
+        .bytes_error = codecs::error::invalid_length,
+        .words_error = codecs::error::invalid_length,
+    },
+    invalid_string{
+        .text = "mm1crxm3i",
+        .reason = "Invalid character in checksum",
+        .bytes_error = codecs::error::invalid_character,
+        .words_error = codecs::error::invalid_character,
+    },
+    invalid_string{
+        .text = "au1s5cgom",
+        .reason = "Invalid character in checksum",
+        .bytes_error = codecs::error::invalid_character,
+        .words_error = codecs::error::invalid_character,
+    },
+    invalid_string{
+        .text = "M1VUXWEZ",
+        .reason = "checksum calculated with uppercase form of HRP",
+        .bytes_error = codecs::error::checksum_mismatch,
+        .words_error = codecs::error::checksum_mismatch,
+    },
+    invalid_string{
+        .text = "16plkw9",
+        .reason = "empty HRP",
+        .bytes_error = codecs::error::invalid_prefix,
+        .words_error = codecs::error::invalid_prefix,
+    },
+    invalid_string{
+        .text = "1p2gdwpf",
+        .reason = "empty HRP",
+        .bytes_error = codecs::error::invalid_padding,
+        .words_error = codecs::error::invalid_prefix,
+    },
 };
 
 /**
@@ -216,51 +302,73 @@ inline constexpr std::array bip350_invalid_strings{
  and above were written in bech32 before BIP-350, and are still valid bech32 texts.
 */
 inline constexpr std::array bip173_segwit_addresses{
-    segwit_address{.address = "BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4",
-                   .script = "0014751e76e8199196d454941c45d1b3a323f1433bd6"},
+    segwit_address{
+        .address = "BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4",
+        .script = "0014751e76e8199196d454941c45d1b3a323f1433bd6",
+    },
     segwit_address{
         .address = "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7",
-        .script = "00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262"},
+        .script = "00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262",
+    },
     segwit_address{
         .address = "bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7k7grplx",
         .script =
-            "5128751e76e8199196d454941c45d1b3a323f1433bd6751e76e8199196d454941c45d1b3a323f1433bd6"},
-    segwit_address{.address = "BC1SW50QA3JX3S", .script = "6002751e"},
-    segwit_address{.address = "bc1zw508d6qejxtdg4y5r3zarvaryvg6kdaj",
-                   .script = "5210751e76e8199196d454941c45d1b3a323"},
+            "5128751e76e8199196d454941c45d1b3a323f1433bd6751e76e8199196d454941c45d1b3a323f1433bd6",
+    },
+    segwit_address{
+        .address = "BC1SW50QA3JX3S",
+        .script = "6002751e",
+    },
+    segwit_address{
+        .address = "bc1zw508d6qejxtdg4y5r3zarvaryvg6kdaj",
+        .script = "5210751e76e8199196d454941c45d1b3a323",
+    },
     segwit_address{
         .address = "tb1qqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesrxh6hy",
-        .script = "0020000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433"},
+        .script = "0020000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433",
+    },
 };
 
 /** BIP-350's valid segwit addresses: version 0 in bech32, version 1 and above in bech32m. */
 inline constexpr std::array bip350_segwit_addresses{
-    segwit_address{.address = "BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4",
-                   .script = "0014751e76e8199196d454941c45d1b3a323f1433bd6"},
+    segwit_address{
+        .address = "BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4",
+        .script = "0014751e76e8199196d454941c45d1b3a323f1433bd6",
+    },
     segwit_address{
         .address = "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7",
-        .script = "00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262"},
+        .script = "00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262",
+    },
     segwit_address{
         .address = "bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kt5nd6y",
         .script =
-            "5128751e76e8199196d454941c45d1b3a323f1433bd6751e76e8199196d454941c45d1b3a323f1433bd6"},
-    segwit_address{.address = "BC1SW50QGDZ25J", .script = "6002751e"},
-    segwit_address{.address = "bc1zw508d6qejxtdg4y5r3zarvaryvaxxpcs",
-                   .script = "5210751e76e8199196d454941c45d1b3a323"},
+            "5128751e76e8199196d454941c45d1b3a323f1433bd6751e76e8199196d454941c45d1b3a323f1433bd6",
+    },
+    segwit_address{
+        .address = "BC1SW50QGDZ25J",
+        .script = "6002751e",
+    },
+    segwit_address{
+        .address = "bc1zw508d6qejxtdg4y5r3zarvaryvaxxpcs",
+        .script = "5210751e76e8199196d454941c45d1b3a323",
+    },
     segwit_address{
         .address = "tb1qqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesrxh6hy",
-        .script = "0020000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433"},
+        .script = "0020000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433",
+    },
     segwit_address{
         .address = "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c",
-        .script = "5120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433"},
+        .script = "5120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433",
+    },
     segwit_address{
         .address = "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0",
-        .script = "512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"},
+        .script = "512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    },
 };
 
 /**
  BOLT 11's first example invoice, "Please make a donation of any amount using payment_hash
- 0001...0102 to me @03e7...d9ad" (the example's title, its hashes cut here): 304 characters, read
+ 0001...0102 to me \@03e7...d9ad" (the example's title, its hashes cut here): 304 characters, read
  by an instance of more than 90.
 */
 inline constexpr std::string_view bolt11_donation_invoice =

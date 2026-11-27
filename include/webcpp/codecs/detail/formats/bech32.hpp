@@ -48,9 +48,8 @@ inline constexpr std::array<std::uint8_t, 32> bech32_alphabet{
 };
 
 /** The five generator words of BIP-173's `polymod`. */
-inline constexpr std::array<bech32_word, 5> bech32_generator{
-    0x3b6a57b2U, 0x26508e6dU, 0x1ea119faU, 0x3d4233ddU, 0x2a1462b3U,
-};
+inline constexpr std::array<bech32_word, 5> bech32_generator{0x3b6a57b2U, 0x26508e6dU, 0x1ea119faU,
+                                                             0x3d4233ddU, 0x2a1462b3U};
 
 /** The characters of the checksum, at the end of every text. */
 inline constexpr std::size_t bech32_checksum_size = 6;
@@ -133,7 +132,7 @@ struct bech32_reading {
         value |= match & index;
         found |= match;
     }
-    return bech32_reading{.value = value, .invalid_mask = static_cast<bech32_word>(~found)};
+    return bech32_reading{.value = value, .invalid_mask = ~found};
 }
 
 /**
@@ -310,6 +309,32 @@ struct bech32_expectation {
 };
 
 /**
+ The human-readable part of a text: its characters before the separator.
+
+ @param text The text.
+ @param separator The separator's position, at most the text's size.
+ @return The part.
+*/
+[[nodiscard]] constexpr std::string_view bech32_part_of(std::string_view text,
+                                                        std::size_t separator) noexcept {
+    text.remove_suffix(text.size() - separator);
+    return text;
+}
+
+/**
+ The data part of a text: its characters after the separator, the checksum's included.
+
+ @param text The text.
+ @param separator The separator's position, below the text's size.
+ @return The data part.
+*/
+[[nodiscard]] constexpr std::string_view bech32_data_of(std::string_view text,
+                                                        std::size_t separator) noexcept {
+    text.remove_prefix(separator + 1);
+    return text;
+}
+
+/**
  The separator of a text, its last `1`, found by masks over every character and made public by
  `secure::declassify`: it is the length of the human-readable part, which is public.
 
@@ -394,8 +419,8 @@ struct bech32_expectation {
     if (separator == text.size()) {
         return error::invalid_prefix;
     }
-    std::string_view const part = text.substr(0, separator);
-    std::string_view const data = text.substr(separator + 1);
+    std::string_view const part = bech32_part_of(text, separator);
+    std::string_view const data = bech32_data_of(text, separator);
     bool const too_short = data.size() < bech32_checksum_size;
     std::size_t const word_count = too_short ? 0 : data.size() - bech32_checksum_size;
 
@@ -419,7 +444,7 @@ struct bech32_expectation {
             bech32_public_mask(padding_bits > 4) |
             static_cast<bech32_word>(~constant_time::is_zero_mask(last_value & padding_bit_mask));
     }
-    bech32_word const checksum_fault =
+    auto const checksum_fault =
         static_cast<bech32_word>(~constant_time::is_equal_mask(checksum, expected.final_constant));
 
     // The fault of the lowest value wins: each select from the highest to the lowest.
@@ -440,8 +465,10 @@ struct bech32_expectation {
     if (fault_code != 0) {
         return static_cast<error>(fault_code);
     }
-    return bech32_layout{.separator = separator,
-                         .count = bech32_data_count(word_count, expected.words)};
+    return bech32_layout{
+        .separator = separator,
+        .count = bech32_data_count(word_count, expected.words),
+    };
 }
 
 /**
@@ -457,8 +484,8 @@ struct bech32_expectation {
 */
 inline void bech32_write_data(std::string_view text, bech32_layout const& layout, bool words,
                               std::span<std::uint8_t> output) noexcept {
-    std::string_view const data = text.substr(
-        layout.separator + 1, text.size() - layout.separator - 1 - bech32_checksum_size);
+    std::string_view data = bech32_data_of(text, layout.separator);
+    data.remove_suffix(bech32_checksum_size);
     bech32_word bits = 0;
     std::size_t bit_count = 0;
     std::size_t written = 0;
