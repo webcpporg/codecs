@@ -15,6 +15,7 @@
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/base64.hpp>
+#include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
@@ -632,3 +633,53 @@ static_assert(noexcept(std::declval<base64_decoder&>().reset()));
 static_assert(noexcept(std::declval<secret_base64_encoder&>().receive(std::span<char>{})));
 static_assert(noexcept(std::declval<secret_base64_decoder&>().receive(std::span<std::uint8_t>{})));
 static_assert(noexcept(std::declval<secret_base64_decoder&>().flush()));
+
+// bech32 and bech32m (Task 17): every instance's codec, the configuring calls, the word helper
+// that writes into a span, the buffer, fixed, secret fixed and parts forms, and every call of the
+// streams, public and secret, are noexcept; a heap result is not, nor append_words_from_bytes,
+// whose container may allocate.
+using bech32_codec = codecs::codec<formats::bech32_t>;
+// A string_view's constructor from a string literal is not noexcept: the part is one already.
+constexpr std::string_view bc_part{"bc"};
+using bech32_words_t = decltype(formats::bech32m.words());
+static_assert(noexcept(bech32_codec::max_encoded_size(0)));
+static_assert(noexcept(bech32_codec::max_decoded_size(0)));
+static_assert(noexcept(bech32_codec::configuration_fault(formats::bech32)));
+static_assert(noexcept(bech32_codec::encoded_size(formats::bech32,
+                                                  std::span<std::uint8_t const>{})));
+static_assert(noexcept(bech32_codec::decoded_size(formats::bech32, std::string_view{})));
+static_assert(noexcept(bech32_codec::encode(formats::bech32, std::span<std::uint8_t const>{},
+                                            std::span<char>{})));
+static_assert(noexcept(codecs::codec<bech32_words_t>::decode(formats::bech32m.words(),
+                                                             std::string_view{},
+                                                             std::span<std::uint8_t>{})));
+static_assert(noexcept(formats::bech32(bc_part)));
+static_assert(noexcept(formats::bech32m(bc_part).words()));
+static_assert(noexcept(formats::bytes_from_words(std::span<std::uint8_t const>{},
+                                                 std::span<std::uint8_t>{})));
+static_assert(!noexcept(formats::append_words_from_bytes(std::declval<std::vector<std::uint8_t>&>(),
+                                                         std::span<std::uint8_t const>{})));
+static_assert(noexcept(codecs::encode(formats::bech32(bc_part), std::span<std::uint8_t const>{},
+                                      std::span<char>{})));
+static_assert(noexcept(codecs::encode(formats::bech32(bc_part), std::array<std::uint8_t, 32>{})));
+static_assert(noexcept(codecs::decode(formats::bech32, codecs::text<90>{})));
+static_assert(noexcept(codecs::decode<formats::bech32_t::parts_type>(formats::bech32, "a12uel5l")));
+static_assert(noexcept(codecs::decode<webcpp::secure::secret<32>>(formats::bech32, "a12uel5l")));
+static_assert(!noexcept(codecs::encode(formats::bech32(bc_part), std::vector<std::uint8_t>{})));
+static_assert(!noexcept(codecs::decode(formats::bech32, std::string_view{})));
+using bech32_encoder = decltype(codecs::encoder(formats::bech32(bc_part)));
+using bech32_decoder = decltype(codecs::decoder(formats::bech32));
+using secret_bech32_decoder =
+    decltype(codecs::decoder(formats::bech32, codecs::secret_operation, codecs::capacity<40>));
+static_assert(noexcept(codecs::decoder(formats::bech32, codecs::capacity<40>)));
+static_assert(std::is_nothrow_move_constructible_v<bech32_encoder>);
+static_assert(std::is_nothrow_move_assignable_v<secret_bech32_decoder>);
+static_assert(noexcept(std::declval<bech32_encoder&>().send(std::span<std::uint8_t const>{})));
+static_assert(noexcept(std::declval<bech32_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<bech32_encoder&>().flush()));
+static_assert(noexcept(std::declval<bech32_decoder&>().send(std::span<char const>{})));
+static_assert(noexcept(std::declval<bech32_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<bech32_decoder&>().flush()));
+static_assert(noexcept(std::declval<bech32_decoder&>().reset()));
+static_assert(noexcept(std::declval<bech32_decoder const&>().human_readable_part()));
+static_assert(noexcept(std::declval<secret_bech32_decoder&>().flush()));

@@ -12,11 +12,14 @@
 // through the format's buffer form, with no heap counted, and through its stream decoder, split as
 // the seed draws, and asserts that both give the same bytes or the same error; what decodes is
 // encoded again, with no heap counted, and decodes back to the same bytes, and its text equals the
-// input where the format's decode is canonical (pre-flight F8). Then the text's bytes, read as
-// bytes, are encoded, and their valid text goes through the same checks, which must decode it to
-// those bytes: every input reaches a valid text, whatever share of the fuzzer's texts decode (a
-// checksummed format's almost never do). A mismatch prints what failed and ends the program by a
-// trap, which libFuzzer reports with the input and the replay with the test's failure.
+// input where the format's decode is canonical (pre-flight F8), encoded in the format a policy of
+// the target gives for the text (same_encoding: the format itself; bech32's: the human-readable
+// part its parts decode returned). Then the text's bytes, read as bytes and cut or masked by the
+// policy into data the format encodes, are encoded, and their valid text goes through the same
+// checks, which must decode it to those bytes: every input reaches a valid text, whatever share of
+// the fuzzer's texts decode (a checksummed format's almost never do). A mismatch prints what failed
+// and ends the program by a trap, which libFuzzer reports with the input and the replay with the
+// test's failure.
 //
 // The heap is counted by fuzz_allocations, which this header declares and each program defines
 // once (pre-flight F7): the replay, on every lane, through support/counting.hpp's replaced
@@ -38,6 +41,7 @@
 #include <cstdlib>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 /**
@@ -79,6 +83,51 @@ enum class round_trip : unsigned char {
      outer text's case writes again).
     */
     same_bytes = 3,
+};
+
+/**
+ How a target makes its texts, by default: the format that decodes a text encodes its bytes back,
+ and every byte string is the data of a text. A format whose encode needs what its decode accepts
+ from the text (bech32's human-readable part, the armor's label) or that encodes only some byte
+ strings (bech32's words, its maximum length) has a policy of its own with the same three members.
+
+ @tparam Format The format.
+*/
+template <class Format>
+struct same_encoding {
+    /** The format. */
+    Format format;
+
+    /**
+     The format that encodes the bytes of a text that decoded.
+
+     @param text The text.
+     @return The format itself.
+    */
+    [[nodiscard]] Format reencoding(std::string_view text) const noexcept {
+        static_cast<void>(text);
+        return format;
+    }
+
+    /**
+     The format that encodes an input's bytes into a valid text.
+
+     @return The format itself.
+    */
+    [[nodiscard]] Format generating() const noexcept { return format; }
+
+    /**
+     The bytes of a valid text made from an input's bytes.
+
+     @param input_bytes The input's bytes.
+     @param storage A buffer the policy may write the bytes into.
+     @return The bytes themselves.
+    */
+    [[nodiscard]] std::span<std::uint8_t const> valid_bytes(
+        std::span<std::uint8_t const> input_bytes, std::vector<std::uint8_t>& storage) const {
+        static_cast<void>(storage);
+        return input_bytes;
+    }
 };
 
 namespace fuzz_detail {
@@ -427,20 +476,22 @@ template <class Format>
 /**
  Decodes `text` in `format`, one-shot through the buffer form, with no heap counted, and through
  `decoder`, a stream split as `draws` chooses; checks that both give the same bytes, or the same
- error. A text that decodes is encoded again, with no heap counted: its bytes decode back to
- themselves, and its text is `text` as `expected` says.
+ error. A text that decodes is encoded again, in the format `encoding` gives for it, with no heap
+ counted: its bytes decode back to themselves, and its text is `text` as `expected` says.
 
  @param format The format.
  @param decoder The format's stream decoder, in the state `reset` leaves.
  @param text The text.
  @param draws The splits of the stream.
  @param expected What the bytes of a text that decodes encode to.
+ @param encoding How the target makes its texts.
  @return The bytes decoded, or the error.
 */
-template <class Format, class Decoder>
+template <class Format, class Decoder, class Encoding>
 [[nodiscard]] result<std::vector<std::uint8_t>> check_text(Format const& format, Decoder& decoder,
                                                            std::string_view text, splits& draws,
-                                                           round_trip expected) {
+                                                           round_trip expected,
+                                                           Encoding const& encoding) {
     std::vector<std::uint8_t> decoded;
     auto const written = decode_counted(format, text, decoded);
     auto streamed = stream_decode(decoder, text, draws);
@@ -452,7 +503,7 @@ template <class Format, class Decoder>
     std::span<std::uint8_t const> const bytes = std::span{decoded}.first(written.value());
     expect(streamed.has_value() && std::ranges::equal(streamed.value(), bytes),
            "the stream's bytes differ from the one-shot form's");
-    std::vector<char> const encoded = encode_counted(format, bytes);
+    std::vector<char> const encoded = encode_counted(encoding.reencoding(text), bytes);
     std::string_view const encoded_text{encoded.data(), encoded.size()};
     switch (expected) {
         case round_trip::same_text:
@@ -478,20 +529,24 @@ template <class Format, class Decoder>
  Checks `format`'s decoder on `input`, a split seed and a text (`split_seed_size`), in two passes,
  each through the buffer form, with no heap counted, and through `decoder`, a stream split as the
  seed draws, which must give the same bytes or the same error. The first decodes the text, and a
- text that decodes is encoded again, with no heap counted: its bytes decode back to themselves,
- and its text is the input's as `expected` says. The second encodes the text's bytes, read as
- bytes, with no heap counted, and checks their text likewise, which must decode to those bytes and
- encode back to the same text. Ends the program by a trap on a mismatch.
+ text that decodes is encoded again, in the format `encoding.reencoding` gives for it, with no
+ heap counted: its bytes decode back to themselves, and its text is the input's as `expected`
+ says. The second encodes the text's bytes, read as bytes and made valid by
+ `encoding.valid_bytes`, in `encoding.generating()`, with no heap counted, and checks their text
+ likewise, which must decode to those bytes and encode back to the same text. Ends the program by
+ a trap on a mismatch.
 
  @param format The format.
  @param decoder The format's stream decoder, as `codecs::decoder(format)` makes it, in the state
  `reset` leaves; reset again between the passes.
  @param input The fuzzer's input.
  @param expected What the bytes of a text of the input that decodes encode to.
+ @param encoding How the target makes its texts: the format that encodes a decoded text's bytes,
+ and the format and the bytes of the input's valid text.
 */
-template <class Format, class Decoder>
+template <class Format, class Decoder, class Encoding>
 void check_decoder(Format const& format, Decoder decoder, std::span<std::uint8_t const> input,
-                   round_trip expected) {
+                   round_trip expected, Encoding const& encoding) {
     using fuzz_detail::expect;
     std::size_t const seed_size = std::min(input.size(), split_seed_size);
     std::span<std::uint8_t const> const seed = input.first(seed_size);
@@ -501,15 +556,33 @@ void check_decoder(Format const& format, Decoder decoder, std::span<std::uint8_t
     std::string_view const text{reinterpret_cast<char const*>(text_bytes.data()),
                                 text_bytes.size()};
     fuzz_detail::splits text_draws{seed};
-    static_cast<void>(fuzz_detail::check_text(format, decoder, text, text_draws, expected));
+    static_cast<void>(
+        fuzz_detail::check_text(format, decoder, text, text_draws, expected, encoding));
     decoder.reset();
-    std::vector<char> const valid = fuzz_detail::encode_counted(format, text_bytes);
+    std::vector<std::uint8_t> storage;
+    std::span<std::uint8_t const> const valid_bytes = encoding.valid_bytes(text_bytes, storage);
+    std::vector<char> const valid = fuzz_detail::encode_counted(encoding.generating(), valid_bytes);
     fuzz_detail::splits valid_draws{seed};
     auto const decoded =
         fuzz_detail::check_text(format, decoder, std::string_view{valid.data(), valid.size()},
-                                valid_draws, round_trip::same_text);
-    expect(decoded.has_value() && std::ranges::equal(decoded.value(), text_bytes),
+                                valid_draws, round_trip::same_text, encoding);
+    expect(decoded.has_value() && std::ranges::equal(decoded.value(), valid_bytes),
            "the text of the input's bytes does not decode to them");
+}
+
+/**
+ As the overload above, the format making its own texts (@ref same_encoding).
+
+ @param format The format.
+ @param decoder The format's stream decoder, in the state `reset` leaves.
+ @param input The fuzzer's input.
+ @param expected What the bytes of a text of the input that decodes encode to.
+*/
+template <class Format, class Decoder>
+void check_decoder(Format const& format, Decoder decoder, std::span<std::uint8_t const> input,
+                   round_trip expected) {
+    check_decoder(format, std::move(decoder), input, expected,
+                  same_encoding<Format>{.format = format});
 }
 
 /**

@@ -22,6 +22,7 @@
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/base64.hpp>
+#include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
@@ -1253,6 +1254,127 @@ void check_base64_streams() {
     BOOST_TEST(verdict);
 }
 
+/**
+ bech32's buffer forms, fixed results, typed decodes into fixed types and into its parts, and
+ secret fixed results allocate nothing, in the window of each: every form of bech32 is in place
+ (owner decision 27).
+*/
+void check_bech32_one_shot_forms() {
+    namespace formats = codecs::formats;
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
+    webcpp::secure::secret<32> const key;
+    std::array<char, 90> text{};
+    std::array<std::uint8_t, 51> decoded{};
+    std::array<std::uint8_t, 20> words{};
+    std::ranges::transform(std::span{digest}.first(20), words.begin(),
+                           [](std::uint8_t byte) { return static_cast<std::uint8_t>(byte & 31U); });
+    auto const npub = formats::bech32("npub");
+    auto const fixed_text = codecs::encode(npub, digest);  // built before the windows
+    std::size_t volatile sink = 0;
+    bool volatile verdict = false;
+    test::expect_no_allocation("bech32's buffer forms and sizes", [&] {
+        sink = codecs::encoded_size(npub, digest);
+        sink = codecs::max_decoded_size(formats::bech32, fixed_text.value().view());
+        auto const written = codecs::encode(npub, digest, text);
+        auto const back = codecs::decode(formats::bech32,
+                                         std::string_view{text.data(), written.value()}, decoded);
+        auto const words_written = codecs::encode(npub.words(), words, text);
+        auto const words_back = codecs::decode(
+            formats::bech32.words(), std::string_view{text.data(), words_written.value()}, decoded);
+        verdict = written.has_value() && written.value() == 63 && back.has_value() &&
+                  back.value() == 32 && words_written.has_value() && words_back.has_value() &&
+                  std::ranges::equal(std::span{decoded}.first(words.size()), words);
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("bech32's refused buffer forms", [&] {
+        verdict =
+            codecs::encode(npub, digest, std::span{text}.first(62)).has_value() ||
+            codecs::encode(formats::bech32, digest, text).has_value() ||
+            codecs::decode(formats::bech32, std::string_view{"a12uel5m"}, decoded).has_value() ||
+            codecs::decode(formats::bech32, std::string_view{"x1b4n0q5v"}, decoded).has_value() ||
+            codecs::decode(formats::bech32, fixed_text.value().view(), std::span{decoded}.first(1))
+                .has_value();
+    });
+    BOOST_TEST(!verdict);
+    test::expect_no_allocation("bech32's fixed results, tokens and parts", [&] {
+        auto const encoded = codecs::encode(npub, digest);
+        auto const back = codecs::decode(npub, encoded.value());
+        auto const into_array =
+            codecs::decode<std::array<std::uint8_t, 32>>(npub, fixed_text.value().view());
+        auto const into_bytes =
+            codecs::decode<codecs::bytes<51>>(formats::bech32, fixed_text.value().view());
+        auto const parts = codecs::decode<formats::bech32_t::parts_type>(formats::bech32,
+                                                                         fixed_text.value().view());
+        auto const through_fixed = codecs::encode(npub, digest, codecs::tokens::fixed<90>{});
+        auto const fixed_back =
+            codecs::decode(npub, fixed_text.value(), codecs::tokens::fixed<51>{});
+        verdict = encoded.has_value() && back.has_value() && into_array.has_value() &&
+                  into_bytes.has_value() && parts.has_value() &&
+                  parts->human_readable_part.view() == "npub" && through_fixed.has_value() &&
+                  fixed_back.has_value() && back.value().size() == 32;
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("bech32's secret fixed results", [&] {
+        auto const from_key = codecs::encode(npub, key);
+        auto const through_token = codecs::encode(npub, digest, codecs::tokens::secret);
+        auto const into_secret =
+            codecs::decode<webcpp::secure::secret<32>>(npub, fixed_text.value().view());
+        auto const into_secret_bytes =
+            codecs::decode<codecs::secret_bytes<51>>(npub, fixed_text.value().view());
+        auto const secret_back = codecs::decode(npub, fixed_text.value(), codecs::tokens::secret);
+        std::array<char, 63> secret_text{};
+        auto const secret_buffer = codecs::encode(npub, key, std::span{secret_text});
+        verdict = from_key.has_value() && through_token.has_value() && into_secret.has_value() &&
+                  into_secret_bytes.has_value() && secret_back.has_value() &&
+                  secret_buffer.has_value() && codecs::encoded_size(npub, key) == 63;
+    });
+    BOOST_TEST(verdict);
+    static_cast<void>(sink);
+}
+
+/**
+ bech32's streams over 1 MiB of random bytes allocate nothing (the spec's "Streams allocate
+ nothing", on bech32): a text holds at most 50 bytes under "bc", so that the bytes are cut into
+ texts of 50, each encoded by encoder(bech32("bc")) in random chunks, its text decoded by
+ decoder(bech32("bc")) and by a secret decoder in random chunks, the streams reset between texts,
+ drained into fixed spans and compared as they go.
+*/
+void check_bech32_mebibyte() {
+    namespace formats = codecs::formats;
+    constexpr std::size_t text_bytes = 50;
+    std::vector<std::uint8_t> input(std::size_t{1024} * 1024);
+    // A fixed seed, so that every lane and every run sees the same bytes.
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+    std::mt19937_64 generator{20261127};
+    std::ranges::generate(input, [&] { return static_cast<std::uint8_t>(generator()); });
+    auto const format = formats::bech32("bc");
+    std::vector<std::string> texts;  // made before the window
+    for (std::size_t offset = 0; offset < input.size(); offset += text_bytes) {
+        std::size_t const size = std::min(text_bytes, input.size() - offset);
+        texts.push_back(codecs::encode(format, std::span{input}.subspan(offset, size)).value());
+    }
+    bool volatile verdict = false;
+    test::expect_no_allocation("1 MiB of bech32 texts through its encoder and decoders", [&] {
+        auto encoder = codecs::encoder(format);
+        auto decoder = codecs::decoder(format);
+        auto secret_decoder = codecs::decoder(format, codecs::secret_operation);
+        bool streamed = true;
+        for (std::size_t index = 0; index < texts.size() && streamed; ++index) {
+            std::span<std::uint8_t const> const bytes = std::span{input}.subspan(
+                index * text_bytes, std::min(text_bytes, input.size() - (index * text_bytes)));
+            std::span<char const> const characters{texts[index].data(), texts[index].size()};
+            encoder.reset();
+            decoder.reset();
+            secret_decoder.reset();
+            streamed = stream_in_random_chunks<17>(encoder, bytes, characters, generator) &&
+                       stream_in_random_chunks<13>(decoder, characters, bytes, generator) &&
+                       stream_in_random_chunks<7>(secret_decoder, characters, bytes, generator);
+        }
+        verdict = streamed;
+    });
+    BOOST_TEST(verdict);
+}
+
 }  // namespace
 
 int main() {
@@ -1277,5 +1399,7 @@ int main() {
     check_base64_one_shot_forms();
     check_base64_mebibyte();
     check_base64_streams();
+    check_bech32_one_shot_forms();
+    check_bech32_mebibyte();
     return boost::report_errors();
 }

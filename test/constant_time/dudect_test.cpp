@@ -15,7 +15,12 @@
 // class puts them (class 0 in the last group alone, class 1 also at the third and fourth places of
 // the 15 groups before it, drawn at random), the verdict invalid_padding in both: only the input's
 // length, the output's length and the result's success are public, so that where the `=` of an
-// invalid text are is secret, and no time may depend on it. Each case is measured once
+// invalid text are is secret, and no time may depend on it; bech32's decode of the 61 characters
+// of 32 bytes under "bc" into a secure::secret<32> (class 0 the text of zeros, class 1 the text of
+// random bytes, both valid, encoded unmeasured), the same text through the secret stream decoder,
+// bech32's encode of a secure::secret<32> (class 0 zeros, class 1 random), and the decode of an
+// invalid text whose one character outside the alphabet lies where a class puts it (class 0 the
+// first of the data, class 1 anywhere in it), invalid_character in both. Each case is measured once
 // more as its A/A control (<case>_aa), both classes the class 0 input, prepared by the same
 // instructions. `--case <name>` measures one case alone. Each operation is secret, so that it holds
 // secure's timing guard, which sets DIT where the CPU has it, as a program's secret operation
@@ -28,6 +33,7 @@
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/base64.hpp>
+#include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
@@ -151,6 +157,14 @@ int main(int argc, char** argv) {
                                                  "base64_padding_layout_aa",
                                                  "base64_stream_padding_layout",
                                                  "base64_stream_padding_layout_aa",
+                                                 "bech32_decode",
+                                                 "bech32_decode_aa",
+                                                 "bech32_stream_decode",
+                                                 "bech32_stream_decode_aa",
+                                                 "bech32_encode",
+                                                 "bech32_encode_aa",
+                                                 "bech32_character_layout",
+                                                 "bech32_character_layout_aa",
                                              });
     if (!selection) {
         return 2;
@@ -282,6 +296,77 @@ int main(int argc, char** argv) {
                 static_cast<unsigned>(flushed.has_value()) + static_cast<unsigned>(!verdict));
         },
         {{"text", layout_text.data()}});
+
+    // bech32 decode: the text of 32 zero bytes under "bc", against the text of random bytes, each
+    // encoded unmeasured: the same length, both valid.
+    auto const bech32_part = formats::bech32("bc");
+    std::array<char, 61> bech32_text{};
+    auto const encode_bech32_text = [&](std::array<std::uint8_t, 32> const& bytes) {
+        static_cast<void>(codecs::encode(bech32_part, bytes, std::span{bech32_text}));
+    };
+    measure_with_control(
+        results, *selection, "bech32_decode",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_bytes, drawn_bytes);
+            encode_bech32_text(drawn_bytes);
+        },
+        [&] {
+            auto const decoded = codecs::decode<secure::secret<32>>(
+                bech32_part, std::string_view{bech32_text.data(), bech32_text.size()});
+            byte_sink = decoded ? decoded->bytes()[0] : std::uint8_t{0};
+        },
+        {{"text", bech32_text.data()}});
+
+    // The same texts through the secret stream: sent whole, flushed, received into 32 bytes.
+    std::array<std::uint8_t, 32> bech32_streamed{};
+    measure_with_control(
+        results, *selection, "bech32_stream_decode",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_bytes, drawn_bytes);
+            encode_bech32_text(drawn_bytes);
+        },
+        [&] {
+            auto decoder = codecs::decoder(bech32_part, codecs::secret_operation);
+            bool const sent = decoder.send(std::span<char const>{bech32_text}).has_value();
+            auto const flushed = decoder.flush();
+            auto const received = decoder.receive(std::span{bech32_streamed});
+            byte_sink = static_cast<std::uint8_t>(
+                static_cast<unsigned>(sent) + static_cast<unsigned>(flushed.has_value()) +
+                static_cast<unsigned>(received.has_value()) + bech32_streamed[0]);
+        },
+        {{"text", bech32_text.data()}});
+
+    // bech32 encode: 32 zero bytes, against random bytes.
+    measure_with_control(
+        results, *selection, "bech32_encode",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_bytes, drawn_bytes);
+            std::ranges::copy(drawn_bytes, key.writable().begin());
+        },
+        [&] {
+            auto const encoded = codecs::encode(bech32_part, key);
+            character_sink = encoded ? encoded->data()[3] : '\0';
+        },
+        {{"key", key.bytes().data()}});
+
+    // bech32 decode of an invalid text: the text of zeros with one 'b' among its 52 characters of
+    // data, the first for class 0, where the drawn byte says for class 1; invalid_character in
+    // both.
+    std::array<std::uint8_t, 32> place_draws{};
+    measure_with_control(
+        results, *selection, "bech32_character_layout",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_bytes, place_draws);
+            encode_bech32_text(zero_bytes);
+            bech32_text[3 + (place_draws[0] % 52U)] = 'b';
+        },
+        [&] {
+            auto const decoded = codecs::decode<secure::secret<32>>(
+                bech32_part, std::string_view{bech32_text.data(), bech32_text.size()});
+            byte_sink =
+                decoded ? decoded->bytes()[0] : static_cast<std::uint8_t>(decoded.error().value());
+        },
+        {{"text", bech32_text.data()}});
 
     static_cast<void>(byte_sink);
     static_cast<void>(character_sink);

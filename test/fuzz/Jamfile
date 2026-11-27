@@ -83,4 +83,17 @@ codecs-fuzz over ;
 codecs-fuzz base64 ;
 codecs-fuzz base64url ;
 
-webcpp.lane fuzz : hex_fuzz over_fuzz base64_fuzz base64url_fuzz : native ;
+# bech32, bech32m and bech32 in words mode, each over formats with no
+# human-readable part, which decode any: BIP-173's and BIP-350's valid and
+# invalid strings, their segwit addresses, the other variant's strings, a
+# mixed case, a bad checksum, one of each class of character outside the
+# alphabet (the characters one past each range among them), and two faults.
+# The round trip is under the part the parts decode returned, case folded
+# (pre-flight F8); an input's bytes are made a text under "fuzz", cut to the
+# maximum length (bech32_target.hpp).
+codecs-fuzz bech32 ;
+codecs-fuzz bech32m ;
+codecs-fuzz bech32_words ;
+
+webcpp.lane fuzz : hex_fuzz over_fuzz base64_fuzz base64url_fuzz bech32_fuzz bech32m_fuzz
+    bech32_words_fuzz : native ;

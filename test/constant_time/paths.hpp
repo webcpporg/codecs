@@ -14,7 +14,12 @@
 // of 7 elements (a fixed, public size), received into spans of 5, every input marked secret with
 // Checker::mark_secret; base64's and base64url's, with the padding written and omitted, the same
 // over the same 64 bytes (88 characters with the padding, 86 without: the last group's padding is
-// the result's public length) and over invalid texts of the three faults the data can have. A
+// the result's public length) and over invalid texts of the three faults the data can have;
+// bech32's, the first 32 of those bytes as bytes (bech32("bc"), 61 characters) and their low five
+// bits as words (bech32m("bc").words(), 41 characters), the whole text marked secret, its
+// human-readable part included, since the decoder reads every character by masks and declassifies
+// the separator's position alone, and over invalid texts of each fault the data and the part can
+// have, the encoder's words above 31 among them. A
 // branch or an index on a secret is the checker's report, which fails the run. Each output is then
 // checked to carry the mark, so that the path is traced, where the checker's shadow follows a
 // subtraction's carry (exact_subtraction: memcheck; MemorySanitizer's drops it, secure's
@@ -32,10 +37,12 @@
 #define WEBCPP_TEST_CODECS_CONSTANT_TIME_PATHS_HPP
 
 #include "../support/base64_reference.hpp"
+#include "../support/bech32_reference.hpp"
 #include "../support/constant_time_marks.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/base64.hpp>
+#include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
@@ -563,6 +570,276 @@ int base64_configuration_paths() {
            base64_invalid_paths<Checker, Url, Padded>();
 }
 
+/** The configuration of a bech32 block: the format, its names and its text. */
+template <bool Words>
+struct bech32_configuration {
+    /** The elements: the first 32 of `hex_plain_bytes`, or their low five bits as words. */
+    static std::array<std::uint8_t, 32> elements() {
+        std::array<std::uint8_t, 64> const plain = hex_plain_bytes();
+        std::array<std::uint8_t, 32> chosen{};
+        for (std::size_t index = 0; index < chosen.size(); ++index) {
+            chosen[index] = Words ? static_cast<std::uint8_t>(plain[index] & 31U) : plain[index];
+        }
+        return chosen;
+    }
+
+    /** The characters of the text: "bc", `1`, the data's and the checksum's. */
+    static constexpr std::size_t text_size = Words ? 41 : 61;
+
+    /** The format of the configuration. */
+    static auto format() noexcept {
+        namespace formats = codecs::formats;
+        if constexpr (Words) {
+            return formats::bech32m("bc").words();
+        } else {
+            return formats::bech32("bc");
+        }
+    }
+
+    /** The configuration's name, for a failed check's line. */
+    static constexpr char const* encode_name() noexcept {
+        return Words ? "bech32m words encode" : "bech32 encode";
+    }
+
+    /** The configuration's name, for a failed check's line. */
+    static constexpr char const* decode_name() noexcept {
+        return Words ? "bech32m words decode" : "bech32 decode";
+    }
+
+    /** The configuration's name for its invalid texts, for a failed check's line. */
+    static constexpr char const* invalid_name() noexcept {
+        return Words ? "bech32m words decode of an invalid text"
+                     : "bech32 decode of an invalid text";
+    }
+
+    /** The text of the elements under `part`, written plainly from public bytes by the reference.
+     */
+    static std::array<char, text_size> plain_text(std::string_view part = "bc") {
+        std::array<std::uint8_t, 32> const chosen = elements();
+        std::string const text = reference_bech32_encode(part, chosen, Words, Words);
+        std::array<char, text_size> characters{};
+        std::ranges::copy(text, characters.begin());
+        return characters;
+    }
+};
+
+/** bech32's encode of 32 secret elements: one-shot, the buffer form, secret_text and the stream. */
+template <class Checker, bool Words>
+int bech32_encode_paths() {
+    using configuration = bech32_configuration<Words>;
+    constexpr std::size_t text_size = configuration::text_size;
+    auto const format = configuration::format();
+    char const* const name = configuration::encode_name();
+    std::array<std::uint8_t, 32> const plain = configuration::elements();
+    std::array<char, text_size> const plain_text = configuration::plain_text();
+    std::span<std::uint8_t const> const expected = bytes_of_characters(plain_text);
+    std::array<std::uint8_t, 32> input = plain;
+    Checker::mark_secret(input);
+    int failures = 0;
+
+    // One-shot, the default result: text<90>.
+    auto const one_shot = codecs::encode(format, input);
+    failures += check(one_shot.has_value() && one_shot->size() == text_size, name, ", one-shot");
+    if (one_shot) {
+        failures += traced_and_equal<Checker>(bytes_of_characters(one_shot->view()), expected, name,
+                                              ", one-shot");
+    }
+
+    // The buffer form.
+    std::array<char, text_size> buffer{};
+    auto const into_buffer = codecs::encode(format, input, std::span{buffer});
+    failures +=
+        check(into_buffer.has_value() && *into_buffer == buffer.size(), name, ", buffer form");
+    failures +=
+        traced_and_equal<Checker>(bytes_of_characters(buffer), expected, name, ", buffer form");
+
+    // A secret input: secure::secret<32>'s encode is a secret operation, its result secret_text.
+    secure::secret<32> key;
+    std::ranges::copy(plain, key.writable().begin());
+    Checker::mark_secret(key.writable());
+    auto const secret_text = codecs::encode(format, key);
+    failures += check(secret_text.has_value(), name, ", secret_text");
+    if (secret_text) {
+        failures += traced_and_equal<Checker>(bytes_of_characters(secret_text->view()), expected,
+                                              name, ", secret_text");
+    }
+
+    // The stream, secret, in chunks of 7 received into spans of 5.
+    auto encoder = codecs::encoder(format, codecs::secret_operation);
+    std::array<char, text_size> streamed{};
+    auto const stream_written =
+        stream_through(encoder, std::span<std::uint8_t const>{input}, std::span<char>{streamed});
+    failures +=
+        check(stream_written.has_value() && *stream_written == streamed.size(), name, ", stream");
+    failures +=
+        traced_and_equal<Checker>(bytes_of_characters(streamed), expected, name, ", stream");
+    return failures;
+}
+
+/**
+ bech32's decode of the secret text, with no part in the format and with its own: one-shot, the
+ buffer form, secret_bytes, a typed decode into secure::secret<32> (bytes) and into the parts, and
+ the stream, each verdict held public after the library's declassify.
+*/
+template <class Checker, bool Words>
+int bech32_decode_paths() {
+    namespace tokens = codecs::tokens;
+    using configuration = bech32_configuration<Words>;
+    constexpr std::size_t text_size = configuration::text_size;
+    auto const format = configuration::format();
+    char const* const name = configuration::decode_name();
+    std::array<std::uint8_t, 32> const expected = configuration::elements();
+    std::array<char, text_size> text = configuration::plain_text();
+    Checker::mark_secret(writable_bytes_of_characters(text));
+    std::string_view const marked{text.data(), text.size()};
+    int failures = 0;
+
+    // One-shot, the default result: bytes<51> or bytes<82>, of which 32 are written.
+    auto const one_shot = codecs::decode(format, text);
+    if (check(public_success<Checker>(one_shot.has_value()), name, ", one-shot") == 0) {
+        failures += check(one_shot->size() == expected.size(), name, ", one-shot");
+        failures += traced_and_equal<Checker>(one_shot->view(), expected, name, ", one-shot");
+    } else {
+        ++failures;
+    }
+
+    // The buffer form, with no part in the format: any is accepted.
+    std::array<std::uint8_t, 32> buffer{};
+    auto const into_buffer = codecs::decode(decltype(format){}, marked, std::span{buffer});
+    if (check(public_success<Checker>(into_buffer.has_value()), name, ", buffer form") == 0) {
+        failures += check(*into_buffer == buffer.size(), name, ", buffer form");
+        failures += traced_and_equal<Checker>(buffer, expected, name, ", buffer form");
+    } else {
+        ++failures;
+    }
+
+    // A secret result: secret_bytes, and a typed decode into secure::secret<32>.
+    auto const secret_bytes = codecs::decode(format, text, tokens::secret);
+    if (check(public_success<Checker>(secret_bytes.has_value()), name, ", secret_bytes") == 0) {
+        failures +=
+            traced_and_equal<Checker>(secret_bytes->view(), expected, name, ", secret_bytes");
+    } else {
+        ++failures;
+    }
+    auto const key = codecs::decode<secure::secret<32>>(format, marked);
+    if (check(public_success<Checker>(key.has_value()), name, ", secure::secret<32>") == 0) {
+        failures += traced_and_equal<Checker>(key->bytes(), expected, name, ", secure::secret<32>");
+    } else {
+        ++failures;
+    }
+
+    // The parts: the human-readable part, small letters of the text's, and the data.
+    auto const parts = codecs::decode<typename decltype(format)::parts_type>(format, marked);
+    if (check(public_success<Checker>(parts.has_value()), name, ", parts") == 0) {
+        failures += traced_and_equal<Checker>(parts->data.view(), expected, name, ", parts");
+        std::array<char, 2> const part{'b', 'c'};
+        failures +=
+            traced_and_equal<Checker>(bytes_of_characters(parts->human_readable_part.view()),
+                                      bytes_of_characters(part), name, ", parts' part");
+    } else {
+        ++failures;
+    }
+
+    // The stream, secret, in chunks of 7 received into spans of 5.
+    auto decoder = codecs::decoder(format, codecs::secret_operation);
+    std::array<std::uint8_t, 32> streamed{};
+    auto const stream_written =
+        stream_through(decoder, std::span<char const>{text}, std::span<std::uint8_t>{streamed});
+    if (check(public_success<Checker>(stream_written.has_value()), name, ", stream") == 0) {
+        failures += check(*stream_written == streamed.size(), name, ", stream");
+        failures += traced_and_equal<Checker>(streamed, expected, name, ", stream");
+    } else {
+        ++failures;
+    }
+    return failures;
+}
+
+/**
+ bech32's decode of the secret text with one fault: a character outside the alphabet
+ (invalid_character), a changed checksum (checksum_mismatch), a part other than the format's
+ (invalid_prefix), a letter of the other case (mixed_case) and, over bytes, a non-zero padding bit
+ (invalid_padding); and the encode of words with one above 31 (invalid_character): each verdict
+ accumulated over the whole input and reported once, after the library's declassify, in the
+ buffer form and through the secret stream.
+*/
+template <class Checker, bool Words>
+int bech32_invalid_paths() {
+    using configuration = bech32_configuration<Words>;
+    constexpr std::size_t text_size = configuration::text_size;
+    auto const format = configuration::format();
+    char const* const name = configuration::invalid_name();
+    int failures = 0;
+    auto const expect_the_error = [&](std::array<char, text_size> text, error expected) {
+        Checker::mark_secret(writable_bytes_of_characters(text));
+        std::string_view const invalid{text.data(), text.size()};
+        std::array<std::uint8_t, 82> buffer{};
+        auto const into_buffer = codecs::decode(format, invalid, std::span{buffer});
+        failures += check(
+            !public_success<Checker>(into_buffer.has_value()) && into_buffer.error() == expected,
+            name, ", buffer form");
+        auto decoder = codecs::decoder(format, codecs::secret_operation);
+        std::array<std::uint8_t, 82> streamed{};
+        auto const stream_written =
+            stream_through(decoder, std::span<char const>{text}, std::span<std::uint8_t>{streamed});
+        failures += check(!public_success<Checker>(stream_written.has_value()) &&
+                              stream_written.error() == expected,
+                          name, ", stream");
+    };
+    std::array<char, text_size> text = configuration::plain_text();
+    text[17] = 'b';
+    expect_the_error(text, error::invalid_character);
+    text = configuration::plain_text();
+    text[text_size - 1] = text[text_size - 1] == 'q' ? 'p' : 'q';
+    expect_the_error(text, error::checksum_mismatch);
+    // The text of another part, whose checksum is its own.
+    expect_the_error(configuration::plain_text("bd"), error::invalid_prefix);
+    text = configuration::plain_text();
+    text[0] = 'B';
+    expect_the_error(text, error::mixed_case);
+    if constexpr (!Words) {
+        // A text of one word more: 53 words are 33 bytes and one padding bit, here set.
+        std::array<std::uint8_t, 53> words{};
+        std::array<std::uint8_t, 32> const elements = configuration::elements();
+        std::ranges::transform(std::span{elements}.first(30), words.begin(), [](std::uint8_t byte) {
+            return static_cast<std::uint8_t>(byte & 31U);
+        });
+        words.back() = 1;
+        std::string const padded = reference_bech32_encode("bc", words, false, true);
+        std::array<char, 62> padded_text{};
+        std::ranges::copy(padded, padded_text.begin());
+        Checker::mark_secret(writable_bytes_of_characters(padded_text));
+        std::array<std::uint8_t, 51> buffer{};
+        auto const into_buffer = codecs::decode(
+            format, std::string_view{padded_text.data(), padded_text.size()}, std::span{buffer});
+        failures += check(!public_success<Checker>(into_buffer.has_value()) &&
+                              into_buffer.error() == error::invalid_padding,
+                          name, ", padding");
+    } else {
+        std::array<std::uint8_t, 32> input = configuration::elements();
+        input[20] = 40;
+        Checker::mark_secret(input);
+        std::array<char, text_size> encoded{};
+        auto const refused = codecs::encode(format, input, std::span{encoded});
+        failures += check(!public_success<Checker>(refused.has_value()) &&
+                              refused.error() == error::invalid_character,
+                          "bech32m words encode of a word above 31", ", buffer form");
+        auto encoder = codecs::encoder(format, codecs::secret_operation);
+        auto const stream_written =
+            stream_through(encoder, std::span<std::uint8_t const>{input}, std::span<char>{encoded});
+        failures += check(!public_success<Checker>(stream_written.has_value()) &&
+                              stream_written.error() == error::invalid_character,
+                          "bech32m words encode of a word above 31", ", stream");
+    }
+    return failures;
+}
+
+/** bech32's block in a configuration. */
+template <class Checker, bool Words>
+int bech32_configuration_paths() {
+    return bech32_encode_paths<Checker, Words>() + bech32_decode_paths<Checker, Words>() +
+           bech32_invalid_paths<Checker, Words>();
+}
+
 /** Every format's block, on the checker: the number of failed checks. */
 template <class Checker>
 int format_paths() {
@@ -570,7 +847,9 @@ int format_paths() {
            hex_invalid_paths<Checker>() + base64_configuration_paths<Checker, false, true>() +
            base64_configuration_paths<Checker, false, false>() +
            base64_configuration_paths<Checker, true, false>() +
-           base64_configuration_paths<Checker, true, true>();
+           base64_configuration_paths<Checker, true, true>() +
+           bech32_configuration_paths<Checker, false>() +
+           bech32_configuration_paths<Checker, true>();
 }
 
 #ifdef WEBCPP_TEST_CODECS_PLANTED_HEX
