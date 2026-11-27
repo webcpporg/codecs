@@ -393,7 +393,7 @@ template <class Format>
     auto const written = codecs::encode(format, bytes, std::span{encoded});
     expect(fuzz_allocations() == counted_from, "the buffer form of encode allocated");
     expect(written.has_value() && written.value() == size,
-           "the decoded bytes do not encode to their exact size");
+           "the bytes do not encode to their exact size");
     expect(encoded[size] == untouched_character, "encode wrote past its size");
     return {encoded.begin(), encoded.begin() + static_cast<std::ptrdiff_t>(size)};
 }
