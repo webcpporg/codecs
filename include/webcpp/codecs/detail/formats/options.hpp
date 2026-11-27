@@ -33,4 +33,49 @@ enum class padding : unsigned char {
 
 }  // namespace webcpp::codecs::formats
 
+namespace webcpp::codecs::detail {
+
+/**
+ What the formats that take the padding option have in common as values: the option and the call
+ that chooses it, in the type of the format that derives from it.
+
+ @tparam Format The format's type, which derives from this one (the curiously recurring template).
+ @tparam Default The padding the format has by default.
+*/
+template <class Format, formats::padding Default>
+// A format is an aggregate a program value-initialises, `formats::base64_t{}`, so that the base's
+// constructor must be public.
+// NOLINTNEXTLINE(bugprone-crtp-constructor-accessibility): the formats are public aggregates
+struct padding_options {
+    /** Whether the padding `=` is written; decode requires it exactly then. */
+    formats::padding padding_option = Default;
+
+    /**
+     The format with the padding `chosen`.
+
+     @param chosen The padding.
+     @return The configured format.
+    */
+    [[nodiscard]] constexpr Format operator()(formats::padding chosen) const noexcept {
+        Format configured{};
+        configured.padding_option = chosen;
+        return configured;
+    }
+};
+
+/**
+ Whether a format that takes the padding option writes its padding: any option but
+ `padding::omitted`, so that a value cast into the enum is read as the RFC's own form.
+
+ @tparam Format The format's type.
+ @param format_value The format.
+ @return Whether the padding is written.
+*/
+template <class Format>
+[[nodiscard]] constexpr bool padding_is_written(Format const& format_value) noexcept {
+    return format_value.padding_option != formats::padding::omitted;
+}
+
+}  // namespace webcpp::codecs::detail
+
 #endif  // WEBCPP_CODECS_DETAIL_FORMATS_OPTIONS_HPP

@@ -21,6 +21,7 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base32.hpp>
 #include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
@@ -1255,6 +1256,174 @@ void check_base64_streams() {
 }
 
 /**
+ base32's and base32hex's buffer forms, fixed results, typed decodes into fixed types and secret
+ fixed results allocate nothing, in the window of each.
+*/
+void check_base32_one_shot_forms() {
+    namespace formats = codecs::formats;
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
+    webcpp::secure::secret<32> const key;
+    std::array<char, 56> text{};
+    std::array<std::uint8_t, 35> decoded{};
+    auto const fixed_text = codecs::encode(formats::base32, digest);  // built before the windows
+    auto const hex_text = codecs::encode(formats::base32hex, digest);
+    std::size_t volatile sink = 0;
+    bool volatile verdict = false;
+    test::expect_no_allocation("base32's buffer forms and sizes", [&] {
+        sink = codecs::encoded_size(formats::base32, digest);
+        sink = codecs::max_decoded_size(formats::base32, fixed_text.value().view());
+        auto const written = codecs::encode(formats::base32, digest, text);
+        auto const back = codecs::decode(formats::base32,
+                                         std::string_view{text.data(), written.value()}, decoded);
+        auto const hex_written = codecs::encode(formats::base32hex, digest, text);
+        auto const hex_back = codecs::decode(
+            formats::base32hex, std::string_view{text.data(), hex_written.value()}, decoded);
+        verdict = written.has_value() && written.value() == 56 && back.has_value() &&
+                  back.value() == 32 && hex_written.has_value() && hex_back.has_value() &&
+                  std::ranges::equal(std::span{decoded}.first(32), digest);
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("base32's refused buffer forms", [&] {
+        verdict =
+            codecs::encode(formats::base32, digest, std::span{text}.first(55)).has_value() ||
+            codecs::decode(formats::base32, std::string_view{"MZXW6YQ"}, decoded).has_value() ||
+            codecs::decode(formats::base32, std::string_view{"MZ======"}, decoded).has_value() ||
+            codecs::decode(formats::base32, std::string_view{"MZXW6YT\n"}, decoded).has_value() ||
+            codecs::decode(formats::base32, std::string_view{"MZXW6YTB"},
+                           std::span{decoded}.first(1))
+                .has_value();
+    });
+    BOOST_TEST(!verdict);
+    test::expect_no_allocation("base32's fixed results and tokens", [&] {
+        auto const encoded = codecs::encode(formats::base32, digest);
+        auto const back = codecs::decode(formats::base32, encoded.value());
+        auto const into_array = codecs::decode<std::array<std::uint8_t, 32>>(
+            formats::base32, fixed_text.value().view());
+        auto const into_bytes =
+            codecs::decode<codecs::bytes<35>>(formats::base32hex, hex_text.value().view());
+        auto const into_key = codecs::decode<key_pair>(formats::base32, "AEBA====");
+        auto const through_fixed =
+            codecs::encode(formats::base32, digest, codecs::tokens::fixed<56>{});
+        auto const fixed_back =
+            codecs::decode(formats::base32, fixed_text.value(), codecs::tokens::fixed<35>{});
+        verdict = encoded.has_value() && back.has_value() && into_array.has_value() &&
+                  into_bytes.has_value() && into_key.has_value() && through_fixed.has_value() &&
+                  fixed_back.has_value() && back.value().size() == 32;
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("base32's secret fixed results", [&] {
+        auto const from_key = codecs::encode(formats::base32, key);
+        auto const through_token = codecs::encode(formats::base32, digest, codecs::tokens::secret);
+        auto const into_secret =
+            codecs::decode<webcpp::secure::secret<32>>(formats::base32, fixed_text.value().view());
+        auto const into_secret_bytes =
+            codecs::decode<codecs::secret_bytes<35>>(formats::base32, fixed_text.value().view());
+        auto const secret_back =
+            codecs::decode(formats::base32, fixed_text.value(), codecs::tokens::secret);
+        std::array<char, 56> secret_text{};
+        auto const secret_buffer = codecs::encode(formats::base32, key, std::span{secret_text});
+        verdict = from_key.has_value() && through_token.has_value() && into_secret.has_value() &&
+                  into_secret_bytes.has_value() && secret_back.has_value() &&
+                  secret_buffer.has_value() && codecs::encoded_size(formats::base32, key) == 56;
+    });
+    BOOST_TEST(verdict);
+    static_cast<void>(sink);
+}
+
+/**
+ base32's streams of 1 MiB allocate nothing (the spec's "Streams allocate nothing", on base32):
+ random bytes in random chunks through encoder(base32) piped into decoder(base32) and through
+ base32hex's, drained into a fixed span and compared as it goes; the text of the bytes decoded by
+ a secret decoder likewise.
+*/
+void check_base32_mebibyte() {
+    namespace formats = codecs::formats;
+    std::vector<std::uint8_t> input(std::size_t{1024} * 1024);
+    // A fixed seed, so that every lane and every run sees the same bytes.
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+    std::mt19937_64 generator{20261126};
+    std::ranges::generate(input, [&] { return static_cast<std::uint8_t>(generator()); });
+    std::string const text = codecs::encode(formats::base32, input).value();
+    bool volatile verdict = false;
+    test::expect_no_allocation("1 MiB through pipe(encoder(base32), decoder(base32))", [&] {
+        auto piped =
+            codecs::pipe(codecs::encoder(formats::base32), codecs::decoder(formats::base32));
+        verdict = stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
+                                               std::span<std::uint8_t const>{input}, generator);
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("1 MiB through pipe(encoder(base32hex), decoder(base32hex))", [&] {
+        auto piped =
+            codecs::pipe(codecs::encoder(formats::base32hex), codecs::decoder(formats::base32hex));
+        verdict = stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
+                                               std::span<std::uint8_t const>{input}, generator);
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("1 MiB of base32 text through a secret decoder(base32)", [&] {
+        auto decoder = codecs::decoder(formats::base32, codecs::secret_operation);
+        verdict = stream_in_random_chunks<555>(decoder, test::characters_of(text),
+                                               std::span<std::uint8_t const>{input}, generator);
+    });
+    BOOST_TEST(verdict);
+}
+
+/**
+ base32's small streams allocate nothing once made: encoder(base32hex), a secret
+ decoder(base32hex) and a secret encoder(base32), streamed, moved and reset; and each and buffered
+ in place over encoder(base32).
+*/
+void check_base32_streams() {
+    namespace formats = codecs::formats;
+    bool volatile verdict = false;
+    std::array<std::uint8_t, 7> const bytes{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd};
+    std::array<char, 16> characters{};
+    std::array<std::uint8_t, 9> decoded{};
+    test::expect_no_allocation(
+        "encoder(base32hex), a secret decoder(base32hex) and a secret encoder(base32)", [&] {
+            auto encoder = codecs::encoder(formats::base32hex);
+            bool streamed = encoder.send(bytes).has_value() &&
+                            encoder.receive(std::span{characters}.first(3)).has_value() &&
+                            encoder.receive(std::span{characters}.subspan(3, 5)).has_value() &&
+                            encoder.flush().has_value() &&
+                            encoder.receive(std::span{characters}.subspan(8)).has_value();
+            auto moved{std::move(encoder)};
+            moved.reset();
+            auto secret_decoder = codecs::decoder(formats::base32hex, codecs::secret_operation);
+            streamed =
+                streamed &&
+                secret_decoder.send(std::span<char const>{characters}.first(5)).has_value() &&
+                secret_decoder.receive(decoded).has_value() &&
+                secret_decoder.send(std::span<char const>{characters}.subspan(5, 11)).has_value() &&
+                secret_decoder.receive(std::span{decoded}.subspan(3)).has_value() &&
+                secret_decoder.flush().has_value();
+            auto moved_decoder{std::move(secret_decoder)};
+            moved_decoder.reset();
+            auto secret_encoder = codecs::encoder(formats::base32, codecs::secret_operation);
+            streamed = streamed && secret_encoder.send(bytes).has_value() &&
+                       secret_encoder.receive(std::span{characters}.first(1)).has_value();
+            auto moved_secret{std::move(secret_encoder)};
+            moved_secret.reset();
+            verdict = streamed && characters[0] == 'A' && characters[1] == '4';
+        });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("each and buffered in place over encoder(base32)", [&] {
+        auto each = codecs::each(codecs::encoder(formats::base32), codecs::capacity<8>);
+        bool streamed = each.send(bytes).has_value() &&
+                        each.receive(std::span{characters}.first(1)).has_value() &&
+                        each.receive(std::span{characters}.subspan(1, 1)).has_value();
+        auto buffered = codecs::buffered(codecs::encoder(formats::base32, codecs::secret_operation),
+                                         codecs::capacity<7>);
+        std::array<char, 16> text_buffer{};
+        streamed = streamed && buffered.send(bytes).has_value() && buffered.flush().has_value() &&
+                   buffered.receive(text_buffer).has_value();
+        auto moved_buffered{std::move(buffered)};
+        moved_buffered.reset();
+        verdict = streamed && text_buffer[0] == 'A' && text_buffer[1] == 'E';
+    });
+    BOOST_TEST(verdict);
+}
+
+/**
  bech32's buffer forms, fixed results, typed decodes into fixed types and into its parts, and
  secret fixed results allocate nothing, in the window of each: every form of bech32 is in place
  (owner decision 27).
@@ -1399,6 +1568,9 @@ int main() {
     check_base64_one_shot_forms();
     check_base64_mebibyte();
     check_base64_streams();
+    check_base32_one_shot_forms();
+    check_base32_mebibyte();
+    check_base32_streams();
     check_bech32_one_shot_forms();
     check_bech32_mebibyte();
     return boost::report_errors();

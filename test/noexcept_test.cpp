@@ -14,6 +14,7 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base32.hpp>
 #include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
@@ -633,6 +634,67 @@ static_assert(noexcept(std::declval<base64_decoder&>().reset()));
 static_assert(noexcept(std::declval<secret_base64_encoder&>().receive(std::span<char>{})));
 static_assert(noexcept(std::declval<secret_base64_decoder&>().receive(std::span<std::uint8_t>{})));
 static_assert(noexcept(std::declval<secret_base64_decoder&>().flush()));
+
+// base32 and base32hex (Task 18): the same, over one implementation: the codecs' six functions and
+// the configuring call are noexcept, as are the buffer forms, the fixed and secret fixed results
+// and every call of the streams, public and secret; a heap result is not.
+using base32_codec = codecs::codec<formats::base32_t>;
+using base32hex_codec = codecs::codec<formats::base32hex_t>;
+static_assert(noexcept(base32_codec::max_encoded_size(0)));
+static_assert(noexcept(base32_codec::max_decoded_size(0)));
+static_assert(noexcept(base32_codec::encoded_size(formats::base32,
+                                                  std::span<std::uint8_t const>{})));
+static_assert(noexcept(base32_codec::decoded_size(formats::base32, std::string_view{})));
+static_assert(noexcept(base32_codec::encode(formats::base32, std::span<std::uint8_t const>{},
+                                            std::span<char>{})));
+static_assert(noexcept(base32_codec::decode(formats::base32, std::string_view{},
+                                            std::span<std::uint8_t>{})));
+static_assert(noexcept(base32hex_codec::decode(formats::base32hex, std::string_view{},
+                                               std::span<std::uint8_t>{})));
+static_assert(noexcept(formats::base32(formats::padding::omitted)));
+static_assert(noexcept(formats::base32hex(formats::padding::written)));
+static_assert(noexcept(codecs::encode(formats::base32, std::span<std::uint8_t const>{},
+                                      std::span<char>{})));
+static_assert(noexcept(codecs::decode(formats::base32hex, std::string_view{},
+                                      std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::encoded_size(formats::base32, std::array<std::uint8_t, 2>{})));
+static_assert(noexcept(codecs::encode(formats::base32, std::array<std::uint8_t, 32>{})));
+static_assert(noexcept(codecs::decode(formats::base32hex, codecs::text<56>{})));
+static_assert(noexcept(codecs::decode<std::array<std::uint8_t, 32>>(formats::base32, "ab")));
+static_assert(noexcept(codecs::decode<codecs::bytes<32>>(formats::base32, "ab")));
+static_assert(noexcept(codecs::encode(formats::base32, std::array<std::uint8_t, 2>{},
+                                      codecs::tokens::fixed<8>{})));
+static_assert(noexcept(codecs::encode(formats::base32,
+                                      std::declval<webcpp::secure::secret<32>>())));
+static_assert(noexcept(codecs::decode<webcpp::secure::secret<32>>(formats::base32, "ab")));
+static_assert(!noexcept(codecs::encode(formats::base32, std::vector<std::uint8_t>{})));
+static_assert(!noexcept(codecs::decode(formats::base32hex, std::string_view{})));
+static_assert(!noexcept(codecs::decode(formats::base32, "ab", tokens::return_string)));
+using base32_encoder = decltype(codecs::encoder(formats::base32));
+using base32_decoder = decltype(codecs::decoder(formats::base32hex));
+using secret_base32_encoder = decltype(codecs::encoder(formats::base32, codecs::secret_operation));
+using secret_base32_decoder = decltype(codecs::decoder(formats::base32, codecs::secret_operation));
+static_assert(noexcept(codecs::encoder(formats::base32)));
+static_assert(noexcept(codecs::decoder(formats::base32hex, codecs::secret_operation)));
+static_assert(std::is_nothrow_move_constructible_v<base32_encoder>);
+static_assert(std::is_nothrow_move_assignable_v<base32_decoder>);
+static_assert(std::is_nothrow_move_constructible_v<secret_base32_encoder>);
+static_assert(std::is_nothrow_move_assignable_v<secret_base32_decoder>);
+static_assert(noexcept(std::declval<base32_encoder const&>().transform(
+    std::span<std::uint8_t const>{}, std::span<char>{})));
+static_assert(noexcept(std::declval<base32_decoder const&>().transform(std::span<char const>{},
+                                                                       std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<base32_encoder&>().send(std::span<std::uint8_t const>{})));
+static_assert(noexcept(std::declval<base32_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<base32_encoder&>().flush()));
+static_assert(noexcept(std::declval<base32_encoder&>().reset()));
+static_assert(noexcept(std::declval<base32_decoder&>().send(std::span<char const>{})));
+static_assert(noexcept(std::declval<base32_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<base32_decoder&>().flush()));
+static_assert(noexcept(std::declval<base32_decoder&>().reset()));
+static_assert(noexcept(std::declval<secret_base32_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<secret_base32_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<secret_base32_decoder&>().flush()));
 
 // bech32 and bech32m (Task 17): every instance's codec, the configuring calls, the word helper
 // that writes into a span, the buffer, fixed, secret fixed and parts forms, and every call of the

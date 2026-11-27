@@ -31,51 +31,6 @@
 #include <span>
 #include <string_view>
 
-namespace webcpp::codecs::detail {
-
-/**
- What base64 and base64url have in common as format values: the padding option and the call that
- chooses it, in the type of the format that derives from it.
-
- @tparam Format The format's type, which derives from this one (the curiously recurring template).
- @tparam Url Whether the format is base64url, whose padding is omitted by default.
-*/
-template <class Format, bool Url>
-// A format is an aggregate a program value-initialises, `formats::base64_t{}`, so that the base's
-// constructor must be public.
-// NOLINTNEXTLINE(bugprone-crtp-constructor-accessibility): the formats are public aggregates
-struct base64_options {
-    /** Whether the padding `=` is written; decode requires it exactly then. */
-    formats::padding padding_option = Url ? formats::padding::omitted : formats::padding::written;
-
-    /**
-     The format with the padding `chosen`.
-
-     @param chosen The padding.
-     @return The configured format.
-    */
-    [[nodiscard]] constexpr Format operator()(formats::padding chosen) const noexcept {
-        Format configured{};
-        configured.padding_option = chosen;
-        return configured;
-    }
-};
-
-/**
- Whether a base64 format writes its padding: any option but `padding::omitted`, so that a value
- cast into the enum is read as the RFC's own form.
-
- @tparam Format The format's type.
- @param format_value The format.
- @return Whether the padding is written.
-*/
-template <class Format>
-[[nodiscard]] constexpr bool base64_is_padded(Format const& format_value) noexcept {
-    return format_value.padding_option != formats::padding::omitted;
-}
-
-}  // namespace webcpp::codecs::detail
-
 namespace webcpp::codecs::formats {
 
 /**
@@ -92,7 +47,7 @@ namespace webcpp::codecs::formats {
  comes from are read. Encode and decode, one-shot and streamed, index no table by a data byte and
  branch on none (D12); the text's length, the result's length and its success are public.
 */
-struct base64_t : detail::base64_options<base64_t, false> {
+struct base64_t : detail::padding_options<base64_t, padding::written> {
     /** The format's name. */
     static constexpr std::string_view name = "base64";
 };
@@ -104,7 +59,7 @@ struct base64_t : detail::base64_options<base64_t, false> {
  It is base64's format in everything but the alphabet and the default padding: a text with `+` or
  `/` is @ref error::invalid_character.
 */
-struct base64url_t : detail::base64_options<base64url_t, true> {
+struct base64url_t : detail::padding_options<base64url_t, padding::omitted> {
     /** The format's name. */
     static constexpr std::string_view name = "base64url";
 };
@@ -161,7 +116,7 @@ struct base64_codec {
     */
     static constexpr std::size_t encoded_size(Format const& format_value,
                                               std::span<std::uint8_t const> input_bytes) noexcept {
-        return base64_text_size(input_bytes.size(), base64_is_padded(format_value));
+        return base64_text_size(input_bytes.size(), padding_is_written(format_value));
     }
 
     /**
@@ -174,7 +129,7 @@ struct base64_codec {
     */
     [[nodiscard]] static result<std::size_t> decoded_size(
         Format const& format_value, std::string_view text_characters) noexcept {
-        base64_reader<Url> reader{base64_is_padded(format_value)};
+        base64_reader<Url> reader{padding_is_written(format_value)};
         for (char const text_character : text_characters) {
             static_cast<void>(reader.read(text_character));
         }
@@ -207,7 +162,7 @@ struct base64_codec {
             return error::output_too_small;
         }
         base64_encode_bytes<Url>(input_bytes, output_characters.first(written_size),
-                                 base64_is_padded(format_value));
+                                 padding_is_written(format_value));
         return written_size;
     }
 
@@ -237,7 +192,7 @@ struct base64_codec {
         // result when it is below the public count: every byte is written after the character that
         // completes it is read, below that character, so that the text may be the output's own
         // storage. Which characters are `=` decides nothing here.
-        base64_reader<Url> reader{base64_is_padded(format_value)};
+        base64_reader<Url> reader{padding_is_written(format_value)};
         std::size_t byte_index = 0;
         for (char const text_character : text_characters) {
             bool const completes_a_byte = reader.column() != 0;
@@ -294,7 +249,7 @@ struct base64_stream_codec {
          @param format_value The format.
         */
         explicit encoder(Format const& format_value) noexcept
-            : padded_(base64_is_padded(format_value)) {}
+            : padded_(padding_is_written(format_value)) {}
 
         /** A copy of the state, borrowing what the other borrows; a secret stream has none. */
         encoder(encoder const&) noexcept
@@ -542,7 +497,7 @@ struct base64_stream_codec {
          @param format_value The format.
         */
         explicit decoder(Format const& format_value) noexcept
-            : reader_(base64_is_padded(format_value)) {}
+            : reader_(padding_is_written(format_value)) {}
 
         /** A copy of the state, borrowing what the other borrows; a secret stream has none. */
         decoder(decoder const&) noexcept

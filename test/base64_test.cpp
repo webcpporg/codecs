@@ -77,9 +77,9 @@ static_assert(static_cast<unsigned>(formats::padding::omitted) == 2U);
 static_assert(std::is_same_v<std::underlying_type_t<formats::padding>, unsigned char>);
 // A value of neither enumerator, cast from another integer, is read as written, RFC 4648's own
 // form: the padding is omitted for padding::omitted alone (formats::padding's rule).
-static_assert(codecs::detail::base64_is_padded(formats::base64(formats::padding{0})));
-static_assert(codecs::detail::base64_is_padded(formats::base64url(formats::padding{3})));
-static_assert(!codecs::detail::base64_is_padded(formats::base64(formats::padding::omitted)));
+static_assert(codecs::detail::padding_is_written(formats::base64(formats::padding{0})));
+static_assert(codecs::detail::padding_is_written(formats::base64url(formats::padding{3})));
+static_assert(!codecs::detail::padding_is_written(formats::base64(formats::padding::omitted)));
 static_assert(codecs::encoded_size(formats::base64url(formats::padding{0}),
                                    std::array<std::uint8_t, 1>{}) == 4);
 

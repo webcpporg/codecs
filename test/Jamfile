@@ -28,7 +28,7 @@ rule codecs-compile ( name : sources + : requirements * : targets * )
 
 webcpp.headers-alone codecs : ../include :
     codecs.hpp codecs/config.hpp codecs/detail/core/*.hpp
-    codecs/hex.hpp codecs/base64.hpp codecs/bech32.hpp codecs/detail/formats/*.hpp ;
+    codecs/hex.hpp codecs/base32.hpp codecs/base64.hpp codecs/bech32.hpp codecs/detail/formats/*.hpp ;
 
 # config.hpp defines WEBCPP_CODECS_NO_EXCEPTIONS exactly when webcpp has no
 # exceptions, keeps it when a developer defines it, and defines it when
@@ -117,6 +117,16 @@ codecs-run hex : hex_test.cpp ;
 # moved-from stream restarts; a secret stream's carries wiped, as secure's wipe
 # seam records it.
 codecs-run hex_stream : hex_stream_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# base32 and base32hex (D13): RFC 4648's vectors in both alphabets and both
+# paddings, from either case, every error of the format and the lowest of two
+# faults, every byte value as a character at every place of a group against a
+# plain reference, a text decoded in its own storage, the bounds at SIZE_MAX.
+codecs-run base32 : base32_test.cpp ;
+# base32 as a stream (D20): every chunking equals the one-shot form, its errors
+# come after flush, a secret stream's pending state is wiped as secure's wipe
+# seam records it.
+codecs-run base32_stream : base32_stream_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+
 # base64 and base64url (D13): RFC 4648's vectors in both alphabets and both
 # paddings, every error of the format, every byte value as a character at each
 # place of a group against a plain reference, the bounds at SIZE_MAX, empty

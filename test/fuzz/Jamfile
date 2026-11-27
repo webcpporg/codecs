@@ -75,6 +75,15 @@ codecs-fuzz hex ;
 # and each link's faults.
 codecs-fuzz over ;
 
+# base32 and base32hex: RFC 4648's texts with the padding and without it, in
+# either case, the symbols of each alphabet and the other's, non-zero trailing
+# bits of each length of the last group, a length no encoding has, a run of `=`
+# of every length and in every place, one of each class of character that is no
+# symbol (the characters one past each range among them), and two faults. Each
+# target checks both paddings.
+codecs-fuzz base32 ;
+codecs-fuzz base32hex ;
+
 # base64 and base64url: RFC 4648's texts with the padding and without it, the
 # symbols of each alphabet and the other's, non-zero trailing bits, a length no
 # encoding has, padding out of place, one of each class of character that is no
@@ -95,5 +104,5 @@ codecs-fuzz bech32 ;
 codecs-fuzz bech32m ;
 codecs-fuzz bech32_words ;
 
-webcpp.lane fuzz : hex_fuzz over_fuzz base64_fuzz base64url_fuzz bech32_fuzz bech32m_fuzz
-    bech32_words_fuzz : native ;
+webcpp.lane fuzz : hex_fuzz over_fuzz base32_fuzz base32hex_fuzz base64_fuzz base64url_fuzz
+    bech32_fuzz bech32m_fuzz bech32_words_fuzz : native ;
