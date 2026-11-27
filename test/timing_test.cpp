@@ -21,6 +21,7 @@
 #include "support/secret_tokens.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 #include <webcpp/secure/timing_guard.hpp>
@@ -270,6 +271,46 @@ void the_scenario_on_hex() {
     });
 }
 
+/**
+ The spec's scenario on base64 and base64url: a secret type encoded in either enters one guard,
+ held by codecs' function, and public bytes none; so does a secret decode, and a public one none.
+ base64's codecs hold no guard of their own: the one counted is the core's.
+*/
+void the_scenario_on_base64() {
+    key32 const key{};
+    std::array<std::uint8_t, 32> const public_bytes{};
+    expect_one_guard("webcpp::codecs::encode",
+                     [&] { BOOST_TEST(codecs::encode(formats::base64, key).has_value()); });
+    expect_one_guard("webcpp::codecs::encode",
+                     [&] { BOOST_TEST(codecs::encode(formats::base64url, key).has_value()); });
+    expect_no_guard([&] {
+        BOOST_TEST(codecs::encode(formats::base64, public_bytes).has_value());
+        BOOST_TEST(codecs::encode(formats::base64url, public_bytes).has_value());
+    });
+    std::string const text_value(44, 'A');
+    expect_one_guard("webcpp::codecs::decode", [&] {
+        BOOST_TEST(codecs::decode<secure::secret<33>>(formats::base64, text_value).has_value());
+    });
+    expect_one_guard("webcpp::codecs::decode", [&] {
+        BOOST_TEST(codecs::decode<codecs::secret_bytes<33>>(
+                       formats::base64url(formats::padding::written), text_value)
+                       .has_value());
+    });
+    expect_no_guard([&] {
+        BOOST_TEST(codecs::decode(formats::base64, text_value).has_value());
+        BOOST_TEST(codecs::decode<codecs::bytes<33>>(formats::base64, text_value).has_value());
+    });
+    // The codecs called directly, as the core calls them, hold none.
+    std::array<char, 44> buffer{};
+    expect_no_guard([&] {
+        BOOST_TEST(codecs::codec<formats::base64_t>::encode(formats::base64, public_bytes, buffer)
+                       .has_value());
+        BOOST_TEST(codecs::codec<formats::base64url_t>::encode(
+                       formats::base64url(formats::padding::written), public_bytes, buffer)
+                       .has_value());
+    });
+}
+
 /** Whether the guard acts here (WEBCPP_SECURE_TIMING_COVERED) and the CPU has DIT. */
 bool dit_applies() {
 #ifdef WEBCPP_SECURE_TIMING_COVERED
@@ -299,6 +340,7 @@ int main() {
     timing::a_secret_operation_enters_one_guard();
     timing::a_secret_decode_enters_one_guard();
     timing::the_scenario_on_hex();
+    timing::the_scenario_on_base64();
     timing::dit_is_set_while_a_secret_encodes();
     return boost::report_errors();
 }

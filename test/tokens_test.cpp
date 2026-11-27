@@ -14,6 +14,7 @@
 #include "support/shrinking.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base64.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 
@@ -319,6 +320,27 @@ void a_capacity_is_compared_before_prepare() {
     BOOST_TEST(fixed_too_small.error() == codecs::error::output_too_small);
     auto const fixed_heap_too_small = codecs::encode(test::letters, forty, tokens::fixed<54>{});
     BOOST_TEST(fixed_heap_too_small.error() == codecs::error::output_too_small);
+    // The spec's scenario on base64: 40 bytes are 56 characters with the padding, past a capacity
+    // of 54, and no prepare is called; 39 bytes are 52, which fit.
+    namespace formats = webcpp::codecs::formats;
+    capped_token base64_capped;
+    auto const base64_too_small =
+        codecs::encode(formats::base64, std::array<std::uint8_t, 40>{}, base64_capped);
+    BOOST_TEST(!base64_too_small.has_value());
+    BOOST_TEST(base64_too_small.error() == codecs::error::output_too_small);
+    BOOST_TEST_EQ(base64_capped.prepare_calls, 0);
+    BOOST_TEST_EQ(base64_capped.result_calls, 0);
+    auto const base64_fixed_too_small =
+        codecs::encode(formats::base64, std::array<std::uint8_t, 40>{}, tokens::fixed<54>{});
+    BOOST_TEST(!base64_fixed_too_small.has_value());
+    BOOST_TEST(base64_fixed_too_small.error() == codecs::error::output_too_small);
+    auto const base64_heap_too_small = codecs::encode(formats::base64, forty, tokens::fixed<54>{});
+    BOOST_TEST(base64_heap_too_small.error() == codecs::error::output_too_small);
+    auto const base64_fits =
+        codecs::encode(formats::base64, std::vector<std::uint8_t>(39), base64_capped);
+    BOOST_TEST(base64_fits.has_value());
+    BOOST_TEST_EQ(base64_capped.prepare_calls, 1);
+    BOOST_TEST_EQ(base64_capped.prepared_size, 52U);
     // A data member called capacity is no capacity: the token is used and not compared.
     member_capacity_token member_token;
     BOOST_TEST(codecs::encode(test::letters, forty, member_token).has_value());

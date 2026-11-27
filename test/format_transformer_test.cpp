@@ -21,6 +21,8 @@
 #include "support/tagged_letters.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base64.hpp>
+#include <webcpp/codecs/hex.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 
@@ -737,6 +739,70 @@ void over_streams_through_a_pipe() {
 }
 
 /**
+ The spec's "A stream over equals the one-shot over": 1000 random bytes streamed through
+ `pipe(encoder(base64), encoder(hex))` in chunks of 7 and drained into a `std::string` equal the
+ one-shot `encode(over{hex, base64}, bytes)`; the decoding pipe gives the bytes back, and the
+ stream of the `over` itself, which is that pipe, equals its one-shot form for every chunking.
+*/
+void base64_into_hex_through_a_pipe() {
+    namespace formats = webcpp::codecs::formats;
+    std::vector<std::uint8_t> const bytes = test::random_bytes(1000);
+    auto const expected = codecs::encode(codecs::over{formats::hex, formats::base64}, bytes);
+    BOOST_TEST(expected.has_value());
+    auto piped = codecs::pipe(codecs::encoder(formats::base64), codecs::encoder(formats::hex));
+    std::string streamed;
+    auto const text_sink = [&streamed](std::span<char const> piece) {
+        streamed.append(piece.data(), piece.size());
+    };
+    for (std::size_t offset = 0; offset < bytes.size(); offset += 7) {
+        std::span<std::uint8_t const> const chunk = std::span<std::uint8_t const>{bytes}.subspan(
+            offset, std::min<std::size_t>(7, bytes.size() - offset));
+        std::size_t sent = 0;
+        while (sent < chunk.size()) {
+            auto const accepted = piped.send(chunk.subspan(sent));
+            BOOST_TEST(accepted.has_value());
+            if (!accepted) {
+                return;
+            }
+            sent += accepted->count;
+            BOOST_TEST(codecs::drain(piped, text_sink).has_value());
+        }
+    }
+    BOOST_TEST(piped.flush().has_value());
+    BOOST_TEST(codecs::drain(piped, text_sink).has_value());
+    BOOST_TEST(expected.has_value() && streamed == expected.value());
+    // The decoding pipe, hex into base64, reads the text back.
+    auto unpiped = codecs::pipe(codecs::decoder(formats::hex), codecs::decoder(formats::base64));
+    std::vector<std::uint8_t> back;
+    auto const byte_sink = [&back](std::span<std::uint8_t const> piece) {
+        back.insert(back.end(), piece.begin(), piece.end());
+    };
+    for (std::size_t offset = 0; offset < streamed.size(); offset += 7) {
+        std::span<char const> const chunk = test::characters_of(streamed).subspan(
+            offset, std::min<std::size_t>(7, streamed.size() - offset));
+        std::size_t sent = 0;
+        while (sent < chunk.size()) {
+            auto const accepted = unpiped.send(chunk.subspan(sent));
+            BOOST_TEST(accepted.has_value());
+            if (!accepted) {
+                return;
+            }
+            sent += accepted->count;
+            BOOST_TEST(codecs::drain(unpiped, byte_sink).has_value());
+        }
+    }
+    BOOST_TEST(unpiped.flush().has_value());
+    BOOST_TEST(codecs::drain(unpiped, byte_sink).has_value());
+    BOOST_TEST(back == bytes);
+    // Every chunking of the over's own stream equals its one-shot form.
+    std::span<std::uint8_t const> const twenty = std::span<std::uint8_t const>{bytes}.first(20);
+    auto over_encoder = codecs::encoder(codecs::over{formats::hex, formats::base64});
+    test::expect_every_chunking(
+        over_encoder, twenty,
+        codecs::encode(codecs::over{formats::hex, formats::base64}, twenty).value());
+}
+
+/**
  A moved-from encoder or decoder is in the state reset leaves and converts a new input from the
  start, while the target goes on with the stream it took (Review Focus 5): letters' encoder with a
  letter pending, its decoder with a letter held, and over's encoder, moved by construction and by
@@ -865,6 +931,7 @@ int main() {
     an_error_stays_until_reset();
     transform_is_the_buffer_form();
     over_streams_through_a_pipe();
+    base64_into_hex_through_a_pipe();
     a_moved_from_transformer_restarts();
     a_secret_transformer_runs_the_secret_arithmetic();
     a_holding_decoder_gives_what_it_read();

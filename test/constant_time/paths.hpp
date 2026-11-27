@@ -12,13 +12,16 @@
 // to a secret result (secret_text, secret_bytes and a typed decode into secure::secret<64>), and
 // streams them through encoder(hex, secret_operation) and decoder(hex, secret_operation) in chunks
 // of 7 elements (a fixed, public size), received into spans of 5, every input marked secret with
-// Checker::mark_secret. A branch or an index on a secret is the checker's report, which fails the
-// run. Each output is then checked to carry the mark, so that the path is traced, where the
-// checker's shadow follows a subtraction's carry (exact_subtraction: memcheck; MemorySanitizer's
-// drops it, secure's msan_test.cpp says more), then marked public and checked against the plain
-// value, so that the path also computed what it should. A decode's verdict, and an invalid text's
-// error, is the library's own branch, after its secure::declassify: Checker::verdict then holds the
-// result's success public, as a caller's branch on it needs.
+// Checker::mark_secret; base64's and base64url's, with the padding written and omitted, the same
+// over the same 64 bytes (88 characters with the padding, 86 without: the last group's padding is
+// the result's public length) and over invalid texts of the three faults the data can have. A
+// branch or an index on a secret is the checker's report, which fails the run. Each output is then
+// checked to carry the mark, so that the path is traced, where the checker's shadow follows a
+// subtraction's carry (exact_subtraction: memcheck; MemorySanitizer's drops it, secure's
+// msan_test.cpp says more), then marked public and checked against the plain value, so that the
+// path also computed what it should. A decode's verdict, and an invalid text's error, is the
+// library's own branch, after its secure::declassify: Checker::verdict then holds the result's
+// success public, as a caller's branch on it needs.
 //
 // The planted leak, a function of its own that a checker's report names in its first frame (the
 // drivers' --in), is compiled only into the planted programs, which run it before every path:
@@ -28,9 +31,11 @@
 #ifndef WEBCPP_TEST_CODECS_CONSTANT_TIME_PATHS_HPP
 #define WEBCPP_TEST_CODECS_CONSTANT_TIME_PATHS_HPP
 
+#include "../support/base64_reference.hpp"
 #include "../support/constant_time_marks.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
@@ -42,6 +47,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace webcpp::codecs::test {
@@ -320,10 +326,224 @@ int hex_invalid_paths() {
     return failures;
 }
 
+/** The configuration of the base64 pair a block runs: the format and its names. */
+template <bool Url, bool Padded>
+struct base64_configuration {
+    /** The characters of the 64 bytes: four a group, the padding written or omitted. */
+    static constexpr std::size_t text_size = Padded ? 88 : 86;
+
+    /** The format of the configuration. */
+    static auto format() noexcept {
+        namespace formats = codecs::formats;
+        constexpr auto option = Padded ? formats::padding::written : formats::padding::omitted;
+        if constexpr (Url) {
+            return formats::base64url(option);
+        } else {
+            return formats::base64(option);
+        }
+    }
+
+    /** The configuration's name, for a failed check's line. */
+    static constexpr char const* encode_name() noexcept {
+        return Url ? (Padded ? "base64url(written) encode" : "base64url encode")
+                   : (Padded ? "base64 encode" : "base64(omitted) encode");
+    }
+
+    /** The configuration's name, for a failed check's line. */
+    static constexpr char const* decode_name() noexcept {
+        return Url ? (Padded ? "base64url(written) decode" : "base64url decode")
+                   : (Padded ? "base64 decode" : "base64(omitted) decode");
+    }
+
+    /** The text of `hex_plain_bytes`, written plainly from public bytes by the reference. */
+    static std::array<char, text_size> plain_text() {
+        std::string const text = reference_base64_encode(hex_plain_bytes(), Url, Padded);
+        std::array<char, text_size> characters{};
+        std::ranges::copy(text, characters.begin());
+        return characters;
+    }
+};
+
+/** base64's encode of 64 secret bytes: one-shot, the buffer form, secret_text and the stream. */
+template <class Checker, bool Url, bool Padded>
+int base64_encode_paths() {
+    using configuration = base64_configuration<Url, Padded>;
+    constexpr std::size_t text_size = configuration::text_size;
+    auto const format = configuration::format();
+    char const* const name = configuration::encode_name();
+    std::array<std::uint8_t, 64> const plain = hex_plain_bytes();
+    std::array<char, text_size> const plain_text = configuration::plain_text();
+    std::span<std::uint8_t const> const expected = bytes_of_characters(plain_text);
+    std::array<std::uint8_t, 64> input = plain;
+    Checker::mark_secret(input);
+    int failures = 0;
+
+    // One-shot, the default result: text<88>, of which the first text_size characters are written.
+    auto const one_shot = codecs::encode(format, input);
+    failures += check(one_shot.has_value() && one_shot->size() == text_size, name, ", one-shot");
+    if (one_shot) {
+        failures += traced_and_equal<Checker>(bytes_of_characters(one_shot->view()), expected, name,
+                                              ", one-shot");
+    }
+
+    // The buffer form.
+    std::array<char, text_size> buffer{};
+    auto const into_buffer = codecs::encode(format, input, std::span{buffer});
+    failures +=
+        check(into_buffer.has_value() && *into_buffer == buffer.size(), name, ", buffer form");
+    failures +=
+        traced_and_equal<Checker>(bytes_of_characters(buffer), expected, name, ", buffer form");
+
+    // A secret input: secure::secret<64>'s encode is a secret operation, its result secret_text.
+    secure::secret<64> key;
+    std::ranges::copy(plain, key.writable().begin());
+    Checker::mark_secret(key.writable());
+    auto const secret_text = codecs::encode(format, key);
+    failures += check(secret_text.has_value(), name, ", secret_text");
+    if (secret_text) {
+        failures += traced_and_equal<Checker>(bytes_of_characters(secret_text->view()), expected,
+                                              name, ", secret_text");
+    }
+
+    // The stream, secret, in chunks of 7 received into spans of 5.
+    auto encoder = codecs::encoder(format, codecs::secret_operation);
+    std::array<char, text_size> streamed{};
+    auto const stream_written =
+        stream_through(encoder, std::span<std::uint8_t const>{input}, std::span<char>{streamed});
+    failures +=
+        check(stream_written.has_value() && *stream_written == streamed.size(), name, ", stream");
+    failures +=
+        traced_and_equal<Checker>(bytes_of_characters(streamed), expected, name, ", stream");
+    return failures;
+}
+
+/**
+ base64's decode of the 64 bytes' secret text: one-shot, the buffer form, secret_bytes, a typed
+ decode into secure::secret<64> and the stream, each verdict held public after the library's
+ declassify.
+*/
+template <class Checker, bool Url, bool Padded>
+int base64_decode_paths() {
+    namespace tokens = codecs::tokens;
+    using configuration = base64_configuration<Url, Padded>;
+    constexpr std::size_t text_size = configuration::text_size;
+    auto const format = configuration::format();
+    char const* const name = configuration::decode_name();
+    std::array<std::uint8_t, 64> const expected = hex_plain_bytes();
+    std::array<char, text_size> text = configuration::plain_text();
+    Checker::mark_secret(writable_bytes_of_characters(text));
+    int failures = 0;
+
+    // One-shot, the default result: bytes<66>, of which 64 are written.
+    auto const one_shot = codecs::decode(format, text);
+    if (check(public_success<Checker>(one_shot.has_value()), name, ", one-shot") == 0) {
+        failures += check(one_shot->size() == expected.size(), name, ", one-shot");
+        failures += traced_and_equal<Checker>(one_shot->view(), expected, name, ", one-shot");
+    } else {
+        ++failures;
+    }
+
+    // The buffer form.
+    std::array<std::uint8_t, 64> buffer{};
+    auto const into_buffer =
+        codecs::decode(format, std::string_view{text.data(), text.size()}, std::span{buffer});
+    if (check(public_success<Checker>(into_buffer.has_value()), name, ", buffer form") == 0) {
+        failures += check(*into_buffer == buffer.size(), name, ", buffer form");
+        failures += traced_and_equal<Checker>(buffer, expected, name, ", buffer form");
+    } else {
+        ++failures;
+    }
+
+    // A secret result: secret_bytes<66>, and a typed decode into secure::secret<64>.
+    auto const secret_bytes = codecs::decode(format, text, tokens::secret);
+    if (check(public_success<Checker>(secret_bytes.has_value()), name, ", secret_bytes") == 0) {
+        failures +=
+            traced_and_equal<Checker>(secret_bytes->view(), expected, name, ", secret_bytes");
+    } else {
+        ++failures;
+    }
+    auto const key =
+        codecs::decode<secure::secret<64>>(format, std::string_view{text.data(), text.size()});
+    if (check(public_success<Checker>(key.has_value()), name, ", secure::secret<64>") == 0) {
+        failures += traced_and_equal<Checker>(key->bytes(), expected, name, ", secure::secret<64>");
+    } else {
+        ++failures;
+    }
+
+    // The stream, secret, in chunks of 7 received into spans of 5.
+    auto decoder = codecs::decoder(format, codecs::secret_operation);
+    std::array<std::uint8_t, 64> streamed{};
+    auto const stream_written =
+        stream_through(decoder, std::span<char const>{text}, std::span<std::uint8_t>{streamed});
+    if (check(public_success<Checker>(stream_written.has_value()), name, ", stream") == 0) {
+        failures += check(*stream_written == streamed.size(), name, ", stream");
+        failures += traced_and_equal<Checker>(streamed, expected, name, ", stream");
+    } else {
+        ++failures;
+    }
+    return failures;
+}
+
+/**
+ base64's decode of the secret text with one fault of the data: a character that is no symbol
+ (invalid_character), non-zero trailing bits (invalid_padding) and a `=` out of its place
+ (invalid_padding): the verdict is accumulated over the whole text and reported once, after the
+ library's declassify, in the buffer form and through the secret stream.
+*/
+template <class Checker, bool Url, bool Padded>
+int base64_invalid_paths() {
+    using configuration = base64_configuration<Url, Padded>;
+    constexpr std::size_t text_size = configuration::text_size;
+    auto const format = configuration::format();
+    char const* const name = "base64 decode of an invalid text";
+    int failures = 0;
+    auto const expect_the_error = [&](std::array<char, text_size> text, error expected) {
+        Checker::mark_secret(writable_bytes_of_characters(text));
+        std::string_view const invalid{text.data(), text.size()};
+        std::array<std::uint8_t, 66> buffer{};
+        auto const into_buffer = codecs::decode(format, invalid, std::span{buffer});
+        failures += check(
+            !public_success<Checker>(into_buffer.has_value()) && into_buffer.error() == expected,
+            name, ", buffer form");
+        auto decoder = codecs::decoder(format, codecs::secret_operation);
+        std::array<std::uint8_t, 66> streamed{};
+        auto const stream_written =
+            stream_through(decoder, std::span<char const>{text}, std::span<std::uint8_t>{streamed});
+        failures += check(!public_success<Checker>(stream_written.has_value()) &&
+                              stream_written.error() == expected,
+                          name, ", stream");
+    };
+    std::array<char, text_size> text = configuration::plain_text();
+    text[41] = '*';
+    expect_the_error(text, error::invalid_character);
+    // The last group's second symbol is 'g' (32), whose four low bits are zero: 'h' sets one.
+    text = configuration::plain_text();
+    text[text_size - (Padded ? 3 : 1)] = 'h';
+    expect_the_error(text, error::invalid_padding);
+    // A `=` where a symbol is: after the padding of the last group's third place, or in the
+    // unpadded text, which has no padding.
+    text = configuration::plain_text();
+    text[text_size - 1] = Padded ? 'A' : '=';
+    expect_the_error(text, error::invalid_padding);
+    return failures;
+}
+
+/** base64's block in a configuration. */
+template <class Checker, bool Url, bool Padded>
+int base64_configuration_paths() {
+    return base64_encode_paths<Checker, Url, Padded>() +
+           base64_decode_paths<Checker, Url, Padded>() +
+           base64_invalid_paths<Checker, Url, Padded>();
+}
+
 /** Every format's block, on the checker: the number of failed checks. */
 template <class Checker>
 int format_paths() {
-    return hex_encode_paths<Checker>() + hex_decode_paths<Checker>() + hex_invalid_paths<Checker>();
+    return hex_encode_paths<Checker>() + hex_decode_paths<Checker>() +
+           hex_invalid_paths<Checker>() + base64_configuration_paths<Checker, false, true>() +
+           base64_configuration_paths<Checker, false, false>() +
+           base64_configuration_paths<Checker, true, false>() +
+           base64_configuration_paths<Checker, true, true>();
 }
 
 #ifdef WEBCPP_TEST_CODECS_PLANTED_HEX

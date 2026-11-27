@@ -14,6 +14,7 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
@@ -570,3 +571,64 @@ static_assert(noexcept(std::declval<secret_hex_decoder&>().receive(std::span<std
 static_assert(noexcept(std::declval<secret_hex_decoder&>().flush()));
 
 }  // namespace
+
+// base64 and base64url (Task 16): the same, over one implementation: the codecs' six functions and
+// the configuring call are noexcept, as are the buffer forms, the fixed and secret fixed results
+// and every call of the streams, public and secret; a heap result is not.
+using base64_codec = codecs::codec<formats::base64_t>;
+using base64url_codec = codecs::codec<formats::base64url_t>;
+static_assert(noexcept(base64_codec::max_encoded_size(0)));
+static_assert(noexcept(base64_codec::max_decoded_size(0)));
+static_assert(noexcept(base64_codec::encoded_size(formats::base64,
+                                                  std::span<std::uint8_t const>{})));
+static_assert(noexcept(base64_codec::decoded_size(formats::base64, std::string_view{})));
+static_assert(noexcept(base64_codec::encode(formats::base64, std::span<std::uint8_t const>{},
+                                            std::span<char>{})));
+static_assert(noexcept(base64_codec::decode(formats::base64, std::string_view{},
+                                            std::span<std::uint8_t>{})));
+static_assert(noexcept(base64url_codec::decode(formats::base64url, std::string_view{},
+                                               std::span<std::uint8_t>{})));
+static_assert(noexcept(formats::base64(formats::padding::omitted)));
+static_assert(noexcept(formats::base64url(formats::padding::written)));
+static_assert(noexcept(codecs::encode(formats::base64, std::span<std::uint8_t const>{},
+                                      std::span<char>{})));
+static_assert(noexcept(codecs::decode(formats::base64url, std::string_view{},
+                                      std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::encoded_size(formats::base64, std::array<std::uint8_t, 2>{})));
+static_assert(noexcept(codecs::encode(formats::base64, std::array<std::uint8_t, 32>{})));
+static_assert(noexcept(codecs::decode(formats::base64url, codecs::text<43>{})));
+static_assert(noexcept(codecs::decode<std::array<std::uint8_t, 32>>(formats::base64, "ab")));
+static_assert(noexcept(codecs::decode<codecs::bytes<32>>(formats::base64, "ab")));
+static_assert(noexcept(codecs::encode(formats::base64, std::array<std::uint8_t, 2>{},
+                                      codecs::tokens::fixed<4>{})));
+static_assert(noexcept(codecs::encode(formats::base64,
+                                      std::declval<webcpp::secure::secret<32>>())));
+static_assert(noexcept(codecs::decode<webcpp::secure::secret<32>>(formats::base64, "ab")));
+static_assert(!noexcept(codecs::encode(formats::base64, std::vector<std::uint8_t>{})));
+static_assert(!noexcept(codecs::decode(formats::base64url, std::string_view{})));
+static_assert(!noexcept(codecs::decode(formats::base64, "ab", tokens::return_string)));
+using base64_encoder = decltype(codecs::encoder(formats::base64));
+using base64_decoder = decltype(codecs::decoder(formats::base64url));
+using secret_base64_encoder = decltype(codecs::encoder(formats::base64, codecs::secret_operation));
+using secret_base64_decoder = decltype(codecs::decoder(formats::base64, codecs::secret_operation));
+static_assert(noexcept(codecs::encoder(formats::base64)));
+static_assert(noexcept(codecs::decoder(formats::base64url, codecs::secret_operation)));
+static_assert(std::is_nothrow_move_constructible_v<base64_encoder>);
+static_assert(std::is_nothrow_move_assignable_v<base64_decoder>);
+static_assert(std::is_nothrow_move_constructible_v<secret_base64_encoder>);
+static_assert(std::is_nothrow_move_assignable_v<secret_base64_decoder>);
+static_assert(noexcept(std::declval<base64_encoder const&>().transform(
+    std::span<std::uint8_t const>{}, std::span<char>{})));
+static_assert(noexcept(std::declval<base64_decoder const&>().transform(std::span<char const>{},
+                                                                       std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<base64_encoder&>().send(std::span<std::uint8_t const>{})));
+static_assert(noexcept(std::declval<base64_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<base64_encoder&>().flush()));
+static_assert(noexcept(std::declval<base64_encoder&>().reset()));
+static_assert(noexcept(std::declval<base64_decoder&>().send(std::span<char const>{})));
+static_assert(noexcept(std::declval<base64_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<base64_decoder&>().flush()));
+static_assert(noexcept(std::declval<base64_decoder&>().reset()));
+static_assert(noexcept(std::declval<secret_base64_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<secret_base64_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<secret_base64_decoder&>().flush()));

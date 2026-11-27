@@ -21,6 +21,7 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
@@ -1050,6 +1051,203 @@ void check_hex_streams() {
     BOOST_TEST(verdict);
 }
 
+/**
+ base64's and base64url's buffer forms, fixed results, typed decodes into fixed types and secret
+ fixed results allocate nothing, in the window of each.
+*/
+void check_base64_one_shot_forms() {
+    namespace formats = codecs::formats;
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
+    webcpp::secure::secret<32> const key;
+    std::array<char, 44> text{};
+    std::array<std::uint8_t, 33> decoded{};
+    auto const fixed_text = codecs::encode(formats::base64, digest);  // built before the windows
+    auto const url_text = codecs::encode(formats::base64url, digest);
+    std::size_t volatile sink = 0;
+    bool volatile verdict = false;
+    test::expect_no_allocation("base64's buffer forms and sizes", [&] {
+        sink = codecs::encoded_size(formats::base64, digest);
+        sink = codecs::max_decoded_size(formats::base64, fixed_text.value().view());
+        auto const written = codecs::encode(formats::base64, digest, text);
+        auto const back = codecs::decode(formats::base64,
+                                         std::string_view{text.data(), written.value()}, decoded);
+        auto const url_written =
+            codecs::encode(formats::base64url(formats::padding::written), digest, text);
+        auto const url_back =
+            codecs::decode(formats::base64url(formats::padding::written),
+                           std::string_view{text.data(), url_written.value()}, decoded);
+        verdict = written.has_value() && written.value() == 44 && back.has_value() &&
+                  back.value() == 32 && url_written.has_value() && url_back.has_value() &&
+                  std::ranges::equal(std::span{decoded}.first(32), digest);
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("base64's refused buffer forms", [&] {
+        verdict = codecs::encode(formats::base64, digest, std::span{text}.first(43)).has_value() ||
+                  codecs::decode(formats::base64, std::string_view{"Zm9"}, decoded).has_value() ||
+                  codecs::decode(formats::base64, std::string_view{"Zh=="}, decoded).has_value() ||
+                  codecs::decode(formats::base64, std::string_view{"Zm9\n"}, decoded).has_value() ||
+                  codecs::decode(formats::base64, std::string_view{"Zm9vYmFy"},
+                                 std::span{decoded}.first(1))
+                      .has_value();
+    });
+    BOOST_TEST(!verdict);
+    test::expect_no_allocation("base64's fixed results and tokens", [&] {
+        auto const encoded = codecs::encode(formats::base64, digest);
+        auto const back = codecs::decode(formats::base64, encoded.value());
+        auto const into_array = codecs::decode<std::array<std::uint8_t, 32>>(
+            formats::base64, fixed_text.value().view());
+        auto const into_bytes =
+            codecs::decode<codecs::bytes<33>>(formats::base64url, url_text.value().view());
+        auto const into_key = codecs::decode<key_pair>(formats::base64, "AQI=");
+        auto const through_fixed =
+            codecs::encode(formats::base64, digest, codecs::tokens::fixed<44>{});
+        auto const fixed_back =
+            codecs::decode(formats::base64, fixed_text.value(), codecs::tokens::fixed<33>{});
+        verdict = encoded.has_value() && back.has_value() && into_array.has_value() &&
+                  into_bytes.has_value() && into_key.has_value() && through_fixed.has_value() &&
+                  fixed_back.has_value() && back.value().size() == 32;
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("base64's secret fixed results", [&] {
+        auto const from_key = codecs::encode(formats::base64, key);
+        auto const through_token = codecs::encode(formats::base64, digest, codecs::tokens::secret);
+        auto const into_secret =
+            codecs::decode<webcpp::secure::secret<32>>(formats::base64, fixed_text.value().view());
+        auto const into_secret_bytes =
+            codecs::decode<codecs::secret_bytes<33>>(formats::base64, fixed_text.value().view());
+        auto const secret_back =
+            codecs::decode(formats::base64, fixed_text.value(), codecs::tokens::secret);
+        std::array<char, 44> secret_text{};
+        auto const secret_buffer = codecs::encode(formats::base64, key, std::span{secret_text});
+        verdict = from_key.has_value() && through_token.has_value() && into_secret.has_value() &&
+                  into_secret_bytes.has_value() && secret_back.has_value() &&
+                  secret_buffer.has_value() && codecs::encoded_size(formats::base64, key) == 44;
+    });
+    BOOST_TEST(verdict);
+    static_cast<void>(sink);
+}
+
+/**
+ base64's streams allocate nothing once made (the spec's "Streams allocate nothing", on base64): 1
+ MiB of random bytes in random chunks through encoder(base64) piped into decoder(base64) and
+ through base64url's, drained into a fixed span and compared as it goes; encoder(base64) and
+ decoder(base64), public and secret, streamed, moved and reset; and each and buffered in place over
+ encoder(base64).
+*/
+void check_base64_streams() {
+    namespace formats = codecs::formats;
+    std::vector<std::uint8_t> input(std::size_t{1024} * 1024);
+    // A fixed seed, so that every lane and every run sees the same bytes.
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+    std::mt19937_64 generator{20261126};
+    std::ranges::generate(input, [&] { return static_cast<std::uint8_t>(generator()); });
+    bool volatile verdict = false;
+    auto const through_a_pipe = [&](auto const& format) {
+        auto piped = codecs::pipe(codecs::encoder(format), codecs::decoder(format));
+        std::size_t compared = 0;
+        bool same = true;
+        auto const sink = [&](std::span<std::uint8_t const> piece) noexcept {
+            same = same && compared + piece.size() <= input.size() &&
+                   std::ranges::equal(piece, std::span{input}.subspan(compared, piece.size()));
+            compared += piece.size();
+        };
+        bool streamed = true;
+        std::array<std::uint8_t, 777> fixed_span{};
+        for (std::size_t position = 0; position < input.size() && streamed;) {
+            // The engine's output modulo the sizes, through no distribution, whose output is each
+            // standard library's own.
+            auto const drawn = static_cast<std::size_t>(generator() % 3001U);
+            std::size_t const size = std::min(drawn, input.size() - position);
+            auto const sent = piped.send(std::span{input}.subspan(position, size));
+            streamed =
+                sent.has_value() && codecs::drain(piped, sink, std::span{fixed_span}).has_value();
+            position += sent.has_value() ? sent->count : 0;
+        }
+        streamed = streamed && piped.flush().has_value() &&
+                   codecs::drain(piped, sink, std::span{fixed_span}).has_value();
+        return streamed && same && compared == input.size();
+    };
+    test::expect_no_allocation("1 MiB through pipe(encoder(base64), decoder(base64))",
+                               [&] { verdict = through_a_pipe(formats::base64); });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("1 MiB through pipe(encoder(base64url), decoder(base64url))",
+                               [&] { verdict = through_a_pipe(formats::base64url); });
+    BOOST_TEST(verdict);
+
+    // The text of 1 MiB, decoded in random chunks into a fixed span, with no allocation.
+    std::string const text = codecs::encode(formats::base64, input).value();
+    test::expect_no_allocation("1 MiB of base64 text through decoder(base64)", [&] {
+        auto decoder = codecs::decoder(formats::base64, codecs::secret_operation);
+        std::size_t compared = 0;
+        bool same = true;
+        auto const sink = [&](std::span<std::uint8_t const> piece) noexcept {
+            same = same && compared + piece.size() <= input.size() &&
+                   std::ranges::equal(piece, std::span{input}.subspan(compared, piece.size()));
+            compared += piece.size();
+        };
+        bool streamed = true;
+        std::array<std::uint8_t, 555> fixed_span{};
+        for (std::size_t position = 0; position < text.size() && streamed;) {
+            auto const drawn = static_cast<std::size_t>(generator() % 3001U);
+            std::size_t const size = std::min(drawn, text.size() - position);
+            auto const sent = decoder.send(test::characters_of(text).subspan(position, size));
+            streamed =
+                sent.has_value() && codecs::drain(decoder, sink, std::span{fixed_span}).has_value();
+            position += sent.has_value() ? sent->count : 0;
+        }
+        streamed = streamed && decoder.flush().has_value() &&
+                   codecs::drain(decoder, sink, std::span{fixed_span}).has_value();
+        verdict = streamed && same && compared == input.size();
+    });
+    BOOST_TEST(verdict);
+
+    std::array<std::uint8_t, 7> const bytes{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd};
+    std::array<char, 12> characters{};
+    std::array<std::uint8_t, 9> decoded{};
+    test::expect_no_allocation("encoder(base64) and decoder(base64), public and secret", [&] {
+        auto encoder = codecs::encoder(formats::base64url);
+        bool streamed = encoder.send(bytes).has_value() &&
+                        encoder.receive(std::span{characters}.first(3)).has_value() &&
+                        encoder.receive(std::span{characters}.subspan(3)).has_value() &&
+                        encoder.flush().has_value() &&
+                        encoder.receive(std::span{characters}.subspan(8)).has_value();
+        auto moved{std::move(encoder)};
+        moved.reset();
+        auto secret_decoder = codecs::decoder(formats::base64url, codecs::secret_operation);
+        streamed =
+            streamed &&
+            secret_decoder.send(std::span<char const>{characters}.first(5)).has_value() &&
+            secret_decoder.receive(decoded).has_value() &&
+            secret_decoder.send(std::span<char const>{characters}.subspan(5, 5)).has_value() &&
+            secret_decoder.receive(std::span{decoded}.subspan(3)).has_value() &&
+            secret_decoder.flush().has_value();
+        auto moved_decoder{std::move(secret_decoder)};
+        moved_decoder.reset();
+        auto secret_encoder = codecs::encoder(formats::base64, codecs::secret_operation);
+        streamed = streamed && secret_encoder.send(bytes).has_value() &&
+                   secret_encoder.receive(std::span{characters}.first(1)).has_value();
+        auto moved_secret{std::move(secret_encoder)};
+        moved_secret.reset();
+        verdict = streamed && characters[0] == 'A' && characters[1] == 'S';
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("each and buffered in place over encoder(base64)", [&] {
+        auto each = codecs::each(codecs::encoder(formats::base64), codecs::capacity<4>);
+        bool streamed = each.send(bytes).has_value() &&
+                        each.receive(std::span{characters}.first(1)).has_value() &&
+                        each.receive(std::span{characters}.subspan(1, 1)).has_value();
+        auto buffered = codecs::buffered(codecs::encoder(formats::base64, codecs::secret_operation),
+                                         codecs::capacity<7>);
+        std::array<char, 12> text_buffer{};
+        streamed = streamed && buffered.send(bytes).has_value() && buffered.flush().has_value() &&
+                   buffered.receive(text_buffer).has_value();
+        auto moved_buffered{std::move(buffered)};
+        moved_buffered.reset();
+        verdict = streamed && text_buffer[0] == 'A' && text_buffer[1] == 'S';
+    });
+    BOOST_TEST(verdict);
+}
+
 }  // namespace
 
 int main() {
@@ -1071,5 +1269,7 @@ int main() {
     check_saturating_refusals();
     check_hex_one_shot_forms();
     check_hex_streams();
+    check_base64_one_shot_forms();
+    check_base64_streams();
     return boost::report_errors();
 }

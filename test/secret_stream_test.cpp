@@ -14,8 +14,9 @@
 // (WEBCPP_SECURE_TIMING_COVERED) and the CPU has DIT, dit_probe, a secret transformer of the
 // test's own, finds DIT set in each conversion call of a pipe, an each and a buffered of it, and
 // DIT is clear after each call (D15, ruling R4); the program prints whether DIT applies. The spec's
-// scenario "A secret stream's state is wiped", here on letters (Task 16 adds base64's); every
-// moved-from secret transformer converts a new input from the start (Review Focus 5).
+// scenarios "A secret stream's state is wiped" and "Guards nest in a secret pipe", here on letters
+// and on base64 and hex; every moved-from secret transformer converts a new input from the start
+// (Review Focus 5).
 
 #include "support/timing_seam.hpp"
 
@@ -28,6 +29,8 @@
 #include "support/samples.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base64.hpp>
+#include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/timing_guard.hpp>
 
 #include <boost/core/lightweight_test.hpp>
@@ -663,6 +666,166 @@ void a_secret_decoders_pending_state_is_wiped() {
 }
 
 /**
+ The spec's scenario "Guards nest in a secret pipe", on base64 and hex: 31 secret bytes through
+ `pipe(encoder(base64, secret_operation), encoder(hex, secret_operation))`, and through each and
+ buffered over a secret base64 encoder, enter a guard of codecs' in every call and leave DIT
+ clear after it, and equal the one-shot over; a dit_probe after the base64 link in a pipe, which
+ holds no guard of its own, finds DIT set in each of its calls where DIT applies, so that the
+ nested guard of the base64 link left it set when it ended (the count of engaged guards returns
+ to zero after each call).
+*/
+void base64_guards_nest_in_a_secret_pipe() {
+    namespace formats = webcpp::codecs::formats;
+    std::array<std::uint8_t, 31> const input = thirty_one_bytes();
+    std::string const base64_text =
+        codecs::encode(formats::base64, input, codecs::tokens::return_string).value();
+    std::string const expected = codecs::encode(codecs::over{formats::hex, formats::base64}, input,
+                                                codecs::tokens::return_string)
+                                     .value();
+    test::force_dit(false);
+    for (std::size_t const span_size : {std::size_t{1}, std::size_t{3}, std::size_t{64}}) {
+        auto piped = codecs::pipe(codecs::encoder(formats::base64, codecs::secret_operation),
+                                  codecs::encoder(formats::hex, codecs::secret_operation));
+        BOOST_TEST_EQ(text_of(piped, input, span_size), expected);
+        guarded([&] { piped.reset(); });
+        BOOST_TEST_EQ(text_of(piped, input, span_size), expected);
+
+        // One secret link makes the pipe secret.
+        auto mixed = codecs::pipe(codecs::encoder(formats::base64),
+                                  codecs::encoder(formats::hex, codecs::secret_operation));
+        BOOST_TEST_EQ(text_of(mixed, input, span_size), expected);
+
+        auto buffered = codecs::buffered(codecs::encoder(formats::base64, codecs::secret_operation),
+                                         codecs::capacity<31>);
+        BOOST_TEST_EQ(text_of(buffered, input, span_size), base64_text);
+        guarded([&] { buffered.reset(); });
+        auto heap_buffered =
+            codecs::buffered(codecs::encoder(formats::base64, codecs::secret_operation));
+        BOOST_TEST_EQ(text_of(heap_buffered, input, span_size), base64_text);
+
+        // each: a byte at a time, which base64 pads, as the one-shot form of each byte does.
+        std::string per_byte;
+        for (std::uint8_t const byte : input) {
+            per_byte += codecs::encode(formats::base64, std::array<std::uint8_t, 1>{byte},
+                                       codecs::tokens::return_string)
+                            .value();
+        }
+        auto each = codecs::each(codecs::encoder(formats::base64, codecs::secret_operation),
+                                 codecs::capacity<4>);
+        BOOST_TEST_EQ(text_of(each, input, span_size), per_byte);
+        guarded([&] { each.reset(); });
+    }
+
+    // The decoders, too: base64 text into bytes and hex text into base64, secret.
+    auto decoder = codecs::decoder(formats::base64, codecs::secret_operation);
+    std::vector<std::uint8_t> decoded;
+    BOOST_TEST(stream_guarded(decoder, test::characters_of(base64_text), 7, decoded));
+    BOOST_TEST(std::ranges::equal(decoded, input));
+    auto unpiped = codecs::pipe(codecs::decoder(formats::hex, codecs::secret_operation),
+                                codecs::decoder(formats::base64, codecs::secret_operation));
+    std::vector<std::uint8_t> back;
+    BOOST_TEST(stream_guarded(unpiped, test::characters_of(expected), 5, back));
+    BOOST_TEST(std::ranges::equal(back, input));
+
+    // Where DIT applies, a probe after a secret base64 link finds it set.
+    bool const applies = dit_applies();
+    dit_seen = dit_record{};
+    auto probed = codecs::pipe(codecs::encoder(formats::base64, codecs::secret_operation),
+                               dit_probe{}, codecs::capacity<8>);
+    std::vector<std::uint8_t> probed_text;
+    BOOST_TEST(stream_guarded(probed, std::span<std::uint8_t const>{input}, 3, probed_text));
+    BOOST_TEST(std::ranges::equal(probed_text, test::bytes_of(base64_text)));
+    BOOST_TEST_GT(dit_seen.calls, 10U);
+    BOOST_TEST_EQ(dit_seen.calls_with_dit, applies ? dit_seen.calls : 0U);
+    BOOST_TEST(!secure::dit_is_set());
+}
+
+/**
+ The spec's scenario "A secret stream's state is wiped", on base64: 31 secret bytes into a secret
+ base64 encoder leave one byte pending; the wipe seam records the wipe of the waiting bytes (3)
+ and characters (4) in the source after a move, at reset and at the destruction of each; every
+ call enters a guard and leaves DIT clear; the moved-to encoder delivers the last group with its
+ padding, and the moved-from one converts a new input from the start (Review Focus 5). The
+ decoder's six bytes of bits, masks and waiting byte likewise.
+*/
+void a_secret_base64_streams_state_is_wiped() {
+    namespace formats = webcpp::codecs::formats;
+    using base64_secret_encoder =
+        decltype(codecs::encoder(formats::base64, codecs::secret_operation));
+    using base64_secret_decoder =
+        decltype(codecs::decoder(formats::base64, codecs::secret_operation));
+    std::array<std::uint8_t, 31> const input = thirty_one_bytes();
+    std::string const text =
+        codecs::encode(formats::base64, input, codecs::tokens::return_string).value();
+    std::optional<base64_secret_encoder> source;
+    source.emplace(formats::base64);
+    BOOST_TEST(guarded([&] { return source->send(input); }).has_value());
+    std::array<char, 64> characters{};
+    auto const received = guarded([&] { return source->receive(characters); });
+    BOOST_TEST(received.has_value() && received->count == 40 &&
+               received->flow == codecs::flow::needs_input);
+    BOOST_TEST(std::string_view(characters.data(), 40) == std::string_view{text}.substr(0, 40));
+
+    // The move takes the waiting byte, and wipes it in the source.
+    test::clear_wipes();
+    std::optional<base64_secret_encoder> target;
+    target.emplace(std::move(*source));
+    BOOST_TEST_EQ(wipes_in(*source, 3), 1U);
+    BOOST_TEST_EQ(wipes_in(*source, 4), 1U);
+    BOOST_TEST(guarded([&] { return target->flush(); }).has_value());
+    std::string rest;
+    BOOST_TEST(stream_guarded(*target, std::span<std::uint8_t const>{}, 1, rest));
+    BOOST_TEST_EQ(text.substr(0, 40) + rest, text);
+
+    // The moved-from encoder converts a new input from the start.
+    BOOST_TEST_EQ(text_of(*source, input, 1), text);
+
+    // reset wipes; the reset encoder converts again.
+    target->reset();
+    BOOST_TEST(guarded([&] { return target->send(input); }).has_value());
+    BOOST_TEST(guarded([&] { return target->receive(characters); }).has_value());
+    test::clear_wipes();
+    guarded([&] { target->reset(); });
+    BOOST_TEST_EQ(wipes_in(*target, 3), 1U);
+    BOOST_TEST_EQ(wipes_in(*target, 4), 1U);
+    BOOST_TEST_EQ(text_of(*target, input, 2), text);
+
+    // The destruction of each wipes.
+    target->reset();
+    BOOST_TEST(target->send(input).has_value());
+    BOOST_TEST(target->receive(characters).has_value());
+    BOOST_TEST_EQ(wipes_at_destruction(target, 3), 1U);
+    BOOST_TEST_EQ(wipes_at_destruction(source, 3), 1U);
+    BOOST_TEST(!secure::dit_is_set());
+
+    // The decoder: a group's bits, the masks and the padding seen, a byte each.
+    std::optional<base64_secret_decoder> decoder_source;
+    decoder_source.emplace(formats::base64);
+    BOOST_TEST(guarded([&] {
+                   return decoder_source->send(test::characters_of(text).first(6));
+               }).has_value());
+    std::array<std::uint8_t, 8> bytes{};
+    auto const delivered = guarded([&] { return decoder_source->receive(bytes); });
+    BOOST_TEST(delivered.has_value() && delivered->count == 4);
+    test::clear_wipes();
+    std::optional<base64_secret_decoder> decoder_target;
+    decoder_target.emplace(std::move(*decoder_source));
+    BOOST_TEST_EQ(wipes_in(*decoder_source, 1), 6U);
+    std::vector<std::uint8_t> decoded(bytes.begin(), bytes.begin() + 4);
+    BOOST_TEST(stream_guarded(*decoder_target, test::characters_of(text).subspan(6), 3, decoded));
+    BOOST_TEST(std::ranges::equal(decoded, input));
+    std::vector<std::uint8_t> again;
+    BOOST_TEST(stream_guarded(*decoder_source, test::characters_of(text), 3, again));
+    BOOST_TEST(std::ranges::equal(again, input));
+    decoder_target->reset();
+    test::clear_wipes();
+    guarded([&] { decoder_target->reset(); });
+    BOOST_TEST_EQ(wipes_in(*decoder_target, 1), 6U);
+    BOOST_TEST_EQ(wipes_at_destruction(decoder_target, 1), 6U);
+    BOOST_TEST_EQ(wipes_at_destruction(decoder_source, 1), 6U);
+}
+
+/**
  A secret pipe's intermediate is wiped whole (512 characters) in the source after a move, at reset
  and at destruction; the move is made where the second part borrows nothing, after a receive that
  took everything, with the intermediate holding what the second part read; the moved-from pipe
@@ -967,6 +1130,8 @@ int main() {
     secret_stream::dit_is_set_in_every_call_of_a_secret_composition();
     secret_stream::a_secret_encoders_pending_state_is_wiped();
     secret_stream::a_secret_decoders_pending_state_is_wiped();
+    secret_stream::base64_guards_nest_in_a_secret_pipe();
+    secret_stream::a_secret_base64_streams_state_is_wiped();
     secret_stream::a_secret_pipes_intermediate_is_wiped();
     secret_stream::a_secret_buffereds_storage_is_wiped();
     secret_stream::a_secret_eachs_storage_is_wiped();

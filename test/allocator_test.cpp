@@ -24,6 +24,7 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base64.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 
@@ -192,6 +193,55 @@ void a_typed_decode_with_an_allocator() {
         test::letters, std::string_view{"abq"}, allocator);
     BOOST_TEST(refused.error() == codecs::error::invalid_character);
     BOOST_TEST_EQ(arena.allocation_count(), before);
+}
+
+/**
+ The spec's "An arena receives every allocation", on base64's typed decode: a text decoded with
+ `codecs::decode<std::pmr::vector<std::uint8_t>>(formats::base64, text, allocator)` lands in the
+ arena, which records its one allocation, and the global operator new counts none; base64url
+ likewise, and an error gives the arena nothing.
+*/
+void base64_typed_decode_into_an_arena() {
+    namespace formats = webcpp::codecs::formats;
+    test::recording_resource arena;
+    auto const input = bytes_32();
+    std::string const text_value =
+        codecs::encode(formats::base64, input, tokens::return_string).value();
+    std::pmr::polymorphic_allocator<std::uint8_t> const allocator{&arena};
+    expect_no_global_allocation("base64's typed decode into a pmr vector", [&] {
+        auto const decoded =
+            codecs::decode<std::pmr::vector<std::uint8_t>>(formats::base64, text_value, allocator);
+        static_assert(std::is_same_v<decltype(decoded),
+                                     codecs::result<std::pmr::vector<std::uint8_t>> const>);
+        BOOST_TEST(decoded.has_value());
+        BOOST_TEST(decoded.has_value() && std::ranges::equal(decoded.value(), input));
+        BOOST_TEST(decoded.has_value() && decoded.value().get_allocator().resource() == &arena);
+        BOOST_TEST(decoded.has_value() && arena.owns(decoded.value().data()));
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    std::string const url_text =
+        codecs::encode(formats::base64url, input, tokens::return_string).value();
+    expect_no_global_allocation("base64url's typed decode into a pmr vector", [&] {
+        auto const decoded =
+            codecs::decode<std::pmr::vector<std::uint8_t>>(formats::base64url, url_text, allocator);
+        BOOST_TEST(decoded.has_value() && std::ranges::equal(decoded.value(), input));
+        BOOST_TEST(decoded.has_value() && arena.owns(decoded.value().data()));
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 2U);
+    // The text, with its encode into the arena's strings.
+    std::pmr::polymorphic_allocator<char> const char_allocator{&arena};
+    expect_no_global_allocation("base64's return_string over an arena", [&] {
+        auto const encoded =
+            codecs::encode(formats::base64, input, tokens::return_string(char_allocator));
+        BOOST_TEST(encoded.has_value() && std::string_view{encoded.value()} == text_value);
+        BOOST_TEST(encoded.has_value() && arena.owns(encoded.value().data()));
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 3U);
+    // An error reaches the caller and the arena is given nothing.
+    auto const refused = codecs::decode<std::pmr::vector<std::uint8_t>>(
+        formats::base64, std::string_view{"Zh=="}, allocator);
+    BOOST_TEST(refused.error() == codecs::error::invalid_padding);
+    BOOST_TEST_EQ(arena.allocation_count(), 3U);
 }
 
 /** Checks that every block the arena gave out reads zero in it now. */
@@ -510,6 +560,7 @@ int main() {
     append_to_a_pmr_string();
     assign_to_a_pmr_vector();
     a_typed_decode_with_an_allocator();
+    base64_typed_decode_into_an_arena();
     secret_types_over_an_arena();
     the_secret_token_over_an_arena();
     over_takes_its_intermediate_from_its_allocator();

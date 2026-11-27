@@ -4,15 +4,17 @@
 // accompanying file LICENSE_1_0.txt or copy at
 // https://www.boost.org/LICENSE_1_0.txt)
 
-// over (D11): a format of two links, on the tests' own formats (Task 16 adds hex over base64).
-// Its name, its deduction with and without an allocator, a chain of codecs and a chain of a value
-// codec, the default results it gives (in place when the input's type states its size), its bounds
-// and the refusals that follow from them, the order of the errors, nesting, constant time, and the
-// secret chain: the links' secret overloads run (ruling R7) and the intermediate, in place and on
-// the heap, is wiped, as secure's wipe seam records it, also for a chain of a value codec made
-// secret by its token alone.
+// over (D11): a format of two links, on the tests' own formats and, for the spec's scenario "Hex
+// over base64", on hex and base64. Its name, its deduction with and without an allocator, a chain
+// of codecs and a chain of a value codec, the default results it gives (in place when the input's
+// type states its size), its bounds and the refusals that follow from them, the order of the
+// errors, nesting, constant time, and the secret chain: the links' secret overloads run (ruling R7)
+// and the intermediate, in place and on the heap, is wiped, as secure's wipe seam records it, also
+// for a chain of a value codec made secret by its token alone.
 
 #include "support/wipe_recorder.hpp"
+
+#include "support/counting.hpp"
 
 #include "support/be16.hpp"
 #include "support/letters.hpp"
@@ -21,6 +23,8 @@
 #include "support/tagged_letters.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base64.hpp>
+#include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
 #include <boost/core/lightweight_test.hpp>
@@ -222,6 +226,53 @@ void a_chain_of_codecs() {
     BOOST_TEST(codecs::decode(letters_over_letters, std::string_view{}).value().empty());
     BOOST_TEST_EQ(
         codecs::encode(letters_over_letters, std::array<std::uint8_t, 0>{}).value().size(), 0U);
+}
+
+/**
+ The spec's "Hex over base64": 16 bytes encoded with `over{formats::hex, formats::base64}` and
+ decoded back give the hex of the base64 text and the bytes, and nothing is allocated, the
+ intermediate being in place; base64url and the padding omitted likewise, and the heap form
+ allocates (the bound of a run-time input is not known).
+*/
+void hex_over_base64() {
+    namespace formats = webcpp::codecs::formats;
+    auto const input = bytes_16();
+    codecs::over const chain{formats::hex, formats::base64};
+    auto const base64_result = codecs::encode(formats::base64, input);
+    std::string const base64_text{base64_result.value().view()};
+    std::string const expected = codecs::encode(formats::hex, base64_text).value();
+    BOOST_TEST_EQ(base64_text.size(), 24U);
+    BOOST_TEST_EQ(expected.size(), 48U);
+    bool volatile verdict = false;
+    test::expect_no_allocation("hex over base64", [&] {
+        auto const encoded = codecs::encode(chain, input);
+        static_assert(std::is_same_v<decltype(encoded), codecs::result<codecs::text<48>> const>);
+        auto const decoded = codecs::decode(chain, encoded.value());
+        verdict = encoded.has_value() && encoded.value().view() == expected &&
+                  decoded.has_value() && std::ranges::equal(decoded.value().view(), input);
+    });
+    BOOST_TEST(verdict);
+    BOOST_TEST_EQ(codecs::encoded_size(chain, input), 48U);
+    // The padding omitted, in base64url's default: 22 characters, 44 hex digits.
+    codecs::over const url_chain{formats::hex, formats::base64url};
+    auto const url_encoded = codecs::encode(url_chain, input);
+    BOOST_TEST(url_encoded.has_value() && url_encoded.value().size() == 44);
+    auto const url_decoded = codecs::decode(url_chain, url_encoded.value());
+    BOOST_TEST(url_decoded.has_value() && std::ranges::equal(url_decoded.value().view(), input));
+    auto const url_text_result = codecs::encode(formats::base64url, input);
+    std::string const url_text{url_text_result.value().view()};
+    BOOST_TEST(url_encoded.value().view() == codecs::encode(formats::hex, url_text).value());
+    // A run-time input is on the heap, and base64 over hex reads the hex back.
+    std::vector<std::uint8_t> const bytes_vector(input.begin(), input.end());
+    auto const heap_encoded = codecs::encode(chain, bytes_vector);
+    BOOST_TEST(heap_encoded.has_value() && heap_encoded.value() == expected);
+    auto const heap_decoded = codecs::decode(chain, heap_encoded.value());
+    BOOST_TEST(heap_decoded.has_value() && heap_decoded.value() == bytes_vector);
+    // The errors of either link: the outer's invalid_character, then the inner's.
+    BOOST_TEST(codecs::decode(chain, std::string_view{"zz"}).error() ==
+               codecs::error::invalid_character);
+    std::string const inner_fault = codecs::encode(formats::hex, std::string_view{"Zh=="}).value();
+    BOOST_TEST(codecs::decode(chain, inner_fault).error() == codecs::error::invalid_padding);
 }
 
 void the_buffer_forms() {
@@ -616,6 +667,7 @@ void a_secret_value_chain_runs_the_outer_links_secret_decode() {
 
 int main() {
     over_test::a_chain_of_codecs();
+    over_test::hex_over_base64();
     over_test::the_buffer_forms();
     over_test::the_errors_and_their_order();
     over_test::a_chain_with_a_value_codec();
