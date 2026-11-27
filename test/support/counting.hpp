@@ -38,10 +38,12 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <new>
 
 #include <boost/config.hpp>
+#include <boost/core/lightweight_test.hpp>
 
 #ifdef __APPLE__
 #include <malloc/malloc.h>
@@ -61,6 +63,18 @@ static_assert(std::atomic<std::size_t>::is_always_lock_free,
 /** Every allocation counted so far: operator new's and the C library's. */
 inline std::size_t allocations() {
     return counted_new.load() + counted_c.load();
+}
+
+/** Runs `body` and checks that it allocated nothing, through operator new or the C library. */
+template <class Body>
+void expect_no_allocation(char const* what, Body body) {
+    std::size_t const before = allocations();
+    body();
+    std::size_t const allocated = allocations() - before;
+    if (allocated != 0) {
+        std::printf("allocated: %s\n", what);
+    }
+    BOOST_TEST_EQ(allocated, 0U);
 }
 
 /** Whether this target counts the C library's allocations too. */

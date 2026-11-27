@@ -18,6 +18,8 @@
 #include "support/counting.hpp"
 
 #include "support/arena.hpp"
+#include "support/letter_cases.hpp"
+#include "support/samples.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/hex.hpp>
@@ -135,37 +137,6 @@ std::string reference_hex(std::span<std::uint8_t const> input, formats::letter_c
     return text;
 }
 
-/** The bytes of a text read as bytes. */
-std::span<std::uint8_t const> bytes_of(std::string_view characters) {
-    // A char is read through an unsigned char, which may alias any object.
-    return {reinterpret_cast<std::uint8_t const*>(characters.data()), characters.size()};
-}
-
-/** `text` with every other letter's case changed: mixed case. */
-std::string mixed_case(std::string_view text) {
-    std::string mixed{text};
-    for (std::size_t index = 0; index < mixed.size(); index += 2) {
-        char const character = mixed[index];
-        if (character >= 'a' && character <= 'f') {
-            mixed[index] = static_cast<char>(character - 'a' + 'A');
-        } else if (character >= 'A' && character <= 'F') {
-            mixed[index] = static_cast<char>(character - 'A' + 'a');
-        }
-    }
-    return mixed;
-}
-
-/** `text` in lower case. */
-std::string lower_case(std::string_view text) {
-    std::string lowered{text};
-    for (char& character : lowered) {
-        if (character >= 'A' && character <= 'F') {
-            character = static_cast<char>(character - 'A' + 'a');
-        }
-    }
-    return lowered;
-}
-
 /** A vector of RFC 4648 section 10: the input and its base16, in upper case. */
 struct base16_vector {
     /** The input. */
@@ -188,7 +159,7 @@ constexpr std::array<base16_vector, 7> rfc4648_base16{
 /** Whether `decoded` holds the bytes of `expected`. */
 bool decodes_to(codecs::result<std::vector<std::uint8_t>> const& decoded,
                 std::string_view expected) {
-    return decoded.has_value() && std::ranges::equal(decoded.value(), bytes_of(expected));
+    return decoded.has_value() && std::ranges::equal(decoded.value(), test::bytes_of(expected));
 }
 
 /**
@@ -199,7 +170,7 @@ void rfc4648_base16_vectors() {
     for (base16_vector const& vector : rfc4648_base16) {
         auto const upper = codecs::encode(formats::hex(formats::letter_case::upper), vector.input);
         BOOST_TEST(upper.has_value() && upper.value() == vector.upper);
-        std::string const lower = lower_case(vector.upper);
+        std::string const lower = test::lower_case(vector.upper);
         auto const defaulted = codecs::encode(formats::hex, vector.input);
         BOOST_TEST(defaulted.has_value() && defaulted.value() == lower);
         auto const chosen_lower =
@@ -208,7 +179,7 @@ void rfc4648_base16_vectors() {
         BOOST_TEST(decodes_to(codecs::decode(formats::hex, vector.upper), vector.input));
         BOOST_TEST(decodes_to(codecs::decode(formats::hex, lower), vector.input));
         BOOST_TEST(
-            decodes_to(codecs::decode(formats::hex, mixed_case(vector.upper)), vector.input));
+            decodes_to(codecs::decode(formats::hex, test::mixed_case(vector.upper)), vector.input));
         // The case of the format is what it writes: either decodes any case.
         BOOST_TEST(decodes_to(codecs::decode(formats::hex(formats::letter_case::upper), lower),
                               vector.input));
@@ -222,18 +193,9 @@ void rfc4648_base16_vectors() {
                           "\x01\x23\x45\x67\x89\xab\xcd\xef\xab\xcd\xef"));
 }
 
-/** 32 bytes, 0x00 to 0xf8 by steps of 8, then turned so that every digit appears. */
-std::array<std::uint8_t, 32> digest_bytes() {
-    std::array<std::uint8_t, 32> digest{};
-    for (std::size_t index = 0; index < digest.size(); ++index) {
-        digest[index] = static_cast<std::uint8_t>((index * 8U) ^ (index >> 1U));
-    }
-    return digest;
-}
-
 /** The spec's "A short buffer": 32 bytes in 63 characters are refused, the buffer unchanged. */
 void a_short_buffer() {
-    std::array<std::uint8_t, 32> const digest = digest_bytes();
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
     std::array<char, 64> buffer{};
     buffer.fill('x');
     auto const refused = codecs::encode(formats::hex, digest, std::span{buffer}.first(63));
@@ -259,26 +221,14 @@ void a_short_buffer() {
     BOOST_TEST(std::ranges::all_of(bytes, [](std::uint8_t byte) { return byte == 0x5a; }));
 }
 
-/** Runs `body` and checks that the counting operator new saw nothing of it. */
-template <class Body>
-void expect_no_allocation(char const* what, Body body) {
-    std::size_t const before = test::allocations();
-    body();
-    std::size_t const allocated = test::allocations() - before;
-    if (allocated != 0) {
-        std::printf("allocated: %s\n", what);
-    }
-    BOOST_TEST_EQ(allocated, 0U);
-}
-
 /**
  The spec's "A digest's hex with no heap": a std::array of 32 bytes encodes to text<64> and decodes
  back to bytes<32>, equal to the digest, with nothing allocated; upper case likewise.
 */
 void a_digests_hex_with_no_heap() {
-    std::array<std::uint8_t, 32> const digest = digest_bytes();
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
     bool volatile verdict = false;
-    expect_no_allocation("a digest's hex", [&] {
+    test::expect_no_allocation("a digest's hex", [&] {
         codecs::result<codecs::text<64>> const encoded = codecs::encode(formats::hex, digest);
         codecs::result<codecs::bytes<32>> const decoded =
             codecs::decode(formats::hex, encoded.value());
@@ -301,11 +251,11 @@ void a_digests_hex_with_no_heap() {
  invalid_length; with nothing allocated.
 */
 void a_key_from_hex_into_a_fixed_array() {
-    std::array<std::uint8_t, 32> const digest = digest_bytes();
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
     std::string const text = reference_hex(digest, formats::letter_case::lower);
     std::string_view const short_text = std::string_view{text}.substr(0, 62);
     bool volatile verdict = false;
-    expect_no_allocation("decode<std::array<std::uint8_t, 32>>", [&] {
+    test::expect_no_allocation("decode<std::array<std::uint8_t, 32>>", [&] {
         auto const key = codecs::decode<std::array<std::uint8_t, 32>>(formats::hex, text);
         auto const short_key =
             codecs::decode<std::array<std::uint8_t, 32>>(formats::hex, short_text);
@@ -321,12 +271,12 @@ void a_key_from_hex_into_a_fixed_array() {
  every allocation and the global operator new counts none.
 */
 void a_pmr_string_token() {
-    std::array<std::uint8_t, 32> const digest = digest_bytes();
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
     std::string const expected = reference_hex(digest, formats::letter_case::lower);
     test::recording_resource arena;
     std::pmr::string appended{&arena};
     std::optional<codecs::result<std::pmr::string>> returned;
-    expect_no_allocation("hex into pmr string tokens", [&] {
+    test::expect_no_allocation("hex into pmr string tokens", [&] {
         auto const appended_result =
             codecs::encode(formats::hex, digest, tokens::append_to(appended));
         BOOST_TEST(appended_result.has_value());
@@ -473,7 +423,7 @@ void decoding_in_place() {
 
 /**
  Review Focus 3, the encodes: empty input in every form gives an empty result: the default results
- in place and on the heap, the buffer form (0 written), the tokens and the size.
+ in place and on the heap, the buffer form (0 written), the tokens, the secret tag and the size.
 */
 void empty_input_in_every_encode() {
     std::array<std::uint8_t, 0> const nothing{};
@@ -492,6 +442,8 @@ void empty_input_in_every_encode() {
     std::string kept{"kept"};
     BOOST_TEST(codecs::encode(formats::hex, nothing, tokens::append_to(kept)).has_value());
     BOOST_TEST(kept == "kept");
+    auto const secret_empty = codecs::encode(formats::hex, nothing, tokens::secret);
+    BOOST_TEST(secret_empty.has_value() && secret_empty.value().size() == 0);
     BOOST_TEST_EQ(codecs::encoded_size(formats::hex, std::vector<std::uint8_t>{}), 0U);
 }
 

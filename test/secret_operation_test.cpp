@@ -981,28 +981,13 @@ void the_secret_arithmetic_runs_in_a_secret_operation_alone() {
     BOOST_TEST(plain_encoded.value().view() == text_value);
 }
 
-/** Runs `body` and checks that the counting operator new saw nothing of it. */
-template <class Body>
-void expect_no_allocation(char const* what, Body body) {
-    std::size_t const new_before = test::counted_new.load();
-    std::size_t const c_before = test::counted_c.load();
-    body();
-    std::size_t const new_after = test::counted_new.load();
-    std::size_t const c_after = test::counted_c.load();
-    if (new_after != new_before || c_after != c_before) {
-        std::printf("allocated: %s\n", what);
-    }
-    BOOST_TEST_EQ(new_after - new_before, 0U);
-    BOOST_TEST_EQ(c_after - c_before, 0U);
-}
-
 void the_fixed_secret_forms_allocate_nothing() {
     key32 const key = make_key32();
     secure::secret<32> const secret_key = make_secret();
     std::array<std::uint8_t, 32> const public_bytes = key_bytes();
     auto const fixed_text = codecs::encode(test::letters, public_bytes);
     bool volatile verdict = false;
-    expect_no_allocation("the fixed secret forms", [&] {
+    test::expect_no_allocation("the fixed secret forms", [&] {
         auto const from_key = codecs::encode(test::letters, key);
         auto const from_secret = codecs::encode(test::letters, secret_key);
         auto const through_token = codecs::encode(test::letters, public_bytes, tokens::secret);
@@ -1049,7 +1034,7 @@ void the_spec_scenarios_on_hex() {
         std::is_same_v<decltype(codecs::decode<secure::secret<32>>(formats::hex, expected)),
                        codecs::result<secure::secret<32>>>);
     bool volatile verdict = false;
-    expect_no_allocation("hex of secure's secret and back", [&] {
+    test::expect_no_allocation("hex of secure's secret and back", [&] {
         auto const encoded = codecs::encode(formats::hex, secret_key);
         test::clear_wipes();
         auto const decoded =
@@ -1063,7 +1048,7 @@ void the_spec_scenarios_on_hex() {
     BOOST_TEST(verdict);
 
     verdict = false;
-    expect_no_allocation("decode<secret_bytes<32>> of hex", [&] {
+    test::expect_no_allocation("decode<secret_bytes<32>> of hex", [&] {
         test::clear_wipes();
         auto const decoded = codecs::decode<codecs::secret_bytes<32>>(formats::hex, expected);
         verdict = decoded.has_value() && std::ranges::equal(decoded.value().view(), key_bytes()) &&

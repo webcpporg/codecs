@@ -19,6 +19,8 @@
 #include "support/counting.hpp"
 
 #include "support/chunkings.hpp"
+#include "support/letter_cases.hpp"
+#include "support/samples.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/hex.hpp>
@@ -32,7 +34,6 @@
 #include <cstdio>
 #include <functional>
 #include <optional>
-#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -90,44 +91,6 @@ static_assert(!std::is_copy_constructible_v<secret_hex_encoder>);
 static_assert(!std::is_copy_constructible_v<secret_hex_decoder>);
 static_assert(std::is_copy_constructible_v<hex_encoder>);
 
-/** `size` bytes from a generator of a fixed seed. */
-std::vector<std::uint8_t> random_bytes(std::size_t size) {
-    // A fixed seed, so that every lane and every run sees the same bytes.
-    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
-    std::mt19937_64 generator{20261126};
-    std::uniform_int_distribution<unsigned> byte_value{0, 255};
-    std::vector<std::uint8_t> bytes(size);
-    for (std::uint8_t& byte : bytes) {
-        byte = static_cast<std::uint8_t>(byte_value(generator));
-    }
-    return bytes;
-}
-
-/** The characters of `text` as the span a decoder reads. */
-std::span<char const> characters_of(std::string_view text) {
-    return {text.data(), text.size()};
-}
-
-/** The bytes of `characters` as the span an encoder reads. */
-std::span<std::uint8_t const> bytes_of(std::string_view characters) {
-    // A char is read through an unsigned char, which may alias any object.
-    return {reinterpret_cast<std::uint8_t const*>(characters.data()), characters.size()};
-}
-
-/** `text` with every other letter's case changed: mixed case. */
-std::string mixed_case(std::string_view text) {
-    std::string mixed{text};
-    for (std::size_t index = 0; index < mixed.size(); index += 2) {
-        char const character = mixed[index];
-        if (character >= 'a' && character <= 'f') {
-            mixed[index] = static_cast<char>(character - 'a' + 'A');
-        } else if (character >= 'A' && character <= 'F') {
-            mixed[index] = static_cast<char>(character - 'A' + 'a');
-        }
-    }
-    return mixed;
-}
-
 /**
  The encoders, in either case, and the decoder of the lower, upper and mixed-case texts, public and
  secret, over every chunking of `bytes`, equal the one-shot forms.
@@ -136,33 +99,33 @@ void expect_every_chunking_of(std::span<std::uint8_t const> bytes) {
     std::string const lower = codecs::encode(formats::hex, bytes).value();
     std::string const upper =
         codecs::encode(formats::hex(formats::letter_case::upper), bytes).value();
-    std::string const mixed = mixed_case(upper);
+    std::string const mixed = test::mixed_case(upper);
     auto lower_encoder = codecs::encoder(formats::hex);
     auto upper_encoder = codecs::encoder(formats::hex(formats::letter_case::upper));
     auto decoder = codecs::decoder(formats::hex);
     test::expect_every_chunking(lower_encoder, bytes, lower);
     test::expect_every_chunking(upper_encoder, bytes, upper);
-    test::expect_every_chunking(decoder, characters_of(lower), bytes);
-    test::expect_every_chunking(decoder, characters_of(upper), bytes);
-    test::expect_every_chunking(decoder, characters_of(mixed), bytes);
+    test::expect_every_chunking(decoder, test::characters_of(lower), bytes);
+    test::expect_every_chunking(decoder, test::characters_of(upper), bytes);
+    test::expect_every_chunking(decoder, test::characters_of(mixed), bytes);
     auto secret_encoder = codecs::encoder(formats::hex, codecs::secret_operation);
     auto secret_decoder = codecs::decoder(formats::hex, codecs::secret_operation);
     test::expect_every_chunking(secret_encoder, bytes, lower);
-    test::expect_every_chunking(secret_decoder, characters_of(mixed), bytes);
+    test::expect_every_chunking(secret_decoder, test::characters_of(mixed), bytes);
 }
 
 /** RFC 4648 section 10's inputs and random bytes of 0 to 1000 bytes, over every chunking. */
 void every_chunking_equals_the_one_shot_form() {
     for (std::string_view const input : {"", "f", "fo", "foo", "foob", "fooba", "foobar"}) {
-        expect_every_chunking_of(bytes_of(input));
+        expect_every_chunking_of(test::bytes_of(input));
     }
     for (std::size_t const size : std::array<std::size_t, 6>{0, 1, 31, 32, 33, 1000}) {
-        std::vector<std::uint8_t> const bytes = random_bytes(size);
+        std::vector<std::uint8_t> const bytes = test::random_bytes(size);
         expect_every_chunking_of(bytes);
     }
     // RFC 4648's upper-case text through the upper-case encoder, as the RFC writes it.
     auto upper_encoder = codecs::encoder(formats::hex(formats::letter_case::upper));
-    test::expect_every_chunking(upper_encoder, bytes_of("foobar"),
+    test::expect_every_chunking(upper_encoder, test::bytes_of("foobar"),
                                 std::string_view{"666F6F626172"});
 }
 
@@ -174,12 +137,12 @@ void expect_the_one_shot_verdict(std::string_view text) {
     auto const one_shot = codecs::decode(formats::hex, text);
     auto decoder = codecs::decoder(formats::hex);
     if (one_shot.has_value()) {
-        test::expect_every_chunking(decoder, characters_of(text), one_shot.value());
+        test::expect_every_chunking(decoder, test::characters_of(text), one_shot.value());
         return;
     }
     auto secret_decoder = codecs::decoder(formats::hex, codecs::secret_operation);
     test::for_each_chunking(
-        characters_of(text), [&](std::span<std::span<char const> const> chunks) {
+        test::characters_of(text), [&](std::span<std::span<char const> const> chunks) {
             for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
                 decoder.reset();
                 BOOST_TEST(test::error_after_flush(decoder, chunks, span_size) == one_shot.error());
@@ -255,7 +218,7 @@ bool is_step(codecs::result<codecs::step> const& actual, std::size_t count, code
  received until needs_input.
 */
 void send_while_output_is_pending() {
-    std::vector<std::uint8_t> const bytes = random_bytes(68);
+    std::vector<std::uint8_t> const bytes = test::random_bytes(68);
     auto encoder = codecs::encoder(formats::hex);
     BOOST_TEST(is_step(encoder.send(std::span{bytes}.first(64)), 64, codecs::flow::output_pending));
     BOOST_TEST(
@@ -268,8 +231,8 @@ void send_while_output_is_pending() {
     BOOST_TEST(is_step(encoder.send({}), 0, codecs::flow::needs_input));
     // A lone digit is absorbed into the decoder's state, which frees the input at once.
     auto decoder = codecs::decoder(formats::hex);
-    BOOST_TEST(is_step(decoder.send(characters_of("a")), 1, codecs::flow::needs_input));
-    BOOST_TEST(is_step(decoder.send(characters_of("bcd")), 3, codecs::flow::output_pending));
+    BOOST_TEST(is_step(decoder.send(test::characters_of("a")), 1, codecs::flow::needs_input));
+    BOOST_TEST(is_step(decoder.send(test::characters_of("bcd")), 3, codecs::flow::output_pending));
     std::array<std::uint8_t, 2> decoded{};
     BOOST_TEST(is_step(decoder.receive(decoded), 2, codecs::flow::needs_input));
     BOOST_TEST((decoded == std::array<std::uint8_t, 2>{0xab, 0xcd}));
@@ -305,7 +268,7 @@ bool failed_with(Result const& actual, codecs::error expected) {
 */
 void after_an_error() {
     auto decoder = codecs::decoder(formats::hex);
-    BOOST_TEST(decoder.send(characters_of("0g12")).has_value());
+    BOOST_TEST(decoder.send(test::characters_of("0g12")).has_value());
     std::array<std::uint8_t, 4> decoded{};
     BOOST_TEST(is_step(decoder.receive(decoded), 2, codecs::flow::needs_input));
     BOOST_TEST(failed_with(decoder.flush(), codecs::error::invalid_character));
@@ -313,16 +276,18 @@ void after_an_error() {
     BOOST_TEST(failed_with(decoder.receive(decoded), codecs::error::invalid_character));
     BOOST_TEST(failed_with(decoder.receive(decoded), codecs::error::invalid_character));
     BOOST_TEST(std::ranges::all_of(decoded, [](std::uint8_t byte) { return byte == 0x5a; }));
-    BOOST_TEST(failed_with(decoder.send(characters_of("12")), codecs::error::invalid_character));
+    BOOST_TEST(
+        failed_with(decoder.send(test::characters_of("12")), codecs::error::invalid_character));
     BOOST_TEST(failed_with(decoder.flush(), codecs::error::invalid_character));
     decoder.reset();
-    BOOST_TEST(is_step(decoder.send(characters_of("C0fFeE")), 6, codecs::flow::output_pending));
+    BOOST_TEST(
+        is_step(decoder.send(test::characters_of("C0fFeE")), 6, codecs::flow::output_pending));
     BOOST_TEST(decoder.flush().has_value());
     BOOST_TEST(is_step(decoder.receive(decoded), 3, codecs::flow::finished));
     BOOST_TEST(decoded[0] == 0xc0 && decoded[1] == 0xff && decoded[2] == 0xee);
 
     decoder.reset();
-    BOOST_TEST(decoder.send(characters_of("abc")).has_value());
+    BOOST_TEST(decoder.send(test::characters_of("abc")).has_value());
     BOOST_TEST(is_step(decoder.receive(decoded), 1, codecs::flow::needs_input));
     BOOST_TEST(failed_with(decoder.flush(), codecs::error::invalid_length));
 }
@@ -356,7 +321,7 @@ void empty_input() {
 */
 template <class Encoder, class Decoder>
 void a_moved_from_stream_converts_from_the_start(Encoder encoder, Decoder decoder) {
-    std::vector<std::uint8_t> const bytes = random_bytes(31);
+    std::vector<std::uint8_t> const bytes = test::random_bytes(31);
     std::string const text = codecs::encode(formats::hex, bytes).value();
     BOOST_TEST(encoder.send(bytes).has_value());
     std::array<char, 1> one_character{};
@@ -371,30 +336,18 @@ void a_moved_from_stream_converts_from_the_start(Encoder encoder, Decoder decode
     auto const again = test::stream_whole(encoder, whole, 7);
     BOOST_TEST(again.has_value() && std::string(again->begin(), again->end()) == text);
 
-    BOOST_TEST(decoder.send(characters_of(text).first(3)).has_value());
+    BOOST_TEST(decoder.send(test::characters_of(text).first(3)).has_value());
     std::array<std::uint8_t, 1> one_byte{};
     BOOST_TEST(is_step(decoder.receive(one_byte), 1, codecs::flow::needs_input));
     Decoder moved_decoder{std::move(decoder)};
-    std::vector<std::span<char const>> const tail{characters_of(text).subspan(3)};
+    std::vector<std::span<char const>> const tail{test::characters_of(text).subspan(3)};
     auto const decoded_rest = test::stream_whole(moved_decoder, tail, 4);
     BOOST_TEST(decoded_rest.has_value() && one_byte[0] == bytes[0] &&
                std::ranges::equal(*decoded_rest, std::span{bytes}.subspan(1)));
-    std::vector<std::span<char const>> const whole_text{characters_of(text)};
+    std::vector<std::span<char const>> const whole_text{test::characters_of(text)};
     // NOLINTNEXTLINE(bugprone-use-after-move,hicpp-invalid-access-moved): Review Focus 5
     auto const decoded_again = test::stream_whole(decoder, whole_text, 3);
     BOOST_TEST(decoded_again.has_value() && *decoded_again == bytes);
-}
-
-/** Runs `body` and checks that the counting operator new saw nothing of it. */
-template <class Body>
-void expect_no_allocation(char const* what, Body body) {
-    std::size_t const before = test::allocations();
-    body();
-    std::size_t const allocated = test::allocations() - before;
-    if (allocated != 0) {
-        std::printf("allocated: %s\n", what);
-    }
-    BOOST_TEST_EQ(allocated, 0U);
 }
 
 /**
@@ -404,12 +357,12 @@ void expect_no_allocation(char const* what, Body body) {
  no allocation counted.
 */
 void a_file_with_no_heap() {
-    std::vector<std::uint8_t> const file = random_bytes(std::size_t{64} * 1024);
+    std::vector<std::uint8_t> const file = test::random_bytes(std::size_t{64} * 1024);
     std::string const expected = codecs::encode(formats::hex, file).value();
     std::string text(expected.size(), ' ');  // the output, made before the window
     std::vector<std::uint8_t> decoded(file.size());
     bool volatile verdict = false;
-    expect_no_allocation("a file through encoder(hex) and decoder(hex)", [&] {
+    test::expect_no_allocation("a file through encoder(hex) and decoder(hex)", [&] {
         std::array<std::uint8_t, 4096> chunk{};
         std::array<char, 1000> fixed_span{};
         std::size_t written = 0;
@@ -508,7 +461,7 @@ void a_secret_streams_carries_are_wiped() {
 
     std::optional<secret_stream_decoder> decoder;
     decoder.emplace(formats::hex);
-    BOOST_TEST(decoder->send(characters_of("abc")).has_value());
+    BOOST_TEST(decoder->send(test::characters_of("abc")).has_value());
     std::array<std::uint8_t, 1> one_byte{};
     BOOST_TEST(is_step(decoder->receive(one_byte), 1, codecs::flow::needs_input));
     test::clear_wipes();
@@ -527,7 +480,7 @@ void a_secret_streams_carries_are_wiped() {
         BOOST_TEST(public_encoder.receive(one_character).has_value());
         public_encoder.reset();
         stream_decoder public_decoder{formats::hex};
-        BOOST_TEST(public_decoder.send(characters_of("abc")).has_value());
+        BOOST_TEST(public_decoder.send(test::characters_of("abc")).has_value());
         public_decoder.reset();
     }
     BOOST_TEST_EQ(test::wipes.count, 0U);

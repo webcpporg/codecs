@@ -17,6 +17,7 @@
 #include "support/be16.hpp"
 #include "support/chunkings.hpp"
 #include "support/letters.hpp"
+#include "support/samples.hpp"
 #include "support/tagged_letters.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -29,7 +30,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -137,24 +137,6 @@ static_assert(!gives_label<letters_encoder>);
 static_assert(gives_label<decltype(codecs::decoder(test::holding_letters))>);
 static_assert(gives_human_readable_part<decltype(codecs::decoder(test::holding_letters))>);
 
-/** `size` bytes from a generator of a fixed seed. */
-std::vector<std::uint8_t> random_bytes(std::size_t size) {
-    // A fixed seed, so that every lane and every run sees the same bytes.
-    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
-    std::mt19937_64 generator{20261126};
-    std::uniform_int_distribution<unsigned> byte_value{0, 255};
-    std::vector<std::uint8_t> bytes(size);
-    for (std::uint8_t& byte : bytes) {
-        byte = static_cast<std::uint8_t>(byte_value(generator));
-    }
-    return bytes;
-}
-
-/** The characters of `text` as the span a decoder reads. */
-std::span<char const> characters_of(std::string_view text) {
-    return {text.data(), text.size()};
-}
-
 /** The bytes of `text` as the span an encoder reads. */
 std::span<std::uint8_t const> bytes_of(std::span<std::uint8_t const> bytes) {
     return bytes;
@@ -165,11 +147,11 @@ void every_chunking_equals_the_one_shot_form() {
     auto encoder = codecs::encoder(test::letters);
     auto decoder = codecs::decoder(test::letters);
     for (std::size_t const size : std::array<std::size_t, 6>{0, 1, 31, 32, 33, 1000}) {
-        std::vector<std::uint8_t> const bytes = random_bytes(size);
+        std::vector<std::uint8_t> const bytes = test::random_bytes(size);
         auto const text = codecs::encode(test::letters, bytes);
         BOOST_TEST_EQ(text.value().size(), 2 * size);
         test::expect_every_chunking(encoder, bytes_of(bytes), text.value());
-        test::expect_every_chunking(decoder, characters_of(text.value()), bytes);
+        test::expect_every_chunking(decoder, test::characters_of(text.value()), bytes);
     }
 }
 
@@ -189,7 +171,7 @@ void invalid_texts_give_the_one_shot_error_after_flush() {
         auto const one_shot = codecs::decode(test::letters, text);
         BOOST_TEST(!one_shot.has_value());
         test::for_each_chunking(
-            characters_of(text), [&](std::span<std::span<char const> const> chunks) {
+            test::characters_of(text), [&](std::span<std::span<char const> const> chunks) {
                 for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
                     decoder.reset();
                     BOOST_TEST(test::error_after_flush(decoder, chunks, span_size) ==
@@ -230,7 +212,7 @@ std::size_t receive_until_done(Transformer& transformer, std::size_t span_size) 
  output is received. A finished encoder accepts nothing: {0, finished}.
 */
 void send_while_output_is_pending() {
-    std::vector<std::uint8_t> const bytes = random_bytes(68);
+    std::vector<std::uint8_t> const bytes = test::random_bytes(68);
     auto encoder = codecs::encoder(test::letters);
     auto const first = encoder.send(std::span{bytes}.first(64));
     BOOST_TEST(first.has_value() && first->count == 64 &&
@@ -258,7 +240,7 @@ void send_while_output_is_pending() {
                nothing->flow == codecs::flow::needs_input);
     // A lone letter is absorbed into the decoder's state, which frees the input at once.
     auto decoder = codecs::decoder(test::letters);
-    auto const lone = decoder.send(characters_of("a"));
+    auto const lone = decoder.send(test::characters_of("a"));
     BOOST_TEST(lone.has_value() && lone->count == 1 && lone->flow == codecs::flow::needs_input);
 }
 
@@ -268,21 +250,22 @@ void send_while_output_is_pending() {
  that reports invalid_character leaves unchanged.
 */
 void the_call_that_fails_writes_nothing() {
-    std::vector<std::uint8_t> const bytes = random_bytes(2048);
+    std::vector<std::uint8_t> const bytes = test::random_bytes(2048);
     std::string const text = codecs::encode(test::letters, bytes).value();
     auto decoder = codecs::decoder(test::letters);
     std::vector<std::uint8_t> delivered;
     auto sink = [&delivered](std::span<std::uint8_t const> piece) {
         delivered.insert(delivered.end(), piece.begin(), piece.end());
     };
-    BOOST_TEST(decoder.send(characters_of(std::string_view{text}.substr(0, 4000))).has_value());
+    BOOST_TEST(
+        decoder.send(test::characters_of(std::string_view{text}.substr(0, 4000))).has_value());
     auto const drained = codecs::drain(decoder, sink);
     BOOST_TEST(drained.has_value() && drained.value() == codecs::flow::needs_input);
     BOOST_TEST(std::ranges::equal(delivered, std::span{bytes}.first(2000)));
 
     std::string tail = text.substr(4000, 96);
     tail.back() = 'z';
-    BOOST_TEST(decoder.send(characters_of(tail)).has_value());
+    BOOST_TEST(decoder.send(test::characters_of(tail)).has_value());
     auto const flushed = decoder.flush();
     BOOST_TEST(flushed.has_value() && flushed.value() == codecs::flow::output_pending);
     std::array<std::uint8_t, 1024> span{};
@@ -398,10 +381,11 @@ void expect_the_fault_in_every_decode(Format const& format, std::string_view tex
     BOOST_TEST(
         is_configured_fault(codecs::decode<std::string>(format, text, std::allocator<char>{})));
     auto const decoder = codecs::decoder(format);
-    BOOST_TEST(is_configured_fault(decoder.transform(characters_of(text), byte_buffer)));
-    BOOST_TEST_EQ(decoder.output_size(characters_of(text)), 0U);
+    BOOST_TEST(is_configured_fault(decoder.transform(test::characters_of(text), byte_buffer)));
+    BOOST_TEST_EQ(decoder.output_size(test::characters_of(text)), 0U);
     auto const secret_decoder = codecs::decoder(format, codecs::secret_operation);
-    BOOST_TEST(is_configured_fault(secret_decoder.transform(characters_of(text), byte_buffer)));
+    BOOST_TEST(
+        is_configured_fault(secret_decoder.transform(test::characters_of(text), byte_buffer)));
     BOOST_TEST(untouched_bytes(byte_buffer));
 }
 
@@ -584,7 +568,7 @@ void expect_the_fault_from_the_first_stream_call(
  link's fault at the first receive, the outer link's data error before the inner link's fault).
 */
 void a_configuration_fault_comes_from_the_first_stream_call() {
-    std::vector<std::uint8_t> const bytes = random_bytes(40);
+    std::vector<std::uint8_t> const bytes = test::random_bytes(40);
     std::string const valid = codecs::encode(test::letters, bytes).value();
     std::string const inner_invalid_length =
         codecs::encode(test::letters, std::string_view{"abc"}).value();
@@ -605,7 +589,7 @@ void a_configuration_fault_comes_from_the_first_stream_call() {
              ...);
             for (std::string_view const text : texts) {
                 (expect_the_fault_from_the_first_stream_call(
-                     [&] { return codecs::decoder(format); }, characters_of(text)),
+                     [&] { return codecs::decoder(format); }, test::characters_of(text)),
                  ...);
             }
         },
@@ -616,7 +600,7 @@ void a_configuration_fault_comes_from_the_first_stream_call() {
     auto encoder = codecs::encoder(letters_over_letters{test::letters(true), test::letters});
     BOOST_TEST(is_configured_fault(encoder.send(bytes_of(bytes))));
     auto decoder = codecs::decoder(letters_over_letters{test::letters, test::letters(true)});
-    BOOST_TEST(is_configured_fault(decoder.send(characters_of("abq"))));
+    BOOST_TEST(is_configured_fault(decoder.send(test::characters_of("abq"))));
     BOOST_TEST(is_configured_fault(decoder.flush()));
     std::array<std::uint8_t, 4> output{};
     BOOST_TEST(is_configured_fault(decoder.receive(output)));
@@ -629,7 +613,7 @@ void a_configuration_fault_comes_from_the_first_stream_call() {
 */
 void an_error_stays_until_reset() {
     auto decoder = codecs::decoder(test::letters);
-    BOOST_TEST(decoder.send(characters_of("abq")).has_value());
+    BOOST_TEST(decoder.send(test::characters_of("abq")).has_value());
     BOOST_TEST_EQ(receive_until_done(decoder, 8), 1U);
     auto const flushed = decoder.flush();
     BOOST_TEST(!flushed.has_value() && flushed.error() == codecs::error::invalid_character);
@@ -638,14 +622,14 @@ void an_error_stays_until_reset() {
         auto const received = decoder.receive(output);
         BOOST_TEST(!received.has_value() && received.error() == codecs::error::invalid_character);
     }
-    auto const sent = decoder.send(characters_of("ab"));
+    auto const sent = decoder.send(test::characters_of("ab"));
     BOOST_TEST(!sent.has_value() && sent.error() == codecs::error::invalid_character);
     auto const flushed_again = decoder.flush();
     BOOST_TEST(!flushed_again.has_value() &&
                flushed_again.error() == codecs::error::invalid_character);
 
     decoder.reset();
-    std::array<std::span<char const> const, 1> const chunks{characters_of("abcd")};
+    std::array<std::span<char const> const, 1> const chunks{test::characters_of("abcd")};
     auto const decoded = test::stream_whole(decoder, std::span{chunks}, 4);
     BOOST_TEST(decoded.has_value() && (decoded.value() == std::vector<std::uint8_t>{0x01, 0x23}));
 }
@@ -668,14 +652,14 @@ void transform_is_the_buffer_form() {
     auto const decoder = codecs::decoder(test::letters);
     std::array<std::uint8_t, 4> decoded{};
     decoded.fill(0x5a);
-    auto const invalid = decoder.transform(characters_of("abq"), decoded);
+    auto const invalid = decoder.transform(test::characters_of("abq"), decoded);
     BOOST_TEST(!invalid.has_value() && invalid.error() == codecs::error::invalid_character);
     BOOST_TEST(std::ranges::all_of(decoded, [](std::uint8_t byte) { return byte == 0x5a; }));
-    auto const read = decoder.transform(characters_of("abcdpo"), decoded);
+    auto const read = decoder.transform(test::characters_of("abcdpo"), decoded);
     BOOST_TEST(read.has_value() && read.value() == 3);
     BOOST_TEST(std::ranges::equal(std::span{decoded}.first(3), bytes));
-    BOOST_TEST_EQ(decoder.output_size(characters_of("abcdpo")), 3U);
-    BOOST_TEST_EQ(decoder.output_size(characters_of("abq")), 0U);
+    BOOST_TEST_EQ(decoder.output_size(test::characters_of("abcdpo")), 3U);
+    BOOST_TEST_EQ(decoder.output_size(test::characters_of("abq")), 0U);
 
     // Empty spans: transform writes nothing and returns 0, of the encoder and of the decoder, of a
     // format and of a chain, public and secret (Review Focus 3).
@@ -718,11 +702,11 @@ void over_streams_through_a_pipe() {
     auto encoder = codecs::encoder(chain);
     auto decoder = codecs::decoder(chain);
     for (std::size_t const size : std::array<std::size_t, 4>{0, 1, 33, 1000}) {
-        std::vector<std::uint8_t> const bytes = random_bytes(size);
+        std::vector<std::uint8_t> const bytes = test::random_bytes(size);
         auto const text = codecs::encode(chain, bytes);
         BOOST_TEST_EQ(text.value().size(), 4 * size);
         test::expect_every_chunking(encoder, bytes_of(bytes), text.value());
-        test::expect_every_chunking(decoder, characters_of(text.value()), bytes);
+        test::expect_every_chunking(decoder, test::characters_of(text.value()), bytes);
     }
     // The outer link's error, invalid_character of "abq", and the inner link's, invalid_length of
     // the letters of "abc": the errors differ, so that each shows which link reported it.
@@ -735,7 +719,7 @@ void over_streams_through_a_pipe() {
         auto const one_shot = codecs::decode(chain, text);
         BOOST_TEST(!one_shot.has_value() && one_shot.error() == expected_error);
         test::for_each_chunking(
-            characters_of(text), [&](std::span<std::span<char const> const> chunks) {
+            test::characters_of(text), [&](std::span<std::span<char const> const> chunks) {
                 decoder.reset();
                 auto const streamed = test::stream_whole(decoder, chunks, 3);
                 BOOST_TEST(!streamed.has_value() && streamed.error() == expected_error);
@@ -759,10 +743,10 @@ void over_streams_through_a_pipe() {
  assignment.
 */
 void a_moved_from_transformer_restarts() {
-    std::vector<std::uint8_t> const bytes = random_bytes(31);
+    std::vector<std::uint8_t> const bytes = test::random_bytes(31);
     std::string const text = codecs::encode(test::letters, bytes).value();
     std::array<std::span<std::uint8_t const> const, 1> const byte_chunks{bytes_of(bytes)};
-    std::array<std::span<char const> const, 1> const text_chunks{characters_of(text)};
+    std::array<std::span<char const> const, 1> const text_chunks{test::characters_of(text)};
 
     auto source = codecs::encoder(test::letters);
     BOOST_TEST(source.send(bytes).has_value());
@@ -781,11 +765,13 @@ void a_moved_from_transformer_restarts() {
                std::string_view(restarted->data(), restarted->size()) == text);
 
     auto decoder_source = codecs::decoder(test::letters);
-    BOOST_TEST(decoder_source.send(characters_of(std::string_view{text}.substr(0, 3))).has_value());
+    BOOST_TEST(
+        decoder_source.send(test::characters_of(std::string_view{text}.substr(0, 3))).has_value());
     BOOST_TEST_EQ(receive_until_done(decoder_source, 4), 1U);
     auto decoder_target = codecs::decoder(test::letters);
     decoder_target = std::move(decoder_source);
-    BOOST_TEST(decoder_target.send(characters_of(std::string_view{text}.substr(3))).has_value());
+    BOOST_TEST(
+        decoder_target.send(test::characters_of(std::string_view{text}.substr(3))).has_value());
     BOOST_TEST_EQ(receive_until_done(decoder_target, 64), bytes.size() - 1);
     // NOLINTNEXTLINE(bugprone-use-after-move): a moved-from decoder converts from the start
     auto const decoded = test::stream_whole(decoder_source, std::span{text_chunks}, 5);
@@ -822,7 +808,7 @@ void a_secret_transformer_runs_the_secret_arithmetic() {
     BOOST_TEST(public_encoder.transform(bytes, text).has_value());
     BOOST_TEST_EQ(public_encoder.output_size(bytes), 4U);
     auto const public_decoder = codecs::decoder(test::tagged_letters);
-    BOOST_TEST(public_decoder.transform(characters_of("bcklpo"), decoded).error() ==
+    BOOST_TEST(public_decoder.transform(test::characters_of("bcklpo"), decoded).error() ==
                codecs::error::output_too_small);
     BOOST_TEST_EQ(test::tagged_calls.total(), 0U);
 
@@ -835,11 +821,11 @@ void a_secret_transformer_runs_the_secret_arithmetic() {
     BOOST_TEST_EQ(test::tagged_calls.encoded_size, 2U);
 
     auto const secret_decoder = codecs::decoder(test::tagged_letters, codecs::secret_operation);
-    BOOST_TEST(secret_decoder.transform(characters_of("bckl"), decoded).has_value());
+    BOOST_TEST(secret_decoder.transform(test::characters_of("bckl"), decoded).has_value());
     BOOST_TEST(std::ranges::equal(decoded, bytes));
     BOOST_TEST_EQ(test::tagged_calls.decode, 1U);
     BOOST_TEST_EQ(test::tagged_calls.decoded_size, 1U);
-    BOOST_TEST_EQ(secret_decoder.output_size(characters_of("bckl")), 2U);
+    BOOST_TEST_EQ(secret_decoder.output_size(test::characters_of("bckl")), 2U);
     BOOST_TEST_EQ(test::tagged_calls.decoded_size, 2U);
 
     test::tagged_calls.reset();
@@ -858,7 +844,7 @@ void a_secret_transformer_runs_the_secret_arithmetic() {
 */
 void a_holding_decoder_gives_what_it_read() {
     auto decoder = codecs::decoder(test::holding_letters, codecs::capacity<8>);
-    std::array<std::span<char const> const, 1> const chunks{characters_of("abcd")};
+    std::array<std::span<char const> const, 1> const chunks{test::characters_of("abcd")};
     auto const decoded = test::stream_whole(decoder, std::span{chunks}, 4);
     BOOST_TEST(decoded.has_value() && (decoded.value() == std::vector<std::uint8_t>{0x01, 0x23}));
     BOOST_TEST(decoder.label() == "HOLDING");

@@ -25,6 +25,7 @@
 
 #include "support/allocators.hpp"
 #include "support/letters.hpp"
+#include "support/samples.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/secure/timing_guard.hpp>
@@ -399,11 +400,6 @@ std::vector<std::uint8_t> bytes_of(Stream& stream, std::span<std::uint8_t const>
     return output;
 }
 
-/** The characters of `text`, as a decoder reads them. */
-std::span<char const> characters_of(std::string_view text) {
-    return {text.data(), text.size()};
-}
-
 /**
  The wipes of `size` bytes, every byte zero when reported, whose first byte is inside the
  `object_size` bytes at `object`: an object's own storage, alive or destroyed.
@@ -509,13 +505,14 @@ void every_call_of_a_secret_format_transformer_is_guarded() {
     BOOST_TEST_EQ(guarded([&] { return encoder.output_size(input); }), 62U);
     auto decoder = codecs::decoder(test::letters, codecs::secret_operation);
     std::vector<std::uint8_t> decoded;
-    BOOST_TEST(stream_guarded(decoder, characters_of(text), 7, decoded));
+    BOOST_TEST(stream_guarded(decoder, test::characters_of(text), 7, decoded));
     BOOST_TEST(std::ranges::equal(decoded, input));
     guarded([&] { decoder.reset(); });
     std::array<std::uint8_t, 31> byte_buffer{};
-    BOOST_TEST(
-        guarded([&] { return decoder.transform(characters_of(text), byte_buffer); }).has_value());
-    BOOST_TEST_EQ(guarded([&] { return decoder.output_size(characters_of(text)); }), 31U);
+    BOOST_TEST(guarded([&] {
+                   return decoder.transform(test::characters_of(text), byte_buffer);
+               }).has_value());
+    BOOST_TEST_EQ(guarded([&] { return decoder.output_size(test::characters_of(text)); }), 31U);
 
     // A public transformer enters no guard.
     std::size_t const before = test::timing_all_entries;
@@ -640,7 +637,7 @@ void a_secret_decoders_pending_state_is_wiped() {
     std::optional<secret_decoder> source;
     source.emplace(test::letters);
     // Three letters: a byte of the first two, the third held.
-    BOOST_TEST(source->send(characters_of(text).first(3)).has_value());
+    BOOST_TEST(source->send(test::characters_of(text).first(3)).has_value());
     std::array<std::uint8_t, 1> byte{};
     auto const first = source->receive(byte);
     BOOST_TEST(first.has_value() && first->count == 1 && first->flow == codecs::flow::needs_input);
@@ -651,11 +648,11 @@ void a_secret_decoders_pending_state_is_wiped() {
     target.emplace(std::move(*source));
     BOOST_TEST_EQ(wipes_in(*source, 1), 2U);
     std::vector<std::uint8_t> rest{input[0]};
-    BOOST_TEST(stream_guarded(*target, characters_of(text).subspan(3), 1, rest));
+    BOOST_TEST(stream_guarded(*target, test::characters_of(text).subspan(3), 1, rest));
     BOOST_TEST(rest == expected);
 
     std::vector<std::uint8_t> again;
-    BOOST_TEST(stream_guarded(*source, characters_of(text), 1, again));
+    BOOST_TEST(stream_guarded(*source, test::characters_of(text), 1, again));
     BOOST_TEST(again == expected);
 
     test::clear_wipes();

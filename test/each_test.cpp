@@ -246,18 +246,6 @@ void types() {
     static_assert(codecs::is_constant_time_v<codecs::each<copy_bytes>>);
 }
 
-/** Runs `body` and checks that it allocated nothing, through operator new or the C library. */
-template <class Body>
-void expect_no_allocation(char const* what, Body body) {
-    std::size_t const before = test::allocations();
-    body();
-    std::size_t const after = test::allocations();
-    if (after != before) {
-        std::printf("allocated: %s\n", what);
-    }
-    BOOST_TEST_EQ(after - before, 0U);
-}
-
 /**
  The spec's scenario "Per item", first part: five frames streamed through each(frame_to_image) into
  a span of one image at a time give five images in order, each receive giving one, and flush after
@@ -289,8 +277,8 @@ void per_item_images() {
     // The heap form is made outside the count: a container may allocate when it is constructed
     // (the MSVC STL's debug proxy), and its calls allocate nothing here.
     auto heap_adapter = codecs::each(test::frame_to_image{});
-    expect_no_allocation("each(frame_to_image)", [&] { images_one_a_receive(heap_adapter); });
-    expect_no_allocation("each(frame_to_image, capacity<1>)", [] {
+    test::expect_no_allocation("each(frame_to_image)", [&] { images_one_a_receive(heap_adapter); });
+    test::expect_no_allocation("each(frame_to_image, capacity<1>)", [] {
         auto adapter = codecs::each(test::frame_to_image{}, codecs::capacity<1>);
         images_one_a_receive(adapter);
     });
@@ -308,7 +296,7 @@ void per_item_bytes() {
     auto const expected = expected_items(frames);
     for (std::size_t const span_size :
          {std::size_t{3}, std::size_t{1}, std::size_t{4}, std::size_t{64}}) {
-        expect_no_allocation("each(frame_to_bytes_bounded, capacity<64>)", [&] {
+        test::expect_no_allocation("each(frame_to_bytes_bounded, capacity<64>)", [&] {
             auto adapter = codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<64>);
             BOOST_TEST(items_through(adapter, frames, span_size) == expected);
             BOOST_TEST_EQ(adapter.completed_items(), 5U);
@@ -435,7 +423,7 @@ void heap_limits() {
         // A static bound saturated for any item: wanted exceeds max_size().
         auto adapter = codecs::each(test::saturated_bound<0>{});
         BOOST_TEST(is_step(adapter.send(item), 1, codecs::flow::output_pending));
-        expect_no_allocation("a receive past max_size", [&] {
+        test::expect_no_allocation("a receive past max_size", [&] {
             BOOST_TEST(is_error(adapter.receive(output), codecs::error::input_too_long));
             BOOST_TEST(is_error(adapter.receive(output), codecs::error::input_too_long));
         });

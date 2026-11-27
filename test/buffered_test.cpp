@@ -423,18 +423,6 @@ void heap_growth() {
     }
 }
 
-/** Runs `body` and checks that it allocated nothing, through operator new or the C library. */
-template <class Body>
-void expect_no_allocation(char const* what, Body body) {
-    std::size_t const before = test::allocations();
-    body();
-    std::size_t const after = test::allocations();
-    if (after != before) {
-        std::printf("allocated: %s\n", what);
-    }
-    BOOST_TEST_EQ(after - before, 0U);
-}
-
 /**
  The heap form's limits (Review Focus 2): an output wanted past what the allocator holds is
  input_too_long at flush, with nothing allocated for it, and a doubling that reaches the most the
@@ -447,7 +435,7 @@ void heap_limits() {
         // A static bound saturated past 4 input elements: wanted exceeds max_size().
         auto adapter = codecs::buffered(test::saturated_bound<4>{});
         BOOST_TEST(is_step(adapter.send(input), 5, codecs::flow::needs_input));
-        expect_no_allocation("a flush past max_size", [&] {
+        test::expect_no_allocation("a flush past max_size", [&] {
             BOOST_TEST(is_error(adapter.flush(), codecs::error::input_too_long));
             BOOST_TEST(is_error(adapter.receive(output), codecs::error::input_too_long));
         });

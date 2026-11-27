@@ -387,7 +387,11 @@ struct stream_codec<formats::hex_t> {
      The first digit of a pair whose second is not borrowed yet is held. Every digit's verdict is
      accumulated in a mask, and reported after `flush` by the call that reads the end of the input,
      which runs it over everything still borrowed before it writes, as the one-shot form reports
-     it (B44): @ref error::invalid_character, else @ref error::invalid_length. With
+     it (B44): @ref error::invalid_character, else @ref error::invalid_length. The bytes delivered
+     before `flush` may come from pairs that later fail that verdict (the error is reported after
+     `flush` so that the time does not depend on where the text is invalid): a caller discards what
+     was delivered when the stream reports an error. For "0g12", two bytes are delivered and
+     `flush` then reports @ref error::invalid_character. With
      `Options.secret` it is move-only and wipes the held digit and the error mask by
      `secure::erase_secret` on `reset`, on destruction and in the moved-from decoder.
 

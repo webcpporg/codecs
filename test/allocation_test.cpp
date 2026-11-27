@@ -16,6 +16,7 @@
 #include "support/bookkeeping.hpp"
 #include "support/doubler.hpp"
 #include "support/letters.hpp"
+#include "support/samples.hpp"
 #include "support/saturating.hpp"
 #include "support/toy_media.hpp"
 
@@ -71,21 +72,6 @@ namespace {
 
 constexpr std::size_t big = 64;
 constexpr std::align_val_t aligned{big};
-
-/** Runs `body` and checks that it moved neither counter. */
-template <class Body>
-void expect_no_allocation(char const* what, Body body) {
-    std::size_t const new_before = test::counted_new.load();
-    std::size_t const c_before = test::counted_c.load();
-    body();
-    std::size_t const new_after = test::counted_new.load();
-    std::size_t const c_after = test::counted_c.load();
-    if (new_after != new_before || c_after != c_before) {
-        std::printf("allocated: %s\n", what);
-    }
-    BOOST_TEST_EQ(new_after - new_before, 0U);
-    BOOST_TEST_EQ(c_after - c_before, 0U);
-}
 
 /** Runs `body`, one allocation of operator new's form, and checks that the counter saw it. */
 template <class Body>
@@ -168,38 +154,38 @@ void check_buffer_forms() {
     std::array<std::uint8_t, 32> decoded{};
     std::size_t volatile sink = 0;
     bool volatile verdict = false;
-    expect_no_allocation("encoded_size", [&] {
+    test::expect_no_allocation("encoded_size", [&] {
         sink = codecs::encoded_size(test::letters, input);
         sink = codecs::encoded_size(test::letters, heap_input);
     });
-    expect_no_allocation("max_decoded_size", [&] {
+    test::expect_no_allocation("max_decoded_size", [&] {
         sink = codecs::max_decoded_size(test::letters, std::string_view{"abpp"});
         sink = codecs::max_decoded_size(test::letters, "abpp");
     });
-    expect_no_allocation("encode into a buffer", [&] {
+    test::expect_no_allocation("encode into a buffer", [&] {
         verdict = codecs::encode(test::letters, input, output).has_value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("decode into a buffer", [&] {
+    test::expect_no_allocation("decode into a buffer", [&] {
         verdict = codecs::decode(test::letters, std::string_view{"abpp"}, decoded).has_value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("encode into a short buffer", [&] {
+    test::expect_no_allocation("encode into a short buffer", [&] {
         verdict = codecs::encode(test::letters, wide_input, std::span<char>{output}.first(63))
                       .has_value();
     });
     BOOST_TEST(!verdict);
-    expect_no_allocation("decode into a short buffer", [&] {
+    test::expect_no_allocation("decode into a short buffer", [&] {
         verdict = codecs::decode(test::letters, std::string_view{"abab"},
                                  std::span<std::uint8_t>{decoded}.first(1))
                       .has_value();
     });
     BOOST_TEST(!verdict);
-    expect_no_allocation("decode of a refused text", [&] {
+    test::expect_no_allocation("decode of a refused text", [&] {
         verdict = codecs::decode(test::letters, std::string_view{"abq"}, decoded).has_value();
     });
     BOOST_TEST(!verdict);
-    expect_no_allocation("empty inputs", [&] {
+    test::expect_no_allocation("empty inputs", [&] {
         verdict = codecs::encode(test::letters, std::span<std::uint8_t const>{}, std::span<char>{})
                       .has_value() &&
                   codecs::decode(test::letters, std::string_view{}, std::span<std::uint8_t>{})
@@ -209,14 +195,14 @@ void check_buffer_forms() {
     std::array<std::uint8_t, test::saturating_t::most_bytes + 1> const long_input{};
     std::array<char, test::saturating_t::most_characters + 1> long_text{};
     long_text.fill('a');
-    expect_no_allocation("an input whose bound saturates", [&] {
+    test::expect_no_allocation("an input whose bound saturates", [&] {
         sink = codecs::encoded_size(test::saturating, long_input);
         sink = codecs::max_decoded_size(test::saturating, long_text);
         verdict = codecs::encode(test::saturating, long_input, output).has_value() ||
                   codecs::decode(test::saturating, long_text, decoded).has_value();
     });
     BOOST_TEST(!verdict);
-    expect_no_allocation("input_size_fault", [&] {
+    test::expect_no_allocation("input_size_fault", [&] {
         verdict = codecs::detail::input_size_fault(test::letters, SIZE_MAX).has_value();
     });
     BOOST_TEST(verdict);
@@ -231,13 +217,13 @@ void check_fixed_results() {
     std::array<std::uint8_t, 2> output_bytes{};
     std::size_t volatile sink = 0;
     bool volatile verdict = false;
-    expect_no_allocation("encode to a fixed text", [&] {
+    test::expect_no_allocation("encode to a fixed text", [&] {
         auto const encoded = codecs::encode(test::letters, wide_input);
         verdict = encoded.has_value();
         sink = encoded.value().size();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("the fixed results", [&] {
+    test::expect_no_allocation("the fixed results", [&] {
         codecs::text<8> const first_text;
         codecs::text<8> const second_text = first_text;
         codecs::bytes<4> const first_bytes;
@@ -247,31 +233,31 @@ void check_fixed_results() {
     BOOST_TEST(verdict);
     auto const fixed_text = codecs::encode(test::letters, input);  // built before the window
     BOOST_TEST(fixed_text.has_value());
-    expect_no_allocation("decode of a fixed text", [&] {
+    test::expect_no_allocation("decode of a fixed text", [&] {
         auto const decoded = codecs::decode(test::letters, fixed_text.value());
         verdict = decoded.has_value();
         sink = decoded.value().size();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("typed decode into an array", [&] {
+    test::expect_no_allocation("typed decode into an array", [&] {
         verdict = codecs::decode<std::array<std::uint8_t, 2>>(test::letters, "abpp").has_value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("typed decode into fixed bytes", [&] {
+    test::expect_no_allocation("typed decode into fixed bytes", [&] {
         verdict = codecs::decode<codecs::bytes<4>>(test::letters, "abpp").has_value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("typed decode into a library's fixed type", [&] {
+    test::expect_no_allocation("typed decode into a library's fixed type", [&] {
         verdict = codecs::decode<key_pair>(test::letters, "abpp").has_value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("typed decodes that are refused", [&] {
+    test::expect_no_allocation("typed decodes that are refused", [&] {
         verdict = codecs::decode<std::array<std::uint8_t, 2>>(test::letters, "ab").has_value() ||
                   codecs::decode<codecs::bytes<1>>(test::letters, "abpp").has_value() ||
                   codecs::decode<key_pair>(test::letters, "abpq").has_value();
     });
     BOOST_TEST(!verdict);
-    expect_no_allocation("a value codec's default result and buffer forms", [&] {
+    test::expect_no_allocation("a value codec's default result and buffer forms", [&] {
         auto const encoded = codecs::encode(test::be16, test::number{0x1234});
         verdict = encoded.has_value() &&
                   codecs::encode(test::be16, test::number{0x1234}, output_bytes).has_value() &&
@@ -279,7 +265,7 @@ void check_fixed_results() {
         sink = encoded.value().size();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("a value codec's refused buffer", [&] {
+    test::expect_no_allocation("a value codec's refused buffer", [&] {
         verdict =
             codecs::encode(test::be16, test::number{0x1234},
                            std::span<std::uint8_t>{output_bytes}.first(1))
@@ -289,12 +275,12 @@ void check_fixed_results() {
     BOOST_TEST(!verdict);
     // The buffer form of a value codec of text (F16): characters, nothing allocated.
     std::array<char, 8> output_characters{};
-    expect_no_allocation("a value codec of text's buffer form", [&] {
+    test::expect_no_allocation("a value codec of text's buffer form", [&] {
         verdict =
             codecs::encode(test::be16, test::hex_number{0x1234}, output_characters).has_value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("a value codec of text's refused buffer", [&] {
+    test::expect_no_allocation("a value codec of text's refused buffer", [&] {
         verdict = codecs::encode(test::be16, test::hex_number{0x1234},
                                  std::span<char>{output_characters}.first(3))
                       .has_value();
@@ -309,7 +295,7 @@ void check_fixed_tokens() {
     std::array<std::uint8_t, 2> const input{0x01, 0xff};
     std::vector<std::uint8_t> const heap_input{0x01, 0xff};  // built before the window
     bool volatile verdict = false;
-    expect_no_allocation("encode into fixed<N>", [&] {
+    test::expect_no_allocation("encode into fixed<N>", [&] {
         auto const from_array = codecs::encode(test::letters, input, codecs::tokens::fixed<8>{});
         auto const from_heap =
             codecs::encode(test::letters, heap_input, codecs::tokens::fixed<8>{});
@@ -317,12 +303,12 @@ void check_fixed_tokens() {
                   from_array.value() == from_heap.value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("decode into fixed<N>", [&] {
+    test::expect_no_allocation("decode into fixed<N>", [&] {
         auto const decoded = codecs::decode(test::letters, "abpp", codecs::tokens::fixed<8>{});
         verdict = decoded.has_value() && decoded.value().size() == 2;
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("a value codec into fixed<N>", [&] {
+    test::expect_no_allocation("a value codec into fixed<N>", [&] {
         auto const encoded =
             codecs::encode(test::be16, test::number{0x1234}, codecs::tokens::fixed<2>{});
         auto const text_encoded =
@@ -330,13 +316,13 @@ void check_fixed_tokens() {
         verdict = encoded.has_value() && text_encoded.has_value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("fixed<N> too small, and refused", [&] {
+    test::expect_no_allocation("fixed<N> too small, and refused", [&] {
         verdict = codecs::encode(test::letters, input, codecs::tokens::fixed<3>{}).has_value() ||
                   codecs::decode(test::letters, "abpp", codecs::tokens::fixed<1>{}).has_value() ||
                   codecs::decode(test::letters, "abpq", codecs::tokens::fixed<8>{}).has_value();
     });
     BOOST_TEST(!verdict);
-    expect_no_allocation("the default token of a fixed result", [&] {
+    test::expect_no_allocation("the default token of a fixed result", [&] {
         verdict = codecs::encode(test::letters, input, codecs::tokens::automatic{}).has_value() &&
                   codecs::decode(test::letters, codecs::text<4>{}, codecs::tokens::automatic{})
                       .has_value();
@@ -348,7 +334,7 @@ void check_fixed_tokens() {
  */
 void check_secret_results() {
     bool volatile verdict = false;
-    expect_no_allocation("the fixed secret results", [&] {
+    test::expect_no_allocation("the fixed secret results", [&] {
         codecs::secret_text<64> held_text;
         codecs::detail::fixed_access::writable(held_text)[0] = 's';
         codecs::detail::fixed_access::resize(held_text, 1);
@@ -363,7 +349,7 @@ void check_secret_results() {
         verdict = cloned_text.view() == "s" && cloned_bytes.view()[0] == 0x5a;
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("an empty secret on the heap", [&] {
+    test::expect_no_allocation("an empty secret on the heap", [&] {
         codecs::secret_byte_vector empty_bytes;
         empty_bytes.append(std::span<std::uint8_t const>{});
         codecs::secret_string empty_text;
@@ -380,7 +366,7 @@ void check_secret_operations() {
     webcpp::secure::secret<2> const key;
     std::array<std::uint8_t, 2> const input{0x01, 0xff};
     bool volatile verdict = false;
-    expect_no_allocation("the fixed secret operations", [&] {
+    test::expect_no_allocation("the fixed secret operations", [&] {
         auto const encoded = codecs::encode(test::letters, key);
         auto const through_token = codecs::encode(test::letters, input, codecs::tokens::secret);
         auto const decoded = codecs::decode<webcpp::secure::secret<2>>(test::letters, "abpp");
@@ -425,7 +411,7 @@ void check_assign_to_scratch() {
     // the standard library allocates one: the MSVC STL's debug proxy.
     std::size_t const one_scratch = test::bookkeeping().bytes != 0 ? 2U : 1U;
     bool volatile verdict = false;
-    expect_no_allocation("assign_to of a static bound of 4096, in place", [&] {
+    test::expect_no_allocation("assign_to of a static bound of 4096, in place", [&] {
         verdict =
             codecs::encode(test::letters, at_the_limit, codecs::tokens::assign_to(text_target))
                 .has_value() &&
@@ -479,18 +465,18 @@ void check_over() {
     std::array<std::uint8_t, 32> decoded{};
     std::size_t volatile sink = 0;
     bool volatile verdict = false;
-    expect_no_allocation("over, the default results", [&] {
+    test::expect_no_allocation("over, the default results", [&] {
         auto const encoded = codecs::encode(chain, input);
         auto const bytes_back = codecs::decode(chain, encoded.value());
         verdict = encoded.has_value() && bytes_back.has_value() &&
                   std::ranges::equal(bytes_back.value().view(), input);
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("over, the sizes", [&] {
+    test::expect_no_allocation("over, the sizes", [&] {
         sink = codecs::encoded_size(chain, input);
         sink = codecs::encoded_size(chain, key);
     });
-    expect_no_allocation("over, the buffer forms", [&] {
+    test::expect_no_allocation("over, the buffer forms", [&] {
         // The decode reads the 64 letters of the input, a text<64>: its intermediate is in place.
         auto const written = codecs::decode(chain, codecs::encode(chain, input).value(), decoded);
         verdict = codecs::encode(chain, input, output).has_value() && written.has_value() &&
@@ -498,7 +484,7 @@ void check_over() {
                   std::ranges::equal(std::span{decoded}.first(input.size()), input);
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("over, a typed decode and the tokens", [&] {
+    test::expect_no_allocation("over, a typed decode and the tokens", [&] {
         auto const text_value = codecs::encode(chain, input);
         auto const as_array =
             codecs::decode<std::array<std::uint8_t, 16>>(chain, text_value.value());
@@ -506,7 +492,7 @@ void check_over() {
         verdict = as_array.has_value() && fixed.has_value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("over, a secret chain", [&] {
+    test::expect_no_allocation("over, a secret chain", [&] {
         auto const secret_text = codecs::encode(chain, key);
         // The text's size is known at compile time: a text of 128 characters in an array.
         std::array<char, 128> text_array{};
@@ -515,7 +501,7 @@ void check_over() {
         verdict = secret_text.has_value() && secret_back.has_value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("over, a value codec", [&] {
+    test::expect_no_allocation("over, a value codec", [&] {
         auto const encoded = codecs::encode(value_chain, test::number{0x1234});
         auto const number_back = codecs::decode<test::number>(value_chain, encoded.value());
         // Made secret by its token: the intermediate in place, wiped, the result a secret_text<4>.
@@ -524,7 +510,7 @@ void check_over() {
         verdict = encoded.has_value() && number_back.has_value() && secret_text.has_value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("over, an input whose bound saturates and the empty input", [&] {
+    test::expect_no_allocation("over, an input whose bound saturates and the empty input", [&] {
         constexpr codecs::over saturating_chain{test::letters, test::saturating};
         std::array<std::uint8_t, test::saturating_t::most_bytes + 1> const long_input{};
         verdict = codecs::encode(saturating_chain, long_input).has_value() ||
@@ -562,7 +548,7 @@ void check_transformers() {
     std::array<char, 8> doubled{};
     std::size_t volatile sink = 0;
     bool volatile verdict = false;
-    expect_no_allocation("doubler, a stream", [&] {
+    test::expect_no_allocation("doubler, a stream", [&] {
         test::doubler transformer;
         bool streamed = transformer.send(std::string_view{"abc"}).has_value();
         auto const received = transformer.receive(doubled);
@@ -573,7 +559,7 @@ void check_transformers() {
         verdict = streamed && std::string_view{doubled.data(), 6} == "aabbcc";
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("packets_to_frames, a stream", [&] {
+    test::expect_no_allocation("packets_to_frames, a stream", [&] {
         test::packets_to_frames decoder;
         std::size_t received_count = 0;
         for (test::packet const& input_packet : packets) {
@@ -590,7 +576,7 @@ void check_transformers() {
                   frames[2].index == 3;
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("frame_to_bytes and frame_to_image, one-shot", [&] {
+    test::expect_no_allocation("frame_to_bytes and frame_to_image, one-shot", [&] {
         auto const written =
             test::frame_to_bytes::transform(std::span{frames}.first(3), frame_bytes);
         auto const bounded =
@@ -612,7 +598,7 @@ void check_pipe_and_drain() {
     std::array<char, 64> piped_output{};
     std::array<char, 5> drain_buffer{};
     bool volatile verdict = false;
-    expect_no_allocation("pipe of two doublers", [&] {
+    test::expect_no_allocation("pipe of two doublers", [&] {
         auto piped = codecs::pipe(test::doubler{}, test::doubler{}, codecs::capacity<3>);
         bool streamed = piped.send(std::string_view{"abc"}).has_value();
         auto const received = piped.receive(piped_output);
@@ -623,7 +609,7 @@ void check_pipe_and_drain() {
         verdict = streamed && std::string_view{piped_output.data(), 12} == "aaaabbbbcccc";
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("drain of a pipe of three doublers", [&] {
+    test::expect_no_allocation("drain of a pipe of three doublers", [&] {
         auto piped = codecs::pipe(test::doubler{}, test::doubler{}, test::doubler{});
         std::size_t total = 0;
         auto sink = [&total](std::span<char const> piece) noexcept { total += piece.size(); };
@@ -650,7 +636,7 @@ void check_format_transformers() {
     std::array<char, 12> text{};
     std::array<std::uint8_t, 6> decoded{};
     bool volatile verdict = false;
-    expect_no_allocation("encoder(letters) and decoder(letters)", [&] {
+    test::expect_no_allocation("encoder(letters) and decoder(letters)", [&] {
         auto encoder = codecs::encoder(test::letters);
         bool streamed = encoder.send(std::span{bytes}.first(2)).has_value();
         auto const first = encoder.receive(std::span{text}.first(3));
@@ -680,7 +666,7 @@ void check_format_transformers() {
                   decoded == bytes && transformed.has_value();
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("encoder(over{letters, letters}) as a stream", [&] {
+    test::expect_no_allocation("encoder(over{letters, letters}) as a stream", [&] {
         std::array<char, 24> chain_text{};
         auto encoder = codecs::encoder(codecs::over{test::letters, test::letters});
         bool streamed = encoder.send(bytes).has_value() && encoder.flush().has_value();
@@ -696,7 +682,7 @@ void check_format_transformers() {
                   decoded_chain->flow == codecs::flow::finished && decoded == bytes;
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("a fault of the configuration, in every stream call", [&] {
+    test::expect_no_allocation("a fault of the configuration, in every stream call", [&] {
         auto encoder = codecs::encoder(codecs::over{test::letters, test::letters(true)});
         bool faulted = !encoder.send(bytes).has_value() && !encoder.receive(text).has_value() &&
                        !encoder.flush().has_value();
@@ -748,7 +734,7 @@ void check_each_and_buffered() {
     std::array<std::uint8_t, 32> frame_bytes{};
     std::array<test::image, 8> images{};
     bool volatile verdict = false;
-    expect_no_allocation("each(frame_to_bytes_bounded, capacity<4>)", [&] {
+    test::expect_no_allocation("each(frame_to_bytes_bounded, capacity<4>)", [&] {
         auto adapter = codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<4>);
         std::size_t total = 0;
         bool streamed = true;
@@ -763,7 +749,7 @@ void check_each_and_buffered() {
         verdict = streamed && total == 14 && moved.completed_items() == 0;
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("buffered(frame_to_image, capacity<8>)", [&] {
+    test::expect_no_allocation("buffered(frame_to_image, capacity<8>)", [&] {
         auto adapter = codecs::buffered(test::frame_to_image{}, codecs::capacity<8>);
         bool streamed = adapter.send(std::span{frames}.first(2)).has_value() &&
                         adapter.send(std::span{frames}.subspan(2)).has_value() &&
@@ -788,7 +774,7 @@ void check_secret_streams() {
     std::array<char, 24> text{};
     std::array<std::uint8_t, 6> decoded{};
     bool volatile verdict = false;
-    expect_no_allocation("encoder(letters, secret_operation) and its decoder", [&] {
+    test::expect_no_allocation("encoder(letters, secret_operation) and its decoder", [&] {
         auto encoder = codecs::encoder(test::letters, codecs::secret_operation);
         bool streamed = encoder.send(bytes).has_value() &&
                         encoder.receive(std::span{text}.first(3)).has_value();
@@ -809,7 +795,7 @@ void check_secret_streams() {
         verdict = streamed && decoded == bytes;
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("pipe of two secret encoders, and over's secret stream", [&] {
+    test::expect_no_allocation("pipe of two secret encoders, and over's secret stream", [&] {
         auto piped = codecs::pipe(codecs::encoder(test::letters, codecs::secret_operation),
                                   codecs::encoder(test::letters, codecs::secret_operation));
         bool streamed = piped.send(bytes).has_value() && piped.flush().has_value();
@@ -826,7 +812,7 @@ void check_secret_streams() {
         verdict = streamed && chain_text == text;
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("each and buffered in place over a secret encoder", [&] {
+    test::expect_no_allocation("each and buffered in place over a secret encoder", [&] {
         auto each = codecs::each(codecs::encoder(test::letters, codecs::secret_operation),
                                  codecs::capacity<2>);
         bool streamed = each.send(bytes).has_value() &&
@@ -853,7 +839,7 @@ void check_pipe_of_packets_into_each() {
         test::packet{.index = 0, .frames = 1},
         test::packet{.index = 1, .frames = 2},
     };
-    expect_no_allocation("pipe(packets_to_frames, each(frame_to_image, capacity<1>))", [&] {
+    test::expect_no_allocation("pipe(packets_to_frames, each(frame_to_image, capacity<1>))", [&] {
         auto piped = codecs::pipe(test::packets_to_frames{},
                                   codecs::each(test::frame_to_image{}, codecs::capacity<1>));
         std::size_t total = 0;
@@ -881,17 +867,17 @@ void check_saturating_refusals() {
     std::array<char, test::saturating_t::most_characters + 1> long_characters{};
     long_characters.fill('a');
     bool volatile verdict = true;
-    expect_no_allocation("default encode of an input whose bound saturates", [&] {
+    test::expect_no_allocation("default encode of an input whose bound saturates", [&] {
         verdict = codecs::encode(test::saturating, long_bytes).has_value() ||
                   codecs::encode(test::saturating, long_array).has_value();
     });
     BOOST_TEST(!verdict);
-    expect_no_allocation("default decode of a text whose bound saturates", [&] {
+    test::expect_no_allocation("default decode of a text whose bound saturates", [&] {
         verdict = codecs::decode(test::saturating, long_text).has_value() ||
                   codecs::decode(test::saturating, long_characters).has_value();
     });
     BOOST_TEST(!verdict);
-    expect_no_allocation("typed decode of a text whose bound saturates", [&] {
+    test::expect_no_allocation("typed decode of a text whose bound saturates", [&] {
         verdict =
             codecs::decode<std::vector<std::uint8_t>>(test::saturating, long_text).has_value() ||
             codecs::decode<std::string>(test::saturating, long_text).has_value() ||
@@ -909,27 +895,18 @@ void check_saturating_refusals() {
                codecs::error::input_too_long);
 }
 
-/** 32 bytes of every digit. */
-std::array<std::uint8_t, 32> digest_bytes() {
-    std::array<std::uint8_t, 32> digest{};
-    for (std::size_t index = 0; index < digest.size(); ++index) {
-        digest[index] = static_cast<std::uint8_t>((index * 8U) ^ (index >> 1U));
-    }
-    return digest;
-}
-
 /** hex's buffer forms, fixed results, typed decodes into fixed types and secret fixed results
  (Task 13) allocate nothing, on every path. */
 void check_hex_one_shot_forms() {
     namespace formats = codecs::formats;
-    std::array<std::uint8_t, 32> const digest = digest_bytes();
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
     webcpp::secure::secret<32> const key;
     std::array<char, 64> text{};
     std::array<std::uint8_t, 32> decoded{};
     auto const fixed_text = codecs::encode(formats::hex, digest);  // built before the windows
     std::size_t volatile sink = 0;
     bool volatile verdict = false;
-    expect_no_allocation("hex's buffer forms and sizes", [&] {
+    test::expect_no_allocation("hex's buffer forms and sizes", [&] {
         sink = codecs::encoded_size(formats::hex, digest);
         sink = codecs::max_decoded_size(formats::hex, fixed_text.value().view());
         verdict =
@@ -942,7 +919,7 @@ void check_hex_one_shot_forms() {
             decoded == digest;
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("hex's refused buffer forms", [&] {
+    test::expect_no_allocation("hex's refused buffer forms", [&] {
         verdict =
             codecs::encode(formats::hex, digest, std::span{text}.first(63)).has_value() ||
             codecs::decode(formats::hex, std::string_view{"abc"}, decoded).has_value() ||
@@ -951,7 +928,7 @@ void check_hex_one_shot_forms() {
                 .has_value();
     });
     BOOST_TEST(!verdict);
-    expect_no_allocation("hex's fixed results and tokens", [&] {
+    test::expect_no_allocation("hex's fixed results and tokens", [&] {
         auto const encoded = codecs::encode(formats::hex, digest);
         auto const back = codecs::decode(formats::hex, encoded.value());
         auto const into_array =
@@ -968,7 +945,7 @@ void check_hex_one_shot_forms() {
                   fixed_back.has_value() && back.value().size() == 32;
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("hex's secret fixed results", [&] {
+    test::expect_no_allocation("hex's secret fixed results", [&] {
         auto const from_key = codecs::encode(formats::hex, key);
         auto const through_token = codecs::encode(formats::hex, digest, codecs::tokens::secret);
         auto const into_secret =
@@ -1001,35 +978,36 @@ void check_hex_streams() {
     std::mt19937_64 generator{20261126};
     std::ranges::generate(input, [&] { return static_cast<std::uint8_t>(generator()); });
     bool volatile verdict = false;
-    expect_no_allocation("1 MiB through pipe(encoder(hex), decoder(hex)) in random chunks", [&] {
-        auto piped = codecs::pipe(codecs::encoder(formats::hex), codecs::decoder(formats::hex));
-        std::uniform_int_distribution<std::size_t> chunk_size{0, 3000};
-        std::size_t compared = 0;
-        bool same = true;
-        auto const sink = [&](std::span<std::uint8_t const> piece) noexcept {
-            same = same && compared + piece.size() <= input.size() &&
-                   std::ranges::equal(piece, std::span{input}.subspan(compared, piece.size()));
-            compared += piece.size();
-        };
-        bool streamed = true;
-        std::array<std::uint8_t, 777> fixed_span{};
-        for (std::size_t position = 0; position < input.size() && streamed;) {
-            std::size_t const size = std::min(chunk_size(generator), input.size() - position);
-            auto const sent = piped.send(std::span{input}.subspan(position, size));
-            streamed =
-                sent.has_value() && codecs::drain(piped, sink, std::span{fixed_span}).has_value();
-            position += sent.has_value() ? sent->count : 0;
-        }
-        streamed = streamed && piped.flush().has_value() &&
-                   codecs::drain(piped, sink, std::span{fixed_span}).has_value();
-        verdict = streamed && same && compared == input.size();
-    });
+    test::expect_no_allocation(
+        "1 MiB through pipe(encoder(hex), decoder(hex)) in random chunks", [&] {
+            auto piped = codecs::pipe(codecs::encoder(formats::hex), codecs::decoder(formats::hex));
+            std::uniform_int_distribution<std::size_t> chunk_size{0, 3000};
+            std::size_t compared = 0;
+            bool same = true;
+            auto const sink = [&](std::span<std::uint8_t const> piece) noexcept {
+                same = same && compared + piece.size() <= input.size() &&
+                       std::ranges::equal(piece, std::span{input}.subspan(compared, piece.size()));
+                compared += piece.size();
+            };
+            bool streamed = true;
+            std::array<std::uint8_t, 777> fixed_span{};
+            for (std::size_t position = 0; position < input.size() && streamed;) {
+                std::size_t const size = std::min(chunk_size(generator), input.size() - position);
+                auto const sent = piped.send(std::span{input}.subspan(position, size));
+                streamed = sent.has_value() &&
+                           codecs::drain(piped, sink, std::span{fixed_span}).has_value();
+                position += sent.has_value() ? sent->count : 0;
+            }
+            streamed = streamed && piped.flush().has_value() &&
+                       codecs::drain(piped, sink, std::span{fixed_span}).has_value();
+            verdict = streamed && same && compared == input.size();
+        });
     BOOST_TEST(verdict);
 
     std::array<std::uint8_t, 6> const bytes{0x01, 0x23, 0x45, 0x67, 0x89, 0xab};
     std::array<char, 12> text{};
     std::array<std::uint8_t, 6> decoded{};
-    expect_no_allocation("encoder(hex) and decoder(hex), public and secret", [&] {
+    test::expect_no_allocation("encoder(hex) and decoder(hex), public and secret", [&] {
         auto encoder = codecs::encoder(formats::hex(formats::letter_case::upper));
         bool streamed = encoder.send(bytes).has_value() &&
                         encoder.receive(std::span{text}.first(3)).has_value() &&
@@ -1054,7 +1032,7 @@ void check_hex_streams() {
         verdict = streamed && decoded == bytes && text[0] == '0' && text[11] == 'B';
     });
     BOOST_TEST(verdict);
-    expect_no_allocation("each and buffered in place over encoder(hex)", [&] {
+    test::expect_no_allocation("each and buffered in place over encoder(hex)", [&] {
         auto each = codecs::each(codecs::encoder(formats::hex), codecs::capacity<2>);
         bool streamed = each.send(bytes).has_value() &&
                         each.receive(std::span{text}.first(1)).has_value() &&
