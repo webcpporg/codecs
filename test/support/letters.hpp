@@ -230,6 +230,9 @@ struct stream_codec<test::letters_t> {
     template <stream_options Options>
     class encoder {
     public:
+        /** Whether the stream wipes its pending state: it is secret. */
+        static constexpr bool wipes = Options.secret;
+
         /** The bytes read. */
         using input_type = std::uint8_t;
         /** The letters written. */
@@ -274,7 +277,7 @@ struct stream_codec<test::letters_t> {
 
         /** Wipes the waiting letter of a secret stream. */
         ~encoder()
-            requires(Options.secret)
+            requires wipes
         {
             wipe_pending();
         }
@@ -390,6 +393,9 @@ struct stream_codec<test::letters_t> {
     template <stream_options Options>
     class decoder {
     public:
+        /** Whether the stream wipes its pending state: it is secret. */
+        static constexpr bool wipes = Options.secret;
+
         /** The letters read. */
         using input_type = char;
         /** The bytes written. */
@@ -438,7 +444,7 @@ struct stream_codec<test::letters_t> {
 
         /** Wipes the held letter and the error mask of a secret stream. */
         ~decoder()
-            requires(Options.secret)
+            requires wipes
         {
             wipe_held();
         }

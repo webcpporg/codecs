@@ -585,7 +585,7 @@ public:
 
     /** Destroys the transformer and the storage, wiped first: a secret stream's. */
     ~each()
-        requires(secret)
+        requires secret
     {
         wipe_storage();
     }
@@ -962,7 +962,7 @@ public:
 
     /** Destroys the transformer and the storage, wiped first: a secret stream's. */
     ~buffered()
-        requires(secret)
+        requires secret
     {
         wipe_storage();
     }

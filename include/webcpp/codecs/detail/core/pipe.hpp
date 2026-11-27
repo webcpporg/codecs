@@ -230,7 +230,7 @@ public:
 
     /** Destroys both parts, the intermediate wiped first: a secret pipe's. */
     ~piped()
-        requires(secret)
+        requires secret
     {
         wipe_intermediate();
     }
