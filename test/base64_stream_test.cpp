@@ -366,46 +366,47 @@ void send_while_output_is_pending() {
 }
 
 /**
- A decoder given a span of exactly the room its bytes need reads the padding as well: the characters
- that deliver no byte are read with or without room, so that the stream reaches needs_input, and
- finished after the flush and the receive of the last group's held bytes into the rest of the span,
- and a caller with a fixed buffer never waits for room that no byte needs.
+ A decoder given a span of exactly the room the bytes of `text` need reads the padding as well: the
+ characters that deliver no byte are read with or without room, so that the stream reaches
+ needs_input with `held` bytes of the last group still held (its third and fourth places' but those
+ of its `=`), and finished after the flush and the receive of those into the rest of the span; a
+ caller with a fixed buffer never waits for room that no byte needs.
 */
 template <class Decoder>
-void expect_exact_room_reads_the_padding(Decoder decoder) {
-    /** A text and the bytes of its last group that wait for the flush: its third and fourth
-        places' but those of its `=`. */
-    struct exact_case {
-        std::string_view text;
-        std::size_t held;
-    };
-
-    for (auto const [text, held] :
-         {exact_case{"Zg==", 0}, exact_case{"Zm8=", 1}, exact_case{"Zm9vYg==", 0},
-          exact_case{"Zm9vYmE=", 1}, exact_case{"Zm9vYmFy", 2}}) {
-        auto const bytes = codecs::decode(formats::base64, text).value();
-        decoder.reset();
-        std::vector<std::uint8_t> exact(bytes.size());
-        BOOST_TEST(decoder.send(test::characters_of(text)).has_value());
-        BOOST_TEST(is_step(decoder.receive(exact), exact.size() - held, codecs::flow::needs_input));
-        auto const flushed = decoder.flush();
-        BOOST_TEST(flushed.has_value() &&
-                   flushed.value() ==
-                       (held == 0 ? codecs::flow::finished : codecs::flow::output_pending));
-        if (held != 0) {
-            BOOST_TEST(is_step(decoder.receive(std::span{exact}.last(held)), held,
-                               codecs::flow::finished));
-        }
-        BOOST_TEST(exact == bytes);
-        // A span of nothing: what delivers no byte is read, and a byte with no room waits.
-        decoder.reset();
-        BOOST_TEST(decoder.send(test::characters_of(text)).has_value());
-        auto const empty_receive = decoder.receive(std::span<std::uint8_t>{});
-        BOOST_TEST(empty_receive.has_value() && empty_receive->count == 0);
-        std::vector<std::span<char const>> const no_chunk;
-        auto const drained = test::stream_whole(decoder, no_chunk, 1);
-        BOOST_TEST(drained.has_value() && drained->size() == bytes.size());
+void expect_exact_room_reads_the_padding(Decoder& decoder, std::string_view text,
+                                         std::size_t held) {
+    auto const bytes = codecs::decode(formats::base64, text).value();
+    decoder.reset();
+    std::vector<std::uint8_t> exact(bytes.size());
+    BOOST_TEST(decoder.send(test::characters_of(text)).has_value());
+    BOOST_TEST(is_step(decoder.receive(exact), exact.size() - held, codecs::flow::needs_input));
+    auto const flushed = decoder.flush();
+    codecs::flow const after_flush =
+        held == 0 ? codecs::flow::finished : codecs::flow::output_pending;
+    BOOST_TEST(flushed.has_value() && flushed.value() == after_flush);
+    if (held != 0) {
+        BOOST_TEST(
+            is_step(decoder.receive(std::span{exact}.last(held)), held, codecs::flow::finished));
     }
+    BOOST_TEST(exact == bytes);
+    // A span of nothing: what delivers no byte is read, and a byte with no room waits.
+    decoder.reset();
+    BOOST_TEST(decoder.send(test::characters_of(text)).has_value());
+    auto const empty_receive = decoder.receive(std::span<std::uint8_t>{});
+    BOOST_TEST(empty_receive.has_value() && empty_receive->count == 0);
+    std::vector<std::span<char const>> const no_chunk;
+    auto const drained = test::stream_whole(decoder, no_chunk, 1);
+    BOOST_TEST(drained.has_value() && drained->size() == bytes.size());
+}
+
+/** `expect_exact_room_reads_the_padding` over texts of each count of `=`. */
+template <class Decoder>
+void expect_exact_room_reads_the_padding(Decoder decoder) {
+    expect_exact_room_reads_the_padding(decoder, "Zg==", 0);
+    expect_exact_room_reads_the_padding(decoder, "Zm8=", 1);
+    expect_exact_room_reads_the_padding(decoder, "Zm9vYg==", 0);
+    expect_exact_room_reads_the_padding(decoder, "Zm9vYmE=", 1);
+    expect_exact_room_reads_the_padding(decoder, "Zm9vYmFy", 2);
 }
 
 /** A public and a secret decoder, as @ref expect_exact_room_reads_the_padding checks them. */
