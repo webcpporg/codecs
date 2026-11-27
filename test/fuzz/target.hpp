@@ -89,8 +89,9 @@ inline constexpr int most_idle_calls = 1024;
  @param what The check that failed.
 */
 [[noreturn]] inline void mismatch(char const* what) noexcept {
-    std::fprintf(stderr, "fuzz: %s\n", what);
-    std::fflush(stderr);
+    // The program ends here: a failure to print changes nothing of that.
+    static_cast<void>(std::fprintf(stderr, "fuzz: %s\n", what));
+    static_cast<void>(std::fflush(stderr));
 #if defined(__GNUC__) || defined(__clang__)
     __builtin_trap();
 #else
@@ -137,17 +138,16 @@ template <class Element>
 }
 
 /**
- Whether two texts are equal with their ASCII letters folded to one case.
+ Whether a text encode wrote equals the original text with their ASCII letters folded to one case.
 
- @param first_text A text.
- @param second_text Another text.
+ @param encoded The text encode wrote.
+ @param original The text that decoded.
  @return Whether they are equal but for case.
 */
-[[nodiscard]] inline bool same_any_case(std::string_view first_text,
-                                        std::string_view second_text) noexcept {
-    return std::ranges::equal(first_text, second_text, [](char first, char second) {
-        return folded(first) == folded(second);
-    });
+[[nodiscard]] inline bool same_any_case(std::string_view encoded,
+                                        std::string_view original) noexcept {
+    return std::ranges::equal(
+        encoded, original, [](char first, char second) { return folded(first) == folded(second); });
 }
 
 /**
@@ -226,7 +226,7 @@ template <class Decoder>
     std::size_t position = 0;
     while (position < text.size()) {
         auto const chooser = static_cast<std::uint8_t>(text[position]);
-        std::size_t const span_size = std::size_t{chooser} / chunk_sizes + 1;
+        std::size_t const span_size = (std::size_t{chooser} / chunk_sizes) + 1;
         std::size_t chunk_size = std::size_t{chooser} % chunk_sizes;
         if (chunk_size == 0) {
             auto const empty = decoder.send(std::span<char const>{});
@@ -260,7 +260,7 @@ template <class Decoder>
         // The text's last byte chooses the span, as each chunk's first byte does.
         std::size_t const span_size =
             text.empty() ? 1
-                         : std::size_t{static_cast<std::uint8_t>(text.back())} / chunk_sizes + 1;
+                         : (std::size_t{static_cast<std::uint8_t>(text.back())} / chunk_sizes) + 1;
         auto const state = receive_pending(decoder, span_size, output);
         if (!state) {
             expect_error_kept(decoder, state.error());
