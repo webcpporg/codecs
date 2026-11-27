@@ -66,7 +66,7 @@ inline std::optional<std::vector<std::uint8_t>> bytes_of_hex(std::string_view di
         if (!high || !low) {
             return std::nullopt;
         }
-        bytes.push_back(static_cast<std::uint8_t>((*high << 4U) | *low));
+        bytes.push_back(static_cast<std::uint8_t>((unsigned{*high} << 4U) | unsigned{*low}));
     }
     return bytes;
 }

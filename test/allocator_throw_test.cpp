@@ -414,16 +414,16 @@ void a_secret_assign_to_wipes_its_scratch_when_the_target_throws() {
     BOOST_TEST_EQ(attempts, 2U);
 }
 
-/** Runs `operation`, which is given a chain of letters over letters whose allocator throws on its
+/** Runs `operation`, which is given the chain `make_chain` makes of an allocator that throws on its
  `fail_at`th allocation, for every `fail_at` until it does not: an exception reaches the caller
  from the first and the second allocation (the exact size's intermediate and the operation's),
  every buffer is given back, and on a secret chain every one reads zero. */
-template <class Operation>
-void for_each_failing_allocation(bool secret, Operation operation) {
+template <class MakeChain, class Operation>
+void for_each_failing_chain_allocation(bool secret, MakeChain make_chain, Operation operation) {
     std::size_t attempts = 0;
     for (std::size_t fail_at = 1;; ++fail_at) {
         test::throwing_allocator<std::uint8_t> const allocator{fail_at};
-        auto const chain = codecs::over{test::letters, test::letters, allocator};
+        auto const chain = make_chain(allocator);
         bool thrown = false;
         try {
             operation(chain);
@@ -441,6 +441,17 @@ void for_each_failing_allocation(bool secret, Operation operation) {
         ++attempts;
     }
     BOOST_TEST_EQ(attempts, 2U);
+}
+
+/** for_each_failing_chain_allocation over a chain of letters over letters. */
+template <class Operation>
+void for_each_failing_allocation(bool secret, Operation operation) {
+    for_each_failing_chain_allocation(
+        secret,
+        [](test::throwing_allocator<std::uint8_t> const& allocator) {
+            return codecs::over{test::letters, test::letters, allocator};
+        },
+        operation);
 }
 
 void an_over_throws_through_and_wipes_when_secret() {
@@ -520,35 +531,16 @@ void an_over_of_base58_throws_through() {
     std::vector<std::uint8_t> const input(input_size, 0x5a);
     std::string const inner_text = codecs::encode(formats::base58, input).value();
     std::string const expected = codecs::encode(formats::hex, inner_text).value();
-    for (bool const secret : {false, true}) {
-        std::size_t attempts = 0;
-        for (std::size_t fail_at = 1;; ++fail_at) {
-            test::throwing_allocator<std::uint8_t> const allocator{fail_at};
-            auto const chain = codecs::over{formats::hex, formats::base58, allocator};
-            bool thrown = false;
-            try {
-                if (secret) {
-                    auto const decoded = codecs::decode(chain, expected, tokens::secret);
-                    BOOST_TEST(std::ranges::equal(decoded.value().view(), input));
-                } else {
-                    BOOST_TEST(codecs::encode(chain, input).value() == expected);
-                }
-            } catch (std::bad_alloc const&) {
-                thrown = true;
-            }
-            if (secret) {
-                BOOST_TEST_EQ(allocator.state()->unwiped_deallocations, 0U);
-            }
-            BOOST_TEST_EQ(allocator.state()->deallocations,
-                          allocator.allocations() - (thrown ? 1 : 0));
-            if (!thrown) {
-                BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
-                break;
-            }
-            ++attempts;
-        }
-        BOOST_TEST_EQ(attempts, 2U);
-    }
+    auto const make_chain = [](test::throwing_allocator<std::uint8_t> const& allocator) {
+        return codecs::over{formats::hex, formats::base58, allocator};
+    };
+    for_each_failing_chain_allocation(false, make_chain, [&](auto const& chain) {
+        BOOST_TEST(codecs::encode(chain, input).value() == expected);
+    });
+    for_each_failing_chain_allocation(true, make_chain, [&](auto const& chain) {
+        auto const decoded = codecs::decode(chain, expected, tokens::secret);
+        BOOST_TEST(std::ranges::equal(decoded.value().view(), input));
+    });
 }
 
 /** Frames 0 to 19, whose bytes frame_to_bytes writes 2 + index % 3 a frame. */

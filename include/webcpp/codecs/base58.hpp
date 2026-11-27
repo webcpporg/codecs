@@ -416,9 +416,11 @@ private:
      The bytes of the scratch every operation converts in, in place: the larger of the two bounds,
      the longest text, a digit a byte, and the longest payload with its checksum.
     */
-    static constexpr std::size_t scratch_size =
-        std::max({format_type::maximum_characters, MaximumBytes + format_type::checksum_size,
-                  std::size_t{1}});
+    static constexpr std::size_t scratch_size = std::max({
+        format_type::maximum_characters,
+        MaximumBytes + format_type::checksum_size,
+        std::size_t{1},
+    });
 
     /** The scratch. */
     using scratch_type = std::array<std::uint8_t, scratch_size>;

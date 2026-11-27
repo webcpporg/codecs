@@ -205,8 +205,9 @@ void the_bounds_with_a_checksum() {
 */
 void a_secret_payload_with_a_checksum() {
     secure::secret<32> key;
-    for (std::size_t index = 0; index < key.size(); ++index) {
-        key.writable()[index] = static_cast<std::uint8_t>((index * 29U) + 3U);
+    std::span<std::uint8_t, 32> const writable = key.writable();
+    for (std::size_t index = 0; index < writable.size(); ++index) {
+        writable[index] = static_cast<std::uint8_t>((index * 29U) + 3U);
     }
     std::vector<std::uint8_t> const payload(key.bytes().begin(), key.bytes().end());
     std::string const expected = codecs::encode(test::base58_with_checksum, payload).value();

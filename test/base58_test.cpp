@@ -252,7 +252,8 @@ bool failed_with(Result const& actual, codecs::error expected) {
 
 /** `count` bytes of `value`. */
 std::vector<std::uint8_t> repeated_bytes(std::size_t count, std::uint8_t value) {
-    return std::vector<std::uint8_t>(count, value);
+    std::vector<std::uint8_t> bytes(count, value);
+    return bytes;
 }
 
 /**
@@ -379,15 +380,21 @@ std::string translated(std::string_view bitcoin_text, std::string_view to) {
     return text;
 }
 
+/** The input the alphabets are compared on: two leading zero bytes, then bytes of every range. */
+std::vector<std::uint8_t> alphabets_input() {
+    return {
+        0x00, 0x00, 0x01, 0x02, 0x03, 0xfe, 0xff, 0x7f, 0x80,
+        0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x99,
+    };
+}
+
 /**
  The three named alphabets on one input, and the spec's "An alphabet of the program's own", its
  first half: Ripple's, Flickr's and the test's reversed alphabet's texts are Bitcoin's with each
- character replaced by the character of the same digit, each round trips, and `0`, absent from
- each, is invalid_character.
+ character replaced by the character of the same digit, and each round trips.
 */
 void the_alphabets() {
-    std::vector<std::uint8_t> const input{0x00, 0x00, 0x01, 0x02, 0x03, 0xfe, 0xff, 0x7f, 0x80,
-                                          0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x99};
+    std::vector<std::uint8_t> const input = alphabets_input();
     auto const bitcoin = codecs::encode(formats::base58_bitcoin, input);
     BOOST_TEST(bitcoin.has_value());
     BOOST_TEST(codecs::encode(formats::base58, input).value() == bitcoin.value());
@@ -415,7 +422,15 @@ void the_alphabets() {
         decodes_to(codecs::decode(base58_reversed, reversed.value(), tokens::secret), input));
     BOOST_TEST(
         decodes_to(codecs::decode(formats::base58_flickr, flickr.value(), tokens::secret), input));
-    // `0` is in no alphabet, and each alphabet's text is no other's.
+}
+
+/**
+ The alphabets' refusals: `0`, absent from Ripple's and from the test's reversed alphabet, is
+ invalid_character in each, public and secret, and Bitcoin's text is no Ripple text of the input.
+*/
+void the_alphabets_refusals() {
+    std::vector<std::uint8_t> const input = alphabets_input();
+    auto const bitcoin = codecs::encode(formats::base58_bitcoin, input);
     for (std::string_view const zero : {"0", "z0", "10"}) {
         BOOST_TEST(
             failed_with(codecs::decode(base58_reversed, zero), codecs::error::invalid_character));
@@ -434,10 +449,17 @@ void the_alphabets() {
  character's fault wins over the decoded payload's length (B23).
 */
 void the_refusals() {
-    for (std::string_view const text :
-         {std::string_view{"0"}, std::string_view{"O"}, std::string_view{"I"},
-          std::string_view{"l"}, std::string_view{"2g0"}, std::string_view{"1O"},
-          std::string_view{" 2g"}, std::string_view{"2g\n"}, std::string_view{"2\0g", 3}}) {
+    for (std::string_view const text : {
+             std::string_view{"0"},
+             std::string_view{"O"},
+             std::string_view{"I"},
+             std::string_view{"l"},
+             std::string_view{"2g0"},
+             std::string_view{"1O"},
+             std::string_view{" 2g"},
+             std::string_view{"2g\n"},
+             std::string_view{"2\0g", 3},
+         }) {
         BOOST_TEST(
             failed_with(codecs::decode(formats::base58, text), codecs::error::invalid_character));
         BOOST_TEST(failed_with(codecs::decode(formats::base58, text, tokens::secret),
@@ -536,8 +558,14 @@ void every_byte_value_as_a_character() {
     for (unsigned value = 0; value < 256; ++value) {
         auto const character = static_cast<char>(static_cast<unsigned char>(value));
         bool const valid = bitcoin_characters.find(character) != std::string_view::npos;
-        for (std::string text : {std::string{"X"}, std::string{"11X"}, std::string{"1X1"},
-                                 std::string{"2gX2"}, std::string{"zX"}, std::string{"2gaX"}}) {
+        for (std::string text : {
+                 std::string{"X"},
+                 std::string{"11X"},
+                 std::string{"1X1"},
+                 std::string{"2gX2"},
+                 std::string{"zX"},
+                 std::string{"2gaX"},
+             }) {
             text[text.find('X')] = character;
             expect_text_verdict(text, valid);
         }
@@ -558,15 +586,10 @@ void every_byte_value_as_a_character() {
 }
 
 /**
- The spec's "The default's bound and a larger instance" and each instance's bounds (owner decision
- 25, F12): through formats::base58, 100 bytes of 0xff round trip in 137 characters, 101 bytes are
- input_too_long from encode, encoded_size and the buffer form, and 138 characters, 137 `1`s (137
- zero bytes) and 137 `z`s (101 bytes) are input_too_long from decode; through
- basic_base58<1024, bitcoin_alphabet>, the same 101 bytes round trip, 1024 bytes of 0xff round trip
- in 1399 characters, and 1025 bytes, 1400 characters, 1399 `1`s and 1399 `z`s (1025 bytes) are
- input_too_long; each public and secret.
+ The default's bound (owner decision 25, F12): through formats::base58, 100 bytes of 0xff round
+ trip in 137 characters, public and secret, and 100 `1`s are 100 zero bytes both ways.
 */
-void the_bounds() {
+void the_default_bound() {
     std::vector<std::uint8_t> const hundred = repeated_bytes(100, 0xff);
     auto const hundred_text = codecs::encode(formats::base58, hundred);
     BOOST_TEST(hundred_text.has_value() && hundred_text.value().size() == 137);
@@ -578,6 +601,18 @@ void the_bounds() {
     BOOST_TEST(text_of(codecs::encode(formats::base58, hundred_key).value()) ==
                hundred_text.value());
 
+    // 100 `1`s decode to 100 zero bytes, and 100 zero bytes encode to them.
+    std::string const hundred_ones(100, '1');
+    BOOST_TEST(decodes_to(codecs::decode(formats::base58, hundred_ones), repeated_bytes(100, 0)));
+    BOOST_TEST(codecs::encode(formats::base58, repeated_bytes(100, 0)).value() == hundred_ones);
+}
+
+/**
+ The spec's "The default's bound and a larger instance", the default's half: through
+ formats::base58, 101 bytes are input_too_long from encode, encoded_size and the buffer form, and
+ 138 characters, 137 `1`s (137 zero bytes) and 137 `z`s (101 bytes) from decode, public and secret.
+*/
+void past_the_default_bound() {
     std::vector<std::uint8_t> const past = repeated_bytes(101, 0xff);
     BOOST_TEST(failed_with(codecs::encode(formats::base58, past), codecs::error::input_too_long));
     BOOST_TEST_EQ(codecs::encoded_size(formats::base58, past), size_maximum);
@@ -608,12 +643,18 @@ void the_bounds() {
         BOOST_TEST(failed_with(base58_codec::decoded_size(formats::base58, text),
                                codecs::error::input_too_long));
     }
-    // 100 `1`s decode to 100 zero bytes, and 100 zero bytes encode to them.
-    std::string const hundred_ones(100, '1');
-    BOOST_TEST(decodes_to(codecs::decode(formats::base58, hundred_ones), repeated_bytes(100, 0)));
-    BOOST_TEST(codecs::encode(formats::base58, repeated_bytes(100, 0)).value() == hundred_ones);
+}
 
-    // The larger instance.
+/**
+ The spec's "The default's bound and a larger instance", the larger instance's half: through
+ basic_base58<1024, bitcoin_alphabet>, the same 101 bytes round trip, 1024 bytes of 0xff round trip
+ in 1399 characters, and 1025 bytes, 1400 characters, 1399 `1`s and 1399 `z`s (1025 bytes) are
+ input_too_long, public and secret.
+*/
+void a_larger_instance() {
+    std::vector<std::uint8_t> const past = repeated_bytes(101, 0xff);
+    secret_key<101> past_key;
+    past_key.held_bytes.fill(0xff);
     auto const past_text = codecs::encode(base58_1024, past);
     BOOST_TEST(past_text.has_value() && past_text.value().size() == 138);
     BOOST_TEST(decodes_to(codecs::decode(base58_1024, past_text.value()), past));
@@ -667,7 +708,7 @@ void empty_input_in_every_form() {
         codecs::decode(formats::base58, std::string_view{}, std::span<std::uint8_t>{});
     BOOST_TEST(buffer_decoded.has_value() && buffer_decoded.value() == 0);
     auto const into_secret = codecs::decode(formats::base58, std::string_view{}, tokens::secret);
-    BOOST_TEST(into_secret.has_value() && into_secret.value().size() == 0);
+    BOOST_TEST(into_secret.has_value() && into_secret.value().empty());
     auto const typed_array = codecs::decode<std::array<std::uint8_t, 0>>(formats::base58, "");
     BOOST_TEST(typed_array.has_value());
     auto const size = base58_codec::decoded_size(formats::base58, std::string_view{});
@@ -723,7 +764,7 @@ void public_and_secret_agree() {
     std::array<std::uint8_t, 100> decoded{};
     std::size_t disagreements = 0;
     for (int round = 0; round < 1000; ++round) {
-        std::size_t const size = static_cast<std::size_t>(generator() % 101U);
+        auto const size = static_cast<std::size_t>(generator() % 101U);
         std::size_t const zeros = std::min(size, static_cast<std::size_t>(generator() % 4U));
         std::vector<std::uint8_t> input(size);
         for (std::size_t index = zeros; index < size; ++index) {
@@ -760,9 +801,12 @@ void public_and_secret_agree() {
 int main() {
     bitcoin_cores_vectors();
     the_alphabets();
+    the_alphabets_refusals();
     the_refusals();
     every_byte_value_as_a_character();
-    the_bounds();
+    the_default_bound();
+    past_the_default_bound();
+    a_larger_instance();
     empty_input_in_every_form();
     the_secret_forms();
     the_quotient_by_58();

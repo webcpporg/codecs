@@ -137,7 +137,9 @@ void the_refusals_at_flush() {
     std::vector<std::uint8_t> const past_bound = test::random_bytes(101);
     auto heap = codecs::buffered(codecs::encoder(formats::base58));
     std::array<std::span<std::uint8_t const>, 2> const bound_chunks{
-        std::span{past_bound}.first(50), std::span{past_bound}.subspan(50)};
+        std::span{past_bound}.first(50),
+        std::span{past_bound}.subspan(50),
+    };
     BOOST_TEST(test::error_after_flush(heap, bound_chunks, 8) == codecs::error::input_too_long);
     std::string const too_many_bytes(137, 'z');
     auto decoder =
