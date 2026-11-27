@@ -61,8 +61,10 @@ namespace bech32_reference_detail {
 
 /** BIP-173's `polymod`, with its branches. */
 inline std::uint32_t polymod(std::vector<std::uint32_t> const& values) {
-    constexpr std::array<std::uint32_t, 5> generator{0x3b6a57b2U, 0x26508e6dU, 0x1ea119faU,
-                                                     0x3d4233ddU, 0x2a1462b3U};
+    constexpr std::array<std::uint32_t, 5> generator{
+        0x3b6a57b2U, 0x26508e6dU, 0x1ea119faU,  // XORed in for the top's bits 0 to 2
+        0x3d4233ddU, 0x2a1462b3U,               // and for its bits 3 and 4
+    };
     std::uint32_t checksum = 1;
     for (std::uint32_t const value : values) {
         std::uint32_t const top = checksum >> 25U;

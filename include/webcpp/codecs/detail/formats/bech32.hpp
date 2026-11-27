@@ -48,8 +48,10 @@ inline constexpr std::array<std::uint8_t, 32> bech32_alphabet{
 };
 
 /** The five generator words of BIP-173's `polymod`. */
-inline constexpr std::array<bech32_word, 5> bech32_generator{0x3b6a57b2U, 0x26508e6dU, 0x1ea119faU,
-                                                             0x3d4233ddU, 0x2a1462b3U};
+inline constexpr std::array<bech32_word, 5> bech32_generator{
+    0x3b6a57b2U, 0x26508e6dU, 0x1ea119faU,  // XORed in for the top's bits 0 to 2
+    0x3d4233ddU, 0x2a1462b3U,               // and for its bits 3 and 4
+};
 
 /** The characters of the checksum, at the end of every text. */
 inline constexpr std::size_t bech32_checksum_size = 6;
