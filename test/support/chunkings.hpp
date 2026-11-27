@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <random>
 #include <span>
 #include <vector>
@@ -105,18 +106,18 @@ void for_each_chunking(std::span<T const> input, Callback callback) {
     }
     call_back();
 
-    // A fixed seed, so that every lane and every run sees the same chunkings.
+    // A fixed seed, so that every lane and every run sees the same chunkings: std::mt19937_64's
+    // output is fixed by the standard, a distribution's is each standard library's own, so a
+    // chunk's size is the engine's output modulo the sizes, through no distribution.
     // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
     std::mt19937_64 generator{20261126};
-    std::uniform_int_distribution<std::size_t> chunk_size{
-        0,
-        std::max<std::size_t>(4, input.size() / 8),
-    };
+    std::uint64_t const chunk_sizes = std::max<std::uint64_t>(4, input.size() / 8) + 1;
     for (int chunking = 0; chunking < 32; ++chunking) {
         chunks.clear();
         std::size_t position = 0;
         while (position < input.size()) {
-            std::size_t const size = std::min(chunk_size(generator), input.size() - position);
+            auto const drawn = static_cast<std::size_t>(generator() % chunk_sizes);
+            std::size_t const size = std::min(drawn, input.size() - position);
             chunks.push_back(input.subspan(position, size));
             position += size;
         }

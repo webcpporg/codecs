@@ -981,7 +981,6 @@ void check_hex_streams() {
     test::expect_no_allocation(
         "1 MiB through pipe(encoder(hex), decoder(hex)) in random chunks", [&] {
             auto piped = codecs::pipe(codecs::encoder(formats::hex), codecs::decoder(formats::hex));
-            std::uniform_int_distribution<std::size_t> chunk_size{0, 3000};
             std::size_t compared = 0;
             bool same = true;
             auto const sink = [&](std::span<std::uint8_t const> piece) noexcept {
@@ -992,7 +991,10 @@ void check_hex_streams() {
             bool streamed = true;
             std::array<std::uint8_t, 777> fixed_span{};
             for (std::size_t position = 0; position < input.size() && streamed;) {
-                std::size_t const size = std::min(chunk_size(generator), input.size() - position);
+                // The engine's output modulo the sizes, through no distribution, whose output is
+                // each standard library's own.
+                auto const drawn = static_cast<std::size_t>(generator() % 3001U);
+                std::size_t const size = std::min(drawn, input.size() - position);
                 auto const sent = piped.send(std::span{input}.subspan(position, size));
                 streamed = sent.has_value() &&
                            codecs::drain(piped, sink, std::span{fixed_span}).has_value();

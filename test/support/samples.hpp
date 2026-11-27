@@ -4,10 +4,11 @@
 // accompanying file LICENSE_1_0.txt or copy at
 // https://www.boost.org/LICENSE_1_0.txt)
 
-// The inputs every format's tests build the same way, once for all of them: random_bytes, bytes
-// drawn from std::mt19937_64{20261126}, the seed of chunkings.hpp, so that every lane and every
-// run sees the same; digest_bytes, 32 bytes in which every nibble appears; bytes_of and
-// characters_of, a text read as the span an encoder reads and as the span a decoder reads.
+// The inputs every format's tests build the same way, once for all of them: random_bytes, the low
+// bytes of std::mt19937_64{20261126}'s outputs, the seed of chunkings.hpp, through no distribution,
+// so that every lane and every run sees the same; digest_bytes, 32 bytes in which every nibble
+// appears; bytes_of and characters_of, a text read as the span an encoder reads and as the span a
+// decoder reads.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_SAMPLES_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_SAMPLES_HPP
@@ -24,13 +25,14 @@ namespace webcpp::codecs::test {
 
 /** `size` bytes from a generator of a fixed seed. */
 inline std::vector<std::uint8_t> random_bytes(std::size_t size) {
-    // A fixed seed, so that every lane and every run sees the same bytes.
+    // A fixed seed, so that every lane and every run sees the same bytes: std::mt19937_64's output
+    // is fixed by the standard, a distribution's is each standard library's own, so each byte is
+    // the low byte of the engine's output, through no distribution.
     // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
     std::mt19937_64 generator{20261126};
-    std::uniform_int_distribution<unsigned> byte_value{0, 255};
     std::vector<std::uint8_t> bytes(size);
     for (std::uint8_t& byte : bytes) {
-        byte = static_cast<std::uint8_t>(byte_value(generator));
+        byte = static_cast<std::uint8_t>(generator());
     }
     return bytes;
 }
