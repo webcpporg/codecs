@@ -582,6 +582,12 @@ struct stream_codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
     static constexpr detail::bech32_word final_constant = detail::bech32_final_constant(Variant);
 
     /**
+     The longest hold of the decoder, in characters: `decoder(format, codecs::capacity<N>)` above
+     it stops the build before the decoder type is named.
+    */
+    static constexpr std::size_t maximum_hold = MaximumLength;
+
+    /**
      The stream encoder: the human-readable part, the separator and a character every five bits of
      the borrowed bytes (or one a borrowed word), written straight into the caller's span as the
      input comes; `flush` completes the last group and writes the checksum.

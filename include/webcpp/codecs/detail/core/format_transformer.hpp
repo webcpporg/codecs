@@ -26,6 +26,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -85,7 +86,9 @@ struct stream_options {
 
  A decoder that holds its input until its verdict (bech32's) declares
  `static constexpr bool holds = true` and holds `Options.capacity` elements, or its default when it
- is 0; `decoder(format, codecs::capacity<N>)` of any other format stops the build. A decoder that
+ is 0; `decoder(format, codecs::capacity<N>)` of any other format stops the build. The stream codec
+ may publish `static constexpr std::size_t maximum_hold`, the longest hold: a larger `N` stops the
+ build before the decoder type is named (a format without it has no limit). A decoder that
  gives a part of its input after a successful `flush` has `human_readable_part()` or `label()`,
  which `format_decoder` forwards (B39).
 
@@ -156,6 +159,25 @@ concept stream_of =
 template <class Decoder>
 concept holding_decoder = requires { requires static_cast<bool>(Decoder::holds); };
 
+/**
+ The longest hold a format's stream decoder accepts: its stream codec's `maximum_hold` (bech32's
+ `MaximumLength`), or no limit (`SIZE_MAX`) for a format whose stream codec does not publish one.
+ It is read from the stream codec, never from the decoder, so that checking a hold names no
+ decoder type.
+*/
+template <class F>
+inline constexpr std::size_t hold_limit = std::numeric_limits<std::size_t>::max();
+
+/** The hold limit of a format whose stream codec publishes `maximum_hold`. */
+template <class F>
+    requires has_stream_codec<F> && requires { stream_codec<F>::maximum_hold; }
+inline constexpr std::size_t hold_limit<F> = stream_codec<F>::maximum_hold;
+
+/** Whether a hold of `N` is within `F`'s limit; the requirement of @ref refuse_hold_above_maximum.
+ */
+template <class F, std::size_t N>
+inline constexpr bool hold_within_maximum = N <= hold_limit<F>;
+
 /** Whether a stream decoder gives the human-readable part it read, after `flush` (B39). */
 template <class Decoder>
 concept gives_human_readable_part =
@@ -204,6 +226,19 @@ constexpr void refuse_hold_of_zero() noexcept {
                   "webcpp::codecs: codecs::capacity<N> sets the hold of a decoder that holds its "
                   "input, and a hold is 1 or more; for the decoder's default hold, call "
                   "codecs::decoder(format) without a capacity");
+}
+
+/**
+ Stops the build: `codecs::capacity<N>` asks a hold above the format's `maximum_hold`. It is
+ checked before anything names the decoder type, so the message is the call's only error. `Tags`
+ are the tags of the call, so that each overload refuses in its own instantiation.
+*/
+template <class F, std::size_t N, class... Tags>
+constexpr void refuse_hold_above_maximum() noexcept {
+    // Qualified, so that the compiler's message names the requirement as the core's.
+    static_assert(webcpp::codecs::detail::hold_within_maximum<F, N>,
+                  "webcpp::codecs: a bech32 decoder holds at most its format's maximum "
+                  "length; name a larger instance of basic_bech32 for a longer text");
 }
 
 /**
@@ -856,10 +891,13 @@ constexpr bool nothrow_encoder() noexcept {
     }
 }
 
-/** Whether making the decoder of `F` with `Options` cannot throw; true when it is refused. */
+/**
+ Whether making the decoder of `F` with `Options` cannot throw; true when it is refused (a value
+ codec's format, a hold above the format's maximum).
+*/
 template <class F, stream_options Options>
 constexpr bool nothrow_decoder() noexcept {
-    if constexpr (has_codec<F>) {
+    if constexpr (has_codec<F> && hold_within_maximum<F, Options.capacity>) {
         return std::is_nothrow_constructible_v<format_decoder<F, Options>, F const&>;
     } else {
         return true;
@@ -964,7 +1002,8 @@ template <format F>
  (bech32's, in characters, B47).
 
  A format whose decoder holds nothing stops the build with a message that says so, and so does
- `codecs::capacity<0>`: a hold is 1 or more.
+ `codecs::capacity<0>`: a hold is 1 or more, and so does a hold above the format's `maximum_hold`
+ (bech32's `MaximumLength`), checked before the decoder type is named.
 
  @tparam F The format's type.
  @tparam N The hold, 1 or more.
@@ -976,6 +1015,8 @@ template <format F, std::size_t N>
     detail::nothrow_decoder<F, stream_options{.capacity = N}>()) {
     if constexpr (N == 0) {
         detail::refuse_hold_of_zero<N, capacity_t<N>>();
+    } else if constexpr (!detail::hold_within_maximum<F, N>) {
+        detail::refuse_hold_above_maximum<F, N, capacity_t<N>>();
     } else {
         return detail::make_decoder<stream_options{.capacity = N}, true>(format_value);
     }
@@ -996,6 +1037,8 @@ decoder(F const& format_value, secret_operation_t /*secret*/, capacity_t<N> /*ho
     detail::nothrow_decoder<F, stream_options{.secret = true, .capacity = N}>()) {
     if constexpr (N == 0) {
         detail::refuse_hold_of_zero<N, secret_operation_t, capacity_t<N>>();
+    } else if constexpr (!detail::hold_within_maximum<F, N>) {
+        detail::refuse_hold_above_maximum<F, N, secret_operation_t, capacity_t<N>>();
     } else {
         return detail::make_decoder<stream_options{.secret = true, .capacity = N}, true>(
             format_value);
@@ -1017,6 +1060,8 @@ decoder(F const& format_value, capacity_t<N> /*hold*/, secret_operation_t /*secr
     detail::nothrow_decoder<F, stream_options{.secret = true, .capacity = N}>()) {
     if constexpr (N == 0) {
         detail::refuse_hold_of_zero<N, capacity_t<N>, secret_operation_t>();
+    } else if constexpr (!detail::hold_within_maximum<F, N>) {
+        detail::refuse_hold_above_maximum<F, N, capacity_t<N>, secret_operation_t>();
     } else {
         return detail::make_decoder<stream_options{.secret = true, .capacity = N}, true>(
             format_value);
