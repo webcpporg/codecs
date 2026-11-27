@@ -20,6 +20,7 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
 #include <boost/core/lightweight_test.hpp>
@@ -31,6 +32,7 @@
 #include <cstdio>
 #include <memory>
 #include <new>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -907,6 +909,167 @@ void check_saturating_refusals() {
                codecs::error::input_too_long);
 }
 
+/** 32 bytes of every digit. */
+std::array<std::uint8_t, 32> digest_bytes() {
+    std::array<std::uint8_t, 32> digest{};
+    for (std::size_t index = 0; index < digest.size(); ++index) {
+        digest[index] = static_cast<std::uint8_t>((index * 8U) ^ (index >> 1U));
+    }
+    return digest;
+}
+
+/** hex's buffer forms, fixed results, typed decodes into fixed types and secret fixed results
+ (Task 13) allocate nothing, on every path. */
+void check_hex_one_shot_forms() {
+    namespace formats = codecs::formats;
+    std::array<std::uint8_t, 32> const digest = digest_bytes();
+    webcpp::secure::secret<32> const key;
+    std::array<char, 64> text{};
+    std::array<std::uint8_t, 32> decoded{};
+    auto const fixed_text = codecs::encode(formats::hex, digest);  // built before the windows
+    std::size_t volatile sink = 0;
+    bool volatile verdict = false;
+    expect_no_allocation("hex's buffer forms and sizes", [&] {
+        sink = codecs::encoded_size(formats::hex, digest);
+        sink = codecs::max_decoded_size(formats::hex, fixed_text.value().view());
+        verdict =
+            codecs::encode(formats::hex, digest, text).has_value() &&
+            codecs::decode(formats::hex, std::string_view{text.data(), text.size()}, decoded)
+                .has_value() &&
+            codecs::encode(formats::hex(formats::letter_case::upper), digest, text).has_value() &&
+            codecs::decode(formats::hex, std::string_view{text.data(), text.size()}, decoded)
+                .has_value() &&
+            decoded == digest;
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("hex's refused buffer forms", [&] {
+        verdict =
+            codecs::encode(formats::hex, digest, std::span{text}.first(63)).has_value() ||
+            codecs::decode(formats::hex, std::string_view{"abc"}, decoded).has_value() ||
+            codecs::decode(formats::hex, std::string_view{"ag"}, decoded).has_value() ||
+            codecs::decode(formats::hex, std::string_view{"abcd"}, std::span{decoded}.first(1))
+                .has_value();
+    });
+    BOOST_TEST(!verdict);
+    expect_no_allocation("hex's fixed results and tokens", [&] {
+        auto const encoded = codecs::encode(formats::hex, digest);
+        auto const back = codecs::decode(formats::hex, encoded.value());
+        auto const into_array =
+            codecs::decode<std::array<std::uint8_t, 32>>(formats::hex, fixed_text.value().view());
+        auto const into_bytes =
+            codecs::decode<codecs::bytes<32>>(formats::hex, fixed_text.value().view());
+        auto const into_key = codecs::decode<key_pair>(formats::hex, "abcd");
+        auto const through_fixed =
+            codecs::encode(formats::hex, digest, codecs::tokens::fixed<64>{});
+        auto const fixed_back =
+            codecs::decode(formats::hex, fixed_text.value(), codecs::tokens::fixed<32>{});
+        verdict = encoded.has_value() && back.has_value() && into_array.has_value() &&
+                  into_bytes.has_value() && into_key.has_value() && through_fixed.has_value() &&
+                  fixed_back.has_value() && back.value().view().size() == 32;
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("hex's secret fixed results", [&] {
+        auto const from_key = codecs::encode(formats::hex, key);
+        auto const through_token = codecs::encode(formats::hex, digest, codecs::tokens::secret);
+        auto const into_secret =
+            codecs::decode<webcpp::secure::secret<32>>(formats::hex, fixed_text.value().view());
+        auto const into_secret_bytes =
+            codecs::decode<codecs::secret_bytes<32>>(formats::hex, fixed_text.value().view());
+        auto const secret_back =
+            codecs::decode(formats::hex, fixed_text.value(), codecs::tokens::secret);
+        std::array<char, 64> secret_text{};
+        auto const secret_buffer = codecs::encode(formats::hex, key, std::span{secret_text});
+        verdict = from_key.has_value() && through_token.has_value() && into_secret.has_value() &&
+                  into_secret_bytes.has_value() && secret_back.has_value() &&
+                  secret_buffer.has_value() && codecs::encoded_size(formats::hex, key) == 64;
+    });
+    BOOST_TEST(verdict);
+    static_cast<void>(sink);
+}
+
+/**
+ hex's streams allocate nothing once made (the spec's "Streams allocate nothing", on hex): 1 MiB of
+ random bytes in random chunks through encoder(hex) piped into decoder(hex), drained into a fixed
+ span and compared as it goes; encoder(hex) and decoder(hex), public and secret, streamed, moved
+ and reset; and each and buffered in place over encoder(hex).
+*/
+void check_hex_streams() {
+    namespace formats = codecs::formats;
+    std::vector<std::uint8_t> input(std::size_t{1024} * 1024);
+    // A fixed seed, so that every lane and every run sees the same bytes.
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+    std::mt19937_64 generator{20261126};
+    std::ranges::generate(input, [&] { return static_cast<std::uint8_t>(generator()); });
+    bool volatile verdict = false;
+    expect_no_allocation("1 MiB through pipe(encoder(hex), decoder(hex)) in random chunks", [&] {
+        auto piped = codecs::pipe(codecs::encoder(formats::hex), codecs::decoder(formats::hex));
+        std::uniform_int_distribution<std::size_t> chunk_size{0, 3000};
+        std::size_t compared = 0;
+        bool same = true;
+        auto const sink = [&](std::span<std::uint8_t const> piece) noexcept {
+            same = same && compared + piece.size() <= input.size() &&
+                   std::ranges::equal(piece, std::span{input}.subspan(compared, piece.size()));
+            compared += piece.size();
+        };
+        bool streamed = true;
+        std::array<std::uint8_t, 777> fixed_span{};
+        for (std::size_t position = 0; position < input.size() && streamed;) {
+            std::size_t const size = std::min(chunk_size(generator), input.size() - position);
+            auto const sent = piped.send(std::span{input}.subspan(position, size));
+            streamed =
+                sent.has_value() && codecs::drain(piped, sink, std::span{fixed_span}).has_value();
+            position += sent.has_value() ? sent->count : 0;
+        }
+        streamed = streamed && piped.flush().has_value() &&
+                   codecs::drain(piped, sink, std::span{fixed_span}).has_value();
+        verdict = streamed && same && compared == input.size();
+    });
+    BOOST_TEST(verdict);
+
+    std::array<std::uint8_t, 6> const bytes{0x01, 0x23, 0x45, 0x67, 0x89, 0xab};
+    std::array<char, 12> text{};
+    std::array<std::uint8_t, 6> decoded{};
+    expect_no_allocation("encoder(hex) and decoder(hex), public and secret", [&] {
+        auto encoder = codecs::encoder(formats::hex(formats::letter_case::upper));
+        bool streamed = encoder.send(bytes).has_value() &&
+                        encoder.receive(std::span{text}.first(3)).has_value() &&
+                        encoder.receive(std::span{text}.subspan(3)).has_value() &&
+                        encoder.flush().has_value();
+        auto moved{std::move(encoder)};
+        moved.reset();
+        auto secret_decoder = codecs::decoder(formats::hex, codecs::secret_operation);
+        streamed = streamed &&
+                   secret_decoder.send(std::span<char const>{text}.first(5)).has_value() &&
+                   secret_decoder.receive(decoded).has_value() &&
+                   secret_decoder.send(std::span<char const>{text}.subspan(5)).has_value() &&
+                   secret_decoder.flush().has_value() &&
+                   secret_decoder.receive(std::span{decoded}.subspan(2)).has_value();
+        auto moved_decoder{std::move(secret_decoder)};
+        moved_decoder.reset();
+        auto secret_encoder = codecs::encoder(formats::hex, codecs::secret_operation);
+        streamed = streamed && secret_encoder.send(bytes).has_value() &&
+                   secret_encoder.receive(std::span{text}.first(1)).has_value();
+        auto moved_secret{std::move(secret_encoder)};
+        moved_secret.reset();
+        verdict = streamed && decoded == bytes && text[0] == '0' && text[11] == 'B';
+    });
+    BOOST_TEST(verdict);
+    expect_no_allocation("each and buffered in place over encoder(hex)", [&] {
+        auto each = codecs::each(codecs::encoder(formats::hex), codecs::capacity<2>);
+        bool streamed = each.send(bytes).has_value() &&
+                        each.receive(std::span{text}.first(1)).has_value() &&
+                        each.receive(std::span{text}.subspan(1, 1)).has_value();
+        auto buffered = codecs::buffered(codecs::encoder(formats::hex, codecs::secret_operation),
+                                         codecs::capacity<6>);
+        streamed = streamed && buffered.send(bytes).has_value() && buffered.flush().has_value() &&
+                   buffered.receive(text).has_value();
+        auto moved_buffered{std::move(buffered)};
+        moved_buffered.reset();
+        verdict = streamed && text[0] == '0' && text[11] == 'b';
+    });
+    BOOST_TEST(verdict);
+}
+
 }  // namespace
 
 int main() {
@@ -926,5 +1089,7 @@ int main() {
     check_secret_streams();
     check_pipe_of_packets_into_each();
     check_saturating_refusals();
+    check_hex_one_shot_forms();
+    check_hex_streams();
     return boost::report_errors();
 }

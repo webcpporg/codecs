@@ -40,3 +40,5 @@ build-project encoder_of_value_over ;
 build-project capacity_without_hold ;
 build-project capacity_of_zero ;
 build-project drain_of_one_shot ;
+build-project refused_pair_hex ;
+build-project pipe_char_to_packet ;

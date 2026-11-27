@@ -9,8 +9,8 @@
 // allocator gets it back: on destruction, on shrink_to_fit, and the old buffer when they grow,
 // one allocation for each growth past the capacity. A wipe-checking counting allocator sees every
 // buffer zero at deallocate (the spec's scenario "A secret type's buffers are wiped before
-// deallocate, also on growth", here given 32 bytes; Task 13 adds the one decoded from 64 hex
-// digits), and secure's test seam (support/wipe_recorder.hpp) sees the wipes the allocator cannot:
+// deallocate, also on growth", given 32 bytes and decoded from 64 hex digits, as the spec writes
+// it), and secure's test seam (support/wipe_recorder.hpp) sees the wipes the allocator cannot:
 // clear(), a cut, and the source's buffer of a move between unequal allocators that do not
 // propagate, which copies the bytes into the target's memory. The propagation follows
 // std::allocator_traits, and the approved spellings are the std::allocator aliases.
@@ -20,6 +20,7 @@
 #include "support/allocators.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/hex.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 
@@ -39,6 +40,7 @@
 namespace {
 
 namespace codecs = webcpp::codecs;
+namespace formats = webcpp::codecs::formats;
 namespace test = webcpp::codecs::test;
 
 using checked_bytes = codecs::basic_secret_byte_vector<test::wipe_checking_allocator<std::uint8_t>>;
@@ -228,6 +230,63 @@ void the_buffers_of_a_string_are_wiped_on_growth_and_destruction() {
     }
     BOOST_TEST_EQ(counts.deallocations, 3U);
     BOOST_TEST_EQ(counts.wiped_deallocations, 3U);
+}
+
+/**
+ The spec's scenario, as it writes it: a basic_secret_byte_vector decoded from 64 hex digits with
+ a wipe-checking allocator, then appended to past its capacity twice, then destroyed, gives back
+ three buffers, each read zero at deallocate; a basic_secret_string decoded likewise.
+*/
+void a_vector_decoded_from_hex_is_wiped_on_growth_and_destruction() {
+    std::vector<std::uint8_t> expected = byte_run(32, 1);
+    std::string const text = codecs::encode(formats::hex, expected).value();
+    BOOST_TEST_EQ(text.size(), 64U);
+    test::wipe_checking_allocator<std::uint8_t> const allocator;
+    auto const& counts = *allocator.state();
+    {
+        auto decoded = codecs::decode<checked_bytes>(formats::hex, text, allocator);
+        BOOST_TEST(decoded.has_value());
+        checked_bytes& secret = decoded.value();
+        BOOST_TEST_EQ(counts.allocations, 1U);
+        BOOST_TEST(holds(secret, expected));
+        auto const one_more = byte_run(secret.capacity() - secret.size() + 1, 0xa0);
+        secret.append(one_more);
+        expected.insert(expected.end(), one_more.begin(), one_more.end());
+        BOOST_TEST_EQ(counts.allocations, 2U);
+        BOOST_TEST_EQ(counts.deallocations, 1U);
+        auto const many_more = byte_run(secret.capacity() - secret.size() + 1, 0x40);
+        secret.append(many_more);
+        expected.insert(expected.end(), many_more.begin(), many_more.end());
+        BOOST_TEST_EQ(counts.allocations, 3U);
+        BOOST_TEST_EQ(counts.deallocations, 2U);
+        BOOST_TEST(holds(secret, expected));
+    }
+    BOOST_TEST_EQ(counts.deallocations, 3U);
+    BOOST_TEST_EQ(counts.wiped_deallocations, 3U);
+
+    std::string expected_text = letter_run(32, 'a');
+    std::string const letters_hex = codecs::encode(formats::hex, expected_text).value();
+    test::wipe_checking_allocator<char> const character_allocator;
+    auto const& character_counts = *character_allocator.state();
+    {
+        auto decoded =
+            codecs::decode<checked_string>(formats::hex, letters_hex, character_allocator);
+        BOOST_TEST(decoded.has_value());
+        checked_string& secret = decoded.value();
+        BOOST_TEST_EQ(character_counts.allocations, 1U);
+        BOOST_TEST(secret.view() == expected_text);
+        std::string const one_more = letter_run(secret.capacity() - secret.size() + 1, 'k');
+        secret.append(one_more);
+        expected_text += one_more;
+        BOOST_TEST_EQ(character_counts.allocations, 2U);
+        std::string const many_more = letter_run(secret.capacity() - secret.size() + 1, 'q');
+        secret.append(many_more);
+        expected_text += many_more;
+        BOOST_TEST_EQ(character_counts.allocations, 3U);
+        BOOST_TEST(secret.view() == expected_text);
+    }
+    BOOST_TEST_EQ(character_counts.deallocations, 3U);
+    BOOST_TEST_EQ(character_counts.wiped_deallocations, 3U);
 }
 
 void every_wipe_covers_the_whole_capacity() {
@@ -550,6 +609,7 @@ void the_default_allocator() {
 int main() {
     the_buffers_of_a_byte_vector_are_wiped_on_growth_and_destruction();
     the_buffers_of_a_string_are_wiped_on_growth_and_destruction();
+    a_vector_decoded_from_hex_is_wiped_on_growth_and_destruction();
     every_wipe_covers_the_whole_capacity();
     reserve_and_shrink_to_fit_wipe_the_old_buffer();
     clear_and_a_cut_wipe_the_bytes();

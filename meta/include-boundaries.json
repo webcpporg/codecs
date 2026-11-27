@@ -3,7 +3,8 @@
         {
             "headers": [
                 "include/webcpp/codecs.hpp",
-                "include/webcpp/codecs/detail/core/*.hpp"
+                "include/webcpp/codecs/detail/core/*.hpp",
+                "include/webcpp/codecs/detail/formats/*.hpp"
             ],
             "must-not-include": [
                 "webcpp/codecs/hex",
@@ -16,13 +17,14 @@
                 "webcpp/codecs/detail/formats",
                 "boost/url"
             ],
-            "why": "the core registers no format and needs no Boost.URL"
+            "why": "the core registers no format and needs no Boost.URL, and a format's arithmetic includes no format's header"
         },
         {
             "headers": [
                 "include/webcpp/codecs.hpp",
                 "include/webcpp/codecs/*.hpp",
-                "include/webcpp/codecs/detail/core/*.hpp"
+                "include/webcpp/codecs/detail/core/*.hpp",
+                "include/webcpp/codecs/detail/formats/*.hpp"
             ],
             "must-not-include": [
                 "boost/url"
@@ -33,7 +35,8 @@
             "headers": [
                 "include/webcpp/codecs.hpp",
                 "include/webcpp/codecs/*.hpp",
-                "include/webcpp/codecs/detail/core/*.hpp"
+                "include/webcpp/codecs/detail/core/*.hpp",
+                "include/webcpp/codecs/detail/formats/*.hpp"
             ],
             "must-not-include": [
                 "webcpp/asio",

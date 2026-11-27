@@ -7,11 +7,13 @@
 // Boost.URL's three string tokens, as given, in both directions (D8): `return_string`,
 // `append_to` and `assign_to` of a `std::string`. The bytes of a decode arrive as a `std::string`,
 // Boost.URL's model for every result. A text that does not decode leaves the string unchanged.
-// This program links Boost.URL's compiled library, as percent's does.
+// The spec's scenario "Boost.URL's token", on hex. This program links Boost.URL's compiled
+// library, as percent's does.
 
 #include "support/letters.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/hex.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 #include <boost/url/grammar/string_token.hpp>
@@ -90,9 +92,38 @@ void an_invalid_decode_leaves_the_string() {
     BOOST_TEST(assigned == "kept");
 }
 
+/**
+ The spec's scenario "Boost.URL's token": hex appended to a string through
+ boost::urls::string_token::append_to, and the same call with an invalid decode leaves the string
+ unchanged.
+*/
+void hex_through_boost_url_tokens() {
+    namespace formats = webcpp::codecs::formats;
+    std::array<std::uint8_t, 4> const bytes{0xde, 0xad, 0xbe, 0xef};
+    std::string text = "kept:";
+    auto const appended = codecs::encode(formats::hex, bytes, url_token::append_to(text));
+    BOOST_TEST(appended.has_value());
+    BOOST_TEST(text == "kept:deadbeef");
+    auto const upper = codecs::encode(formats::hex(formats::letter_case::upper), bytes,
+                                      url_token::return_string{});
+    BOOST_TEST(upper.has_value() && upper.value() == "DEADBEEF");
+    std::string decoded = "kept";
+    auto const refused = codecs::decode(formats::hex, "deadbeeg", url_token::append_to(decoded));
+    BOOST_TEST(!refused.has_value() && refused.error() == codecs::error::invalid_character);
+    BOOST_TEST(decoded == "kept");
+    auto const odd = codecs::decode(formats::hex, "deadbee", url_token::assign_to(decoded));
+    BOOST_TEST(!odd.has_value() && odd.error() == codecs::error::invalid_length);
+    BOOST_TEST(decoded == "kept");
+    BOOST_TEST(codecs::decode(formats::hex, "DeadBeef", url_token::append_to(decoded)).has_value());
+    BOOST_TEST_EQ(decoded.size(), 8U);
+    BOOST_TEST_EQ(static_cast<unsigned char>(decoded[4]), 0xdeU);
+    BOOST_TEST_EQ(static_cast<unsigned char>(decoded[7]), 0xefU);
+}
+
 }  // namespace
 
 int main() {
+    hex_through_boost_url_tokens();
     encode_with_boost_url_tokens();
     decode_with_boost_url_tokens();
     an_invalid_decode_leaves_the_string();

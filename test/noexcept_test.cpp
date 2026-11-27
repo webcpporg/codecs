@@ -14,6 +14,7 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
 #include <array>
@@ -510,5 +511,62 @@ static_assert(noexcept(
 static_assert(noexcept(codecs::detail::configuration_fault_of(test::be16)));
 static_assert(noexcept(codecs::encoder(test::letters(true))));
 static_assert(noexcept(codecs::decoder(test::letters(true))));
+
+// hex (Task 13): its codec's six functions and its configuring call are noexcept, as are its
+// buffer forms, its fixed and secret fixed results and every call of its streams, public and
+// secret; a heap result is not.
+namespace formats = webcpp::codecs::formats;
+using hex_codec = codecs::codec<formats::hex_t>;
+static_assert(noexcept(hex_codec::max_encoded_size(0)));
+static_assert(noexcept(hex_codec::max_decoded_size(0)));
+static_assert(noexcept(hex_codec::encoded_size(formats::hex, std::span<std::uint8_t const>{})));
+static_assert(noexcept(hex_codec::decoded_size(formats::hex, std::string_view{})));
+static_assert(noexcept(hex_codec::encode(formats::hex, std::span<std::uint8_t const>{},
+                                         std::span<char>{})));
+static_assert(noexcept(hex_codec::decode(formats::hex, std::string_view{},
+                                         std::span<std::uint8_t>{})));
+static_assert(noexcept(formats::hex(formats::letter_case::upper)));
+static_assert(noexcept(codecs::encode(formats::hex, std::span<std::uint8_t const>{},
+                                      std::span<char>{})));
+static_assert(noexcept(codecs::decode(formats::hex, std::string_view{},
+                                      std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::encoded_size(formats::hex, std::array<std::uint8_t, 2>{})));
+static_assert(noexcept(codecs::encode(formats::hex, std::array<std::uint8_t, 32>{})));
+static_assert(noexcept(codecs::decode(formats::hex, codecs::text<64>{})));
+static_assert(noexcept(codecs::decode<std::array<std::uint8_t, 32>>(formats::hex, "ab")));
+static_assert(noexcept(codecs::decode<codecs::bytes<32>>(formats::hex, "ab")));
+static_assert(noexcept(codecs::encode(formats::hex, std::array<std::uint8_t, 2>{},
+                                      tokens::fixed<8>{})));
+static_assert(noexcept(codecs::encode(formats::hex, std::declval<webcpp::secure::secret<32>>())));
+static_assert(noexcept(codecs::decode<webcpp::secure::secret<32>>(formats::hex, "ab")));
+static_assert(noexcept(codecs::decode<codecs::secret_bytes<32>>(formats::hex, "ab")));
+static_assert(!noexcept(codecs::encode(formats::hex, std::vector<std::uint8_t>{})));
+static_assert(!noexcept(codecs::decode(formats::hex, std::string_view{})));
+static_assert(!noexcept(codecs::decode(formats::hex, "ab", tokens::return_string)));
+using hex_encoder = decltype(codecs::encoder(formats::hex));
+using hex_decoder = decltype(codecs::decoder(formats::hex));
+using secret_hex_encoder = decltype(codecs::encoder(formats::hex, codecs::secret_operation));
+using secret_hex_decoder = decltype(codecs::decoder(formats::hex, codecs::secret_operation));
+static_assert(noexcept(codecs::encoder(formats::hex)));
+static_assert(noexcept(codecs::decoder(formats::hex, codecs::secret_operation)));
+static_assert(std::is_nothrow_move_constructible_v<hex_encoder>);
+static_assert(std::is_nothrow_move_assignable_v<hex_decoder>);
+static_assert(std::is_nothrow_move_constructible_v<secret_hex_encoder>);
+static_assert(std::is_nothrow_move_assignable_v<secret_hex_decoder>);
+static_assert(noexcept(std::declval<hex_encoder const&>().transform(std::span<std::uint8_t const>{},
+                                                                    std::span<char>{})));
+static_assert(noexcept(std::declval<hex_decoder const&>().transform(std::span<char const>{},
+                                                                    std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<hex_encoder&>().send(std::span<std::uint8_t const>{})));
+static_assert(noexcept(std::declval<hex_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<hex_encoder&>().flush()));
+static_assert(noexcept(std::declval<hex_encoder&>().reset()));
+static_assert(noexcept(std::declval<hex_decoder&>().send(std::span<char const>{})));
+static_assert(noexcept(std::declval<hex_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<hex_decoder&>().flush()));
+static_assert(noexcept(std::declval<hex_decoder&>().reset()));
+static_assert(noexcept(std::declval<secret_hex_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<secret_hex_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<secret_hex_decoder&>().flush()));
 
 }  // namespace

@@ -9,13 +9,17 @@
 // decoder is a stream transformer whose frames come out in index order, the frame held back
 // until the next packet or flush; the frame encoders are one-shot transformers whose outputs are
 // checked for frame 4, and which write nothing into a short output. Through a pipe and each, the
-// packet decoder and the frame-to-image encoder turn packets into images, allocating nothing.
+// packet decoder and the frame-to-image encoder turn packets into images, allocating nothing; and
+// the spec's pipeline, the packet decoder piped into each frame's bytes, from its allocator and in
+// place, piped into encoder(hex), gives the hex of the frames' bytes in order, the one in place
+// allocating nothing.
 
 #include "support/counting.hpp"
 
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/hex.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 
@@ -24,7 +28,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -318,6 +325,96 @@ void packets_to_images() {
     }
 }
 
+/**
+ Streams the five packets through `piped`, one a send, receiving into spans of at most 5
+ characters of `text` until the pipe stops reporting output_pending, then flushes and receives
+ until it finishes.
+
+ @return The characters written, or nothing when a call failed or `text` was too short.
+*/
+template <class Pipe>
+std::optional<std::size_t> stream_packets_into(Pipe& piped, std::span<char> text) {
+    std::size_t written = 0;
+    auto const receive_all = [&]() -> std::optional<codecs::flow> {
+        for (;;) {
+            std::span<char> const span =
+                text.subspan(written, std::min<std::size_t>(5, text.size() - written));
+            auto const received = piped.receive(span);
+            if (!received.has_value()) {
+                return std::nullopt;
+            }
+            written += received->count;
+            if (received->flow != codecs::flow::output_pending) {
+                return received->flow;
+            }
+            if (received->count == 0) {
+                return std::nullopt;
+            }
+        }
+    };
+    for (test::packet const& input_packet : packets) {
+        auto const sent = piped.send(std::span{&input_packet, 1});
+        if (!sent.has_value() || sent->count != 1 || !receive_all().has_value()) {
+            return std::nullopt;
+        }
+    }
+    if (!piped.flush().has_value() || receive_all() != codecs::flow::finished) {
+        return std::nullopt;
+    }
+    return written;
+}
+
+/**
+ The spec's scenario "A toy media transformer satisfies the contract": five packets through
+ pipe(pipe(packets_to_frames, each(frame_to_bytes)), encoder(hex)), each frame's bytes from the
+ allocator, and through the same pipeline with each(frame_to_bytes_bounded, capacity<16>) in
+ place, give the hex of the bytes of frames 0, 4, 5, 6, 8 and 9 in order; the one in place
+ allocates nothing once it is made.
+*/
+void packets_to_hex() {
+    std::vector<std::uint8_t> bytes;
+    for (std::uint32_t const index : {0U, 4U, 5U, 6U, 8U, 9U}) {
+        std::array<std::uint8_t, 4> frame_bytes{};
+        auto const written = test::frame_to_bytes::transform(
+            std::array<test::frame, 1>{test::make_frame(index)}, frame_bytes);
+        BOOST_TEST(written.has_value());
+        bytes.insert(bytes.end(), frame_bytes.begin(),
+                     frame_bytes.begin() + static_cast<std::ptrdiff_t>(written.value()));
+    }
+    std::string const expected = codecs::encode(codecs::formats::hex, bytes).value();
+    // Frames 0, 4, 5, 6, 8 and 9 have 2, 3, 4, 2, 4 and 2 bytes: 17 bytes, 34 digits.
+    BOOST_TEST_EQ(expected.size(), 34U);
+    std::array<char, 64> text{};
+
+    auto heap_pipeline =
+        codecs::pipe(codecs::pipe(test::packets_to_frames{}, codecs::each(test::frame_to_bytes{})),
+                     codecs::encoder(codecs::formats::hex));
+    static_assert(std::is_same_v<decltype(heap_pipeline)::input_type, test::packet>);
+    static_assert(std::is_same_v<decltype(heap_pipeline)::output_type, char>);
+    std::optional<std::size_t> const from_heap = stream_packets_into(heap_pipeline, text);
+    BOOST_TEST(from_heap.has_value() &&
+               std::string_view(text.data(), from_heap.value_or(0)) == expected);
+
+    text.fill(0);
+    auto bounded_pipeline = codecs::pipe(
+        codecs::pipe(test::packets_to_frames{},
+                     codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<16>)),
+        codecs::encoder(codecs::formats::hex));
+    static_assert(std::is_same_v<decltype(bounded_pipeline)::input_type, test::packet>);
+    static_assert(std::is_same_v<decltype(bounded_pipeline)::output_type, char>);
+    std::size_t const before = test::allocations();
+    std::optional<std::size_t> const in_place = stream_packets_into(bounded_pipeline, text);
+    std::size_t const allocated = test::allocations() - before;
+    if (allocated != 0) {
+        std::printf(
+            "allocated: pipe(pipe(packets_to_frames, each(frame_to_bytes_bounded, "
+            "capacity<16>)), encoder(hex))\n");
+    }
+    BOOST_TEST_EQ(allocated, 0U);
+    BOOST_TEST(in_place.has_value() &&
+               std::string_view(text.data(), in_place.value_or(0)) == expected);
+}
+
 }  // namespace
 
 int main() {
@@ -326,5 +423,6 @@ int main() {
     check_packets_to_frames_empty_and_moved();
     check_one_shot_outputs();
     packets_to_images();
+    packets_to_hex();
     return boost::report_errors();
 }

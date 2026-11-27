@@ -15,7 +15,10 @@
 // every boundary near the ends included.
 // stream_whole sends the chunks to a stream transformer, receiving into spans of a given size after
 // each, flushes and receives until it finishes, and checks that a call that reports an error wrote
-// nothing (B44).
+// nothing (B44). expect_every_chunking streams every chunking through a transformer, reset before
+// each, and compares the output with the one-shot form's; error_after_flush sends a chunking of an
+// invalid input and returns the error that flush, or the receive after it, reports, which writes
+// nothing (B44): the helpers every format's stream test runs.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_CHUNKINGS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_CHUNKINGS_HPP
@@ -23,6 +26,7 @@
 #include <webcpp/codecs.hpp>
 
 #include <boost/core/lightweight_test.hpp>
+#include <boost/system/error_code.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -197,6 +201,65 @@ result<std::vector<typename Transformer::output_type>> stream_whole(
         BOOST_TEST(flushed.value() == flow::finished);
     }
     return output;
+}
+
+/**
+ Streams every chunking of `input` through `transformer`, reset before each, with output spans of
+ one element and of 1024, and checks that each gives `expected`.
+*/
+template <class Transformer, class Input, class Output>
+void expect_every_chunking(Transformer& transformer, std::span<Input const> input,
+                           Output const& expected) {
+    std::size_t chunkings = 0;
+    for_each_chunking(input, [&](std::span<std::span<Input const> const> chunks) {
+        for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
+            transformer.reset();
+            auto const streamed = stream_whole(transformer, chunks, span_size);
+            BOOST_TEST(streamed.has_value());
+            if (streamed) {
+                BOOST_TEST(std::ranges::equal(streamed.value(), expected));
+            }
+        }
+        ++chunkings;
+    });
+    BOOST_TEST(chunkings > 0);
+}
+
+/**
+ Sends `chunks` to `transformer`, receiving into spans of `span_size` after each but the last, and
+ checks that no call fails before flush; then returns the error of flush, or of the receive after
+ it when the last chunk is still borrowed, which must write nothing (B44).
+*/
+template <class Transformer>
+boost::system::error_code error_after_flush(
+    Transformer& transformer,
+    std::span<std::span<typename Transformer::input_type const> const> chunks,
+    std::size_t span_size) {
+    using output_type = Transformer::output_type;
+    std::vector<output_type> span_buffer(span_size);
+    for (std::size_t index = 0; index < chunks.size(); ++index) {
+        auto const sent = transformer.send(chunks[index]);
+        BOOST_TEST(sent.has_value() && sent->count == chunks[index].size());
+        while (index + 1 < chunks.size()) {
+            auto const received = transformer.receive(std::span{span_buffer});
+            BOOST_TEST(received.has_value());
+            if (!received || received->flow != flow::output_pending) {
+                break;
+            }
+        }
+    }
+    auto const flushed = transformer.flush();
+    if (!flushed) {
+        return flushed.error();
+    }
+    BOOST_TEST(flushed.value() == flow::output_pending);
+    std::ranges::fill(span_buffer, static_cast<output_type>(0x5a));
+    auto const received = transformer.receive(std::span{span_buffer});
+    BOOST_TEST(!received.has_value());
+    BOOST_TEST(std::ranges::all_of(span_buffer, [](output_type element) {
+        return element == static_cast<output_type>(0x5a);
+    }));
+    return received ? boost::system::error_code{} : received.error();
 }
 
 }  // namespace webcpp::codecs::test

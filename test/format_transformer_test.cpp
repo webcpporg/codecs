@@ -22,7 +22,6 @@
 #include <webcpp/codecs.hpp>
 
 #include <boost/core/lightweight_test.hpp>
-#include <boost/system/error_code.hpp>
 
 #include <algorithm>
 #include <array>
@@ -161,28 +160,6 @@ std::span<std::uint8_t const> bytes_of(std::span<std::uint8_t const> bytes) {
     return bytes;
 }
 
-/**
- Streams every chunking of `input` through `transformer`, reset before each, with output spans of
- one element and of 1024, and checks that each gives `expected`.
-*/
-template <class Transformer, class Input, class Output>
-void expect_every_chunking(Transformer& transformer, std::span<Input const> input,
-                           Output const& expected) {
-    std::size_t chunkings = 0;
-    test::for_each_chunking(input, [&](std::span<std::span<Input const> const> chunks) {
-        for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
-            transformer.reset();
-            auto const streamed = test::stream_whole(transformer, chunks, span_size);
-            BOOST_TEST(streamed.has_value());
-            if (streamed) {
-                BOOST_TEST(std::ranges::equal(streamed.value(), expected));
-            }
-        }
-        ++chunkings;
-    });
-    BOOST_TEST(chunkings > 0);
-}
-
 /** encoder(letters) and decoder(letters) over every chunking equal the one-shot forms. */
 void every_chunking_equals_the_one_shot_form() {
     auto encoder = codecs::encoder(test::letters);
@@ -191,46 +168,9 @@ void every_chunking_equals_the_one_shot_form() {
         std::vector<std::uint8_t> const bytes = random_bytes(size);
         auto const text = codecs::encode(test::letters, bytes);
         BOOST_TEST_EQ(text.value().size(), 2 * size);
-        expect_every_chunking(encoder, bytes_of(bytes), text.value());
-        expect_every_chunking(decoder, characters_of(text.value()), bytes);
+        test::expect_every_chunking(encoder, bytes_of(bytes), text.value());
+        test::expect_every_chunking(decoder, characters_of(text.value()), bytes);
     }
-}
-
-/**
- Sends `chunks` to `transformer`, receiving into spans of `span_size` after each but the last, and
- checks that no call fails before flush; then returns the error of flush, or of the receive after
- it when the last chunk is still borrowed, which must write nothing (B44).
-*/
-template <class Transformer>
-boost::system::error_code error_after_flush(
-    Transformer& transformer,
-    std::span<std::span<typename Transformer::input_type const> const> chunks,
-    std::size_t span_size) {
-    using output_type = Transformer::output_type;
-    std::vector<output_type> span_buffer(span_size);
-    for (std::size_t index = 0; index < chunks.size(); ++index) {
-        auto const sent = transformer.send(chunks[index]);
-        BOOST_TEST(sent.has_value() && sent->count == chunks[index].size());
-        while (index + 1 < chunks.size()) {
-            auto const received = transformer.receive(std::span{span_buffer});
-            BOOST_TEST(received.has_value());
-            if (!received || received->flow != codecs::flow::output_pending) {
-                break;
-            }
-        }
-    }
-    auto const flushed = transformer.flush();
-    if (!flushed) {
-        return flushed.error();
-    }
-    BOOST_TEST(flushed.value() == codecs::flow::output_pending);
-    std::ranges::fill(span_buffer, static_cast<output_type>(0x5a));
-    auto const received = transformer.receive(std::span{span_buffer});
-    BOOST_TEST(!received.has_value());
-    BOOST_TEST(std::ranges::all_of(span_buffer, [](output_type element) {
-        return element == static_cast<output_type>(0x5a);
-    }));
-    return received ? boost::system::error_code{} : received.error();
 }
 
 /**
@@ -252,7 +192,8 @@ void invalid_texts_give_the_one_shot_error_after_flush() {
             characters_of(text), [&](std::span<std::span<char const> const> chunks) {
                 for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
                     decoder.reset();
-                    BOOST_TEST(error_after_flush(decoder, chunks, span_size) == one_shot.error());
+                    BOOST_TEST(test::error_after_flush(decoder, chunks, span_size) ==
+                               one_shot.error());
                     decoder.reset();
                     auto const streamed = test::stream_whole(decoder, chunks, span_size);
                     BOOST_TEST(!streamed.has_value() && streamed.error() == one_shot.error());
@@ -780,8 +721,8 @@ void over_streams_through_a_pipe() {
         std::vector<std::uint8_t> const bytes = random_bytes(size);
         auto const text = codecs::encode(chain, bytes);
         BOOST_TEST_EQ(text.value().size(), 4 * size);
-        expect_every_chunking(encoder, bytes_of(bytes), text.value());
-        expect_every_chunking(decoder, characters_of(text.value()), bytes);
+        test::expect_every_chunking(encoder, bytes_of(bytes), text.value());
+        test::expect_every_chunking(decoder, characters_of(text.value()), bytes);
     }
     // The outer link's error, invalid_character of "abq", and the inner link's, invalid_length of
     // the letters of "abc": the errors differ, so that each shows which link reported it.

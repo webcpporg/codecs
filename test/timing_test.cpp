@@ -7,8 +7,9 @@
 // The timing guard of a secret operation (D10, D12, B11): secure's seam, recorded by
 // support/timing_seam.hpp, counts one engaged guard of codecs' for each secret operation, held by
 // the core's function that runs it, named exactly, and none for a public operation (the spec's
-// scenario "A secret operation sets DIT through secure", here on the format letters; Task 13 adds
-// hex's). A token of the program's own whose secret is true makes its operation secret.
+// scenario "A secret operation sets DIT through secure", on the format letters and on hex, whose
+// own functions hold no guard). A token of the program's own whose secret is true makes its
+// operation secret.
 // Where the guard acts (WEBCPP_SECURE_TIMING_COVERED) and the CPU has DIT, a value codec of the
 // test's own reads DIT set while it encodes a secret, and clear after.
 
@@ -20,6 +21,7 @@
 #include "support/secret_tokens.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 #include <webcpp/secure/timing_guard.hpp>
 
@@ -36,6 +38,7 @@
 #include <vector>
 
 namespace codecs = webcpp::codecs;
+namespace formats = webcpp::codecs::formats;
 namespace secure = webcpp::secure;
 namespace test = webcpp::codecs::test;
 namespace tokens = webcpp::codecs::tokens;
@@ -236,6 +239,37 @@ void a_secret_decode_enters_one_guard() {
     });
 }
 
+/**
+ The spec's scenario on hex: a secret type encoded in hex enters one guard, held by codecs'
+ function, and public bytes none; so does a secret decode, and a public one none. hex's codec
+ holds no guard of its own: the one counted is the core's.
+*/
+void the_scenario_on_hex() {
+    key32 const key{};
+    std::array<std::uint8_t, 32> const public_bytes{};
+    expect_one_guard("webcpp::codecs::encode",
+                     [&] { BOOST_TEST(codecs::encode(formats::hex, key).has_value()); });
+    expect_no_guard([&] { BOOST_TEST(codecs::encode(formats::hex, public_bytes).has_value()); });
+    std::string const text_value(64, 'a');
+    expect_one_guard("webcpp::codecs::decode", [&] {
+        BOOST_TEST(codecs::decode<secure::secret<32>>(formats::hex, text_value).has_value());
+    });
+    expect_one_guard("webcpp::codecs::decode", [&] {
+        BOOST_TEST(codecs::decode<codecs::secret_bytes<32>>(formats::hex, text_value).has_value());
+    });
+    expect_no_guard([&] {
+        BOOST_TEST(codecs::decode(formats::hex, text_value).has_value());
+        BOOST_TEST(
+            (codecs::decode<std::array<std::uint8_t, 32>>(formats::hex, text_value).has_value()));
+    });
+    // hex's codec called directly, as the core calls it, holds none.
+    std::array<char, 64> buffer{};
+    expect_no_guard([&] {
+        BOOST_TEST(
+            codecs::codec<formats::hex_t>::encode(formats::hex, public_bytes, buffer).has_value());
+    });
+}
+
 /** Whether the guard acts here (WEBCPP_SECURE_TIMING_COVERED) and the CPU has DIT. */
 bool dit_applies() {
 #ifdef WEBCPP_SECURE_TIMING_COVERED
@@ -264,6 +298,7 @@ void dit_is_set_while_a_secret_encodes() {
 int main() {
     timing::a_secret_operation_enters_one_guard();
     timing::a_secret_decode_enters_one_guard();
+    timing::the_scenario_on_hex();
     timing::dit_is_set_while_a_secret_encodes();
     return boost::report_errors();
 }

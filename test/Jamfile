@@ -27,7 +27,8 @@ rule codecs-compile ( name : sources + : requirements * : targets * )
 }
 
 webcpp.headers-alone codecs : ../include :
-    codecs.hpp codecs/config.hpp codecs/detail/core/*.hpp ;
+    codecs.hpp codecs/config.hpp codecs/detail/core/*.hpp
+    codecs/hex.hpp codecs/detail/formats/*.hpp ;
 
 # config.hpp defines WEBCPP_CODECS_NO_EXCEPTIONS exactly when webcpp has no
 # exceptions, keeps it when a developer defines it, and defines it when
@@ -107,6 +108,15 @@ codecs-run format_transformer : format_transformer_test.cpp ;
 # as secure's wipe seam records it; a drain of one wipes its buffer.
 codecs-run secret_stream : secret_stream_test.cpp
   : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# hex (D13): RFC 4648's base16 vectors in either case, the spec's scenarios on
+# hex, every byte value as a character at each place of a pair, the bounds at
+# SIZE_MAX, empty input in every form and a text decoded into its own storage.
+codecs-run hex : hex_test.cpp ;
+# hex as a stream (D20): every chunking equals the one-shot form, its errors
+# included; the protocol's states; a file in fixed chunks with no heap; a
+# moved-from stream restarts; a secret stream's carries wiped, as secure's wipe
+# seam records it.
+codecs-run hex_stream : hex_stream_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
 # The default result of encode and decode without a token (D9).
 codecs-run default_result : default_result_test.cpp ;
 # The typed decode into fixed byte types, the heap and a value codec's value.

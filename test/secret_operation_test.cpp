@@ -11,10 +11,11 @@
 // (support/wipe_recorder.hpp) records it. The fixed secret forms allocate nothing, as
 // support/counting.hpp's operator new sees. The spec's scenarios
 // "A secret type encodes to a wiped text", "secure's secret is secret" and "A secret result type
-// is secret", here on the format letters (Task 13 adds hex's). A token of the program's own whose
-// secret is true makes the operation secret and keeps its result type; every token the core makes
-// (return_string's, fixed<N>'s, and append_to's and assign_to's in a secret operation) wipes what
-// it wrote and does not give, on a failure and in the tail a shrink cuts.
+// is secret", on the format letters, and the first two and "Decode follows the requested type" on
+// hex. A token of the program's own whose secret is true makes the operation secret and keeps its
+// result type; every token the core makes (return_string's, fixed<N>'s, and append_to's and
+// assign_to's in a secret operation) wipes what it wrote and does not give, on a failure and in
+// the tail a shrink cuts.
 
 #include "support/wipe_recorder.hpp"
 
@@ -27,6 +28,7 @@
 #include "support/tagged_letters.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
 #include <boost/core/lightweight_test.hpp>
@@ -46,6 +48,7 @@
 #include <vector>
 
 namespace codecs = webcpp::codecs;
+namespace formats = webcpp::codecs::formats;
 namespace secure = webcpp::secure;
 namespace test = webcpp::codecs::test;
 namespace tokens = webcpp::codecs::tokens;
@@ -1017,6 +1020,61 @@ void the_fixed_secret_forms_allocate_nothing() {
     BOOST_TEST(verdict);
 }
 
+/**
+ The spec's scenarios on hex: "A secret type encodes to a wiped text", key32 to secret_text<64>,
+ whose storage reads zero through the wipe seam after its destruction; "secure's secret is
+ secret", secure::secret<32> to secret_text<64> and back by decode<secure::secret<32>>, both
+ secret, with no heap; and "Decode follows the requested type", decode<secret_bytes<32>>, secret,
+ its temporary wiped, with no heap.
+*/
+void the_spec_scenarios_on_hex() {
+    std::string const expected =
+        codecs::encode(formats::hex, key_bytes(), tokens::return_string).value();
+    key32 const key = make_key32();
+    void const* storage = nullptr;
+    {
+        auto const encoded = codecs::encode(formats::hex, key);
+        static_assert(
+            std::is_same_v<decltype(encoded), codecs::result<codecs::secret_text<64>> const>);
+        BOOST_TEST(encoded.has_value() && encoded.value().view() == expected);
+        storage = encoded.value().data();
+        test::clear_wipes();
+    }
+    BOOST_TEST(test::wiped(storage, 64));
+
+    secure::secret<32> const secret_key = make_secret();
+    static_assert(std::is_same_v<decltype(codecs::encode(formats::hex, secret_key)),
+                                 codecs::result<codecs::secret_text<64>>>);
+    static_assert(
+        std::is_same_v<decltype(codecs::decode<secure::secret<32>>(formats::hex, expected)),
+                       codecs::result<secure::secret<32>>>);
+    bool volatile verdict = false;
+    expect_no_allocation("hex of secure's secret and back", [&] {
+        auto const encoded = codecs::encode(formats::hex, secret_key);
+        test::clear_wipes();
+        auto const decoded =
+            codecs::decode<secure::secret<32>>(formats::hex, encoded.value().view());
+        verdict = encoded.has_value() && encoded.value().view() == expected &&
+                  decoded.has_value() && std::ranges::equal(decoded.value().bytes(), key_bytes()) &&
+                  wiped_elsewhere(decoded.value().bytes().data(), 32);
+    });
+    BOOST_TEST(verdict);
+
+    verdict = false;
+    expect_no_allocation("decode<secret_bytes<32>> of hex", [&] {
+        test::clear_wipes();
+        auto const decoded = codecs::decode<codecs::secret_bytes<32>>(formats::hex, expected);
+        verdict = decoded.has_value() && std::ranges::equal(decoded.value().view(), key_bytes()) &&
+                  wiped_elsewhere(decoded.value().data(), 32);
+    });
+    BOOST_TEST(verdict);
+    // The errors reach the caller, from a secret operation too.
+    BOOST_TEST(codecs::decode<codecs::secret_bytes<32>>(formats::hex, "abc").error() ==
+               codecs::error::invalid_length);
+    BOOST_TEST(codecs::decode<secure::secret<32>>(formats::hex, "zz").error() ==
+               codecs::error::invalid_character);
+}
+
 }  // namespace
 }  // namespace secret_operation
 
@@ -1036,5 +1094,6 @@ int main() {
     secret_operation::the_secret_arithmetic_runs_in_a_secret_operation_alone();
     secret_operation::a_value_codecs_secret_arithmetic_runs_in_a_secret_operation();
     secret_operation::the_fixed_secret_forms_allocate_nothing();
+    secret_operation::the_spec_scenarios_on_hex();
     return boost::report_errors();
 }
