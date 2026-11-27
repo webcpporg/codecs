@@ -511,7 +511,7 @@ void empty_text_in_every_decode() {
     auto const typed_array = codecs::decode<std::array<std::uint8_t, 0>>(formats::hex, "");
     BOOST_TEST(typed_array.has_value());
     auto const into_secret = codecs::decode(formats::hex, std::string_view{}, tokens::secret);
-    BOOST_TEST(into_secret.has_value() && into_secret.value().size() == 0);
+    BOOST_TEST(into_secret.has_value() && into_secret.value().empty());
     auto const size = hex_codec::decoded_size(formats::hex, std::string_view{});
     BOOST_TEST(size.has_value() && size.value() == 0);
     BOOST_TEST_EQ(codecs::max_decoded_size(formats::hex, std::string_view{}), 0U);
