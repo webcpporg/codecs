@@ -30,9 +30,17 @@ void count_allocation(void const volatile* /*block*/, std::size_t /*size*/) {
 /** The free hook, which the interface requires: a release changes no count. */
 void ignore_release(void const volatile* /*block*/) {}
 
+/**
+ Installs the hooks; the sanitizer's C function throws nothing, which its declaration cannot say.
+
+ @return Whether they are installed: the sanitizer holds five pairs at most.
+*/
+bool install_hooks() noexcept {
+    return __sanitizer_install_malloc_and_free_hooks(&count_allocation, &ignore_release) != 0;
+}
+
 /** Whether the hooks are installed, at static initialisation, before libFuzzer runs a target. */
-bool const hooks_installed =
-    __sanitizer_install_malloc_and_free_hooks(&count_allocation, &ignore_release) != 0;
+bool const hooks_installed = install_hooks();
 
 }  // namespace
 
