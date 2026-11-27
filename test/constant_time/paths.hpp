@@ -595,9 +595,9 @@ struct base32_configuration {
     /** The configuration's name, for a failed check's line. */
     static constexpr char const* encode_name() noexcept {
         if constexpr (Hex && Padded) {
-            return "base32hex(written) encode";
-        } else if constexpr (Hex) {
             return "base32hex encode";
+        } else if constexpr (Hex) {
+            return "base32hex(omitted) encode";
         } else if constexpr (Padded) {
             return "base32 encode";
         } else {
@@ -608,9 +608,9 @@ struct base32_configuration {
     /** The configuration's name, for a failed check's line. */
     static constexpr char const* decode_name() noexcept {
         if constexpr (Hex && Padded) {
-            return "base32hex(written) decode";
-        } else if constexpr (Hex) {
             return "base32hex decode";
+        } else if constexpr (Hex) {
+            return "base32hex(omitted) decode";
         } else if constexpr (Padded) {
             return "base32 decode";
         } else {
@@ -621,9 +621,9 @@ struct base32_configuration {
     /** The configuration's name for its invalid texts, for a failed check's line. */
     static constexpr char const* invalid_name() noexcept {
         if constexpr (Hex && Padded) {
-            return "base32hex(written) decode of an invalid text";
-        } else if constexpr (Hex) {
             return "base32hex decode of an invalid text";
+        } else if constexpr (Hex) {
+            return "base32hex(omitted) decode of an invalid text";
         } else if constexpr (Padded) {
             return "base32 decode of an invalid text";
         } else {

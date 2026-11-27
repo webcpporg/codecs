@@ -44,7 +44,18 @@ namespace webcpp::codecs::formats {
  (not a multiple of 8 with the padding written, a remainder of 1, 3 or 6 without it), and refuses
  padding against the option, a `=` out of its place (a run of other than 1, 3, 4 or 6 at the end of
  the text) and non-zero bits at the end of the last group with @ref error::invalid_padding
- (`MZ======` is no text of `f`'s encoding, `MY======` is). When a text has more than one fault, the
+ (`MZ======` is no text of `f`'s encoding, `MY======` is).
+
+ The two refusals are told apart by the rule of base64's `Z===`: @ref error::invalid_length is a
+ text whose length no encoding has (with the padding written, a length that is not a multiple of
+ 8, such as `MZXW6YQ`; without it, a remainder of 1, 3 or 6), and @ref error::invalid_padding is a
+ text of a length that has an encoding, a multiple of 8 with the padding written, whose `=` or
+ bits are out of place. A trailing run of 2, 5, 7 or 8 `=` is therefore always
+ @ref error::invalid_padding, never @ref error::invalid_length (`MZXW6Y==` has a length that
+ is valid), and so is a `=` not at the end of the text, a run of 1, 3, 4 or 6 where the group's
+ characters do not fit it, and padding against the option (`MZXW6===` with the padding omitted).
+
+ When a text has more than one fault, the
  lowest value of @ref error is reported (B23): `MZXW6YQ` with the padding written is
  @ref error::invalid_length. A text may be decoded into its own storage: byte `i` is written after
  the characters it comes from are read. Encode and decode, one-shot and streamed, index no table by

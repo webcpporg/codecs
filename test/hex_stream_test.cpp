@@ -21,6 +21,7 @@
 #include "support/chunkings.hpp"
 #include "support/letter_cases.hpp"
 #include "support/samples.hpp"
+#include "support/steps.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/hex.hpp>
@@ -188,29 +189,6 @@ void invalid_texts_give_the_one_shot_error_after_flush() {
     }
 }
 
-/** Receives from `transformer` into `span_size` spans until it needs input or finishes. */
-template <class Transformer>
-std::size_t receive_until_done(Transformer& transformer, std::size_t span_size) {
-    std::vector<typename Transformer::output_type> span_buffer(span_size);
-    std::size_t total = 0;
-    for (;;) {
-        auto const received = transformer.receive(std::span{span_buffer});
-        BOOST_TEST(received.has_value());
-        if (!received) {
-            return total;
-        }
-        total += received->count;
-        if (received->flow != codecs::flow::output_pending) {
-            return total;
-        }
-    }
-}
-
-/** Whether `actual` is a step of `count` elements and `flow`. */
-bool is_step(codecs::result<codecs::step> const& actual, std::size_t count, codecs::flow flow) {
-    return actual.has_value() && actual->count == count && actual->flow == flow;
-}
-
 /**
  The spec's "Send while output is pending": 64 bytes then 4 more before any receive give {64,
  output_pending} then {0, output_pending}, and the second send is accepted once the output is
@@ -219,21 +197,23 @@ bool is_step(codecs::result<codecs::step> const& actual, std::size_t count, code
 void send_while_output_is_pending() {
     std::vector<std::uint8_t> const bytes = test::random_bytes(68);
     auto encoder = codecs::encoder(formats::hex);
-    BOOST_TEST(is_step(encoder.send(std::span{bytes}.first(64)), 64, codecs::flow::output_pending));
     BOOST_TEST(
-        is_step(encoder.send(std::span{bytes}.subspan(64)), 0, codecs::flow::output_pending));
-    BOOST_TEST_EQ(receive_until_done(encoder, 100), 128U);
+        test::is_step(encoder.send(std::span{bytes}.first(64)), 64, codecs::flow::output_pending));
     BOOST_TEST(
-        is_step(encoder.send(std::span{bytes}.subspan(64)), 4, codecs::flow::output_pending));
-    BOOST_TEST_EQ(receive_until_done(encoder, 3), 8U);
+        test::is_step(encoder.send(std::span{bytes}.subspan(64)), 0, codecs::flow::output_pending));
+    BOOST_TEST_EQ(test::receive_until_done(encoder, 100), 128U);
+    BOOST_TEST(
+        test::is_step(encoder.send(std::span{bytes}.subspan(64)), 4, codecs::flow::output_pending));
+    BOOST_TEST_EQ(test::receive_until_done(encoder, 3), 8U);
     // A send of nothing is accepted whole and absorbed.
-    BOOST_TEST(is_step(encoder.send({}), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(encoder.send({}), 0, codecs::flow::needs_input));
     // A lone digit is absorbed into the decoder's state, which frees the input at once.
     auto decoder = codecs::decoder(formats::hex);
-    BOOST_TEST(is_step(decoder.send(test::characters_of("a")), 1, codecs::flow::needs_input));
-    BOOST_TEST(is_step(decoder.send(test::characters_of("bcd")), 3, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(decoder.send(test::characters_of("a")), 1, codecs::flow::needs_input));
+    BOOST_TEST(
+        test::is_step(decoder.send(test::characters_of("bcd")), 3, codecs::flow::output_pending));
     std::array<std::uint8_t, 2> decoded{};
-    BOOST_TEST(is_step(decoder.receive(decoded), 2, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(decoder.receive(decoded), 2, codecs::flow::needs_input));
     BOOST_TEST((decoded == std::array<std::uint8_t, 2>{0xab, 0xcd}));
 }
 
@@ -243,20 +223,14 @@ void after_the_end() {
     std::array<std::uint8_t, 2> const bytes{0x12, 0x34};
     auto encoder = codecs::encoder(formats::hex);
     BOOST_TEST(encoder.send(bytes).has_value());
-    BOOST_TEST_EQ(receive_until_done(encoder, 16), 4U);
+    BOOST_TEST_EQ(test::receive_until_done(encoder, 16), 4U);
     auto const flushed = encoder.flush();
     BOOST_TEST(flushed.has_value() && flushed.value() == codecs::flow::finished);
-    BOOST_TEST(is_step(encoder.send(bytes), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_step(encoder.send(bytes), 0, codecs::flow::finished));
     auto const second_flush = encoder.flush();
     BOOST_TEST(second_flush.has_value() && second_flush.value() == codecs::flow::finished);
     std::array<char, 4> text{};
-    BOOST_TEST(is_step(encoder.receive(text), 0, codecs::flow::finished));
-}
-
-/** Whether `actual` failed with `expected`. */
-template <class Result>
-bool failed_with(Result const& actual, codecs::error expected) {
-    return !actual.has_value() && actual.error() == expected;
+    BOOST_TEST(test::is_step(encoder.receive(text), 0, codecs::flow::finished));
 }
 
 /**
@@ -269,26 +243,26 @@ void after_an_error() {
     auto decoder = codecs::decoder(formats::hex);
     BOOST_TEST(decoder.send(test::characters_of("0g12")).has_value());
     std::array<std::uint8_t, 4> decoded{};
-    BOOST_TEST(is_step(decoder.receive(decoded), 2, codecs::flow::needs_input));
-    BOOST_TEST(failed_with(decoder.flush(), codecs::error::invalid_character));
+    BOOST_TEST(test::is_step(decoder.receive(decoded), 2, codecs::flow::needs_input));
+    BOOST_TEST(test::failed_with(decoder.flush(), codecs::error::invalid_character));
     decoded.fill(0x5a);
-    BOOST_TEST(failed_with(decoder.receive(decoded), codecs::error::invalid_character));
-    BOOST_TEST(failed_with(decoder.receive(decoded), codecs::error::invalid_character));
+    BOOST_TEST(test::failed_with(decoder.receive(decoded), codecs::error::invalid_character));
+    BOOST_TEST(test::failed_with(decoder.receive(decoded), codecs::error::invalid_character));
     BOOST_TEST(std::ranges::all_of(decoded, [](std::uint8_t byte) { return byte == 0x5a; }));
-    BOOST_TEST(
-        failed_with(decoder.send(test::characters_of("12")), codecs::error::invalid_character));
-    BOOST_TEST(failed_with(decoder.flush(), codecs::error::invalid_character));
+    BOOST_TEST(test::failed_with(decoder.send(test::characters_of("12")),
+                                 codecs::error::invalid_character));
+    BOOST_TEST(test::failed_with(decoder.flush(), codecs::error::invalid_character));
     decoder.reset();
-    BOOST_TEST(
-        is_step(decoder.send(test::characters_of("C0fFeE")), 6, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(decoder.send(test::characters_of("C0fFeE")), 6,
+                             codecs::flow::output_pending));
     BOOST_TEST(decoder.flush().has_value());
-    BOOST_TEST(is_step(decoder.receive(decoded), 3, codecs::flow::finished));
+    BOOST_TEST(test::is_step(decoder.receive(decoded), 3, codecs::flow::finished));
     BOOST_TEST(decoded[0] == 0xc0 && decoded[1] == 0xff && decoded[2] == 0xee);
 
     decoder.reset();
     BOOST_TEST(decoder.send(test::characters_of("abc")).has_value());
-    BOOST_TEST(is_step(decoder.receive(decoded), 1, codecs::flow::needs_input));
-    BOOST_TEST(failed_with(decoder.flush(), codecs::error::invalid_length));
+    BOOST_TEST(test::is_step(decoder.receive(decoded), 1, codecs::flow::needs_input));
+    BOOST_TEST(test::failed_with(decoder.flush(), codecs::error::invalid_length));
 }
 
 /**
@@ -300,12 +274,12 @@ void empty_input() {
     auto const flushed = encoder.flush();
     BOOST_TEST(flushed.has_value() && flushed.value() == codecs::flow::finished);
     std::array<char, 4> text{};
-    BOOST_TEST(is_step(encoder.receive(text), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_step(encoder.receive(text), 0, codecs::flow::finished));
     auto decoder = codecs::decoder(formats::hex);
     auto const decoder_flushed = decoder.flush();
     BOOST_TEST(decoder_flushed.has_value() && decoder_flushed.value() == codecs::flow::finished);
     std::array<std::uint8_t, 4> decoded{};
-    BOOST_TEST(is_step(decoder.receive(decoded), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_step(decoder.receive(decoded), 0, codecs::flow::finished));
     auto const encoded_nothing =
         encoder.transform(std::span<std::uint8_t const>{}, std::span<char>{});
     BOOST_TEST(encoded_nothing.has_value() && encoded_nothing.value() == 0);
@@ -324,7 +298,7 @@ void a_moved_from_stream_converts_from_the_start(Encoder encoder, Decoder decode
     std::string const text = codecs::encode(formats::hex, bytes).value();
     BOOST_TEST(encoder.send(bytes).has_value());
     std::array<char, 1> one_character{};
-    BOOST_TEST(is_step(encoder.receive(one_character), 1, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(encoder.receive(one_character), 1, codecs::flow::output_pending));
     Encoder moved_encoder{std::move(encoder)};
     std::vector<std::span<std::uint8_t const>> const no_chunk;
     auto const rest = test::stream_whole(moved_encoder, no_chunk, 5);
@@ -337,7 +311,7 @@ void a_moved_from_stream_converts_from_the_start(Encoder encoder, Decoder decode
 
     BOOST_TEST(decoder.send(test::characters_of(text).first(3)).has_value());
     std::array<std::uint8_t, 1> one_byte{};
-    BOOST_TEST(is_step(decoder.receive(one_byte), 1, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(decoder.receive(one_byte), 1, codecs::flow::needs_input));
     Decoder moved_decoder{std::move(decoder)};
     std::vector<std::span<char const>> const tail{test::characters_of(text).subspan(3)};
     auto const decoded_rest = test::stream_whole(moved_decoder, tail, 4);
@@ -414,7 +388,7 @@ void a_secret_streams_carries_are_wiped() {
     std::optional<secret_stream_encoder> encoder;
     encoder.emplace(formats::hex);
     BOOST_TEST(encoder->send(bytes).has_value());
-    BOOST_TEST(is_step(encoder->receive(one_character), 1, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(encoder->receive(one_character), 1, codecs::flow::output_pending));
     test::clear_wipes();
     secret_stream_encoder moved_encoder{std::move(*encoder)};
     BOOST_TEST_EQ(test::wipes_in(*encoder, 1), 1U);
@@ -427,7 +401,7 @@ void a_secret_streams_carries_are_wiped() {
     decoder.emplace(formats::hex);
     BOOST_TEST(decoder->send(test::characters_of("abc")).has_value());
     std::array<std::uint8_t, 1> one_byte{};
-    BOOST_TEST(is_step(decoder->receive(one_byte), 1, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(decoder->receive(one_byte), 1, codecs::flow::needs_input));
     test::clear_wipes();
     secret_stream_decoder moved_decoder{std::move(*decoder)};
     BOOST_TEST_EQ(test::wipes_in(*decoder, 1), 2U);

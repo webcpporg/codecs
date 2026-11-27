@@ -11,12 +11,13 @@
 // "MZXW6==="  with the padding omitted (invalid_padding), "MZXW6YQ" with the padding written
 // (invalid_length), "MY======" (the byte "f") and "MZ======" (a non-zero trailing bit); every byte
 // value as a character at every place of a group against a plain reference, `char` signed (Review
-// Focus 1), and 20000 texts near the valid ones; a text decoded into its own storage (Review Focus
-// 4); empty input in every form (Review Focus 3); the bounds saturating at SIZE_MAX with an input
-// of 5 * (SIZE_MAX / 8) + 1 bytes refused (Review Focus 2); the spec's "The exact size and the
-// bound" on base32 (the others, with the token, over and stream forms, are in tokens_test,
-// over_test, format_transformer_test and base32_stream_test). The one implementation of the pair is
-// run through both formats and both paddings: base32 and base32hex differ in their alphabet alone.
+// Focus 1), and 5000 texts near the valid ones (each in four
+// configurations); a text decoded into its own storage (Review Focus 4); empty input in every form
+// (Review Focus 3); the bounds saturating at SIZE_MAX with an input of 5 * (SIZE_MAX / 8) + 1 bytes
+// refused (Review Focus 2); the spec's "The exact size and the bound" on base32 (the others, with
+// the token, over and stream forms, are in tokens_test, over_test, format_transformer_test and
+// base32_stream_test). The one implementation of the pair is run through both formats and both
+// paddings: base32 and base32hex differ in their alphabet alone.
 
 #include "support/counting.hpp"
 
