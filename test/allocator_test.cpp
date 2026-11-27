@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory_resource>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -207,40 +208,35 @@ void base64_typed_decode_into_an_arena() {
     auto const input = bytes_32();
     std::string const text_value =
         codecs::encode(formats::base64, input, tokens::return_string).value();
-    std::pmr::polymorphic_allocator<std::uint8_t> const allocator{&arena};
-    expect_no_global_allocation("base64's typed decode into a pmr vector", [&] {
-        auto const decoded =
-            codecs::decode<std::pmr::vector<std::uint8_t>>(formats::base64, text_value, allocator);
-        static_assert(std::is_same_v<decltype(decoded),
-                                     codecs::result<std::pmr::vector<std::uint8_t>> const>);
-        BOOST_TEST(decoded.has_value());
-        BOOST_TEST(decoded.has_value() && std::ranges::equal(decoded.value(), input));
-        BOOST_TEST(decoded.has_value());
-        if (decoded.has_value()) {
-            auto const& decoded_vector = decoded.value();
-            BOOST_TEST(decoded_vector.get_allocator().resource() == &arena);
-            BOOST_TEST(arena.owns(decoded_vector.data()));
-        }
-    });
-    BOOST_TEST_EQ(arena.allocation_count(), 1U);
     std::string const url_text =
         codecs::encode(formats::base64url, input, tokens::return_string).value();
+    std::pmr::polymorphic_allocator<std::uint8_t> const allocator{&arena};
+    std::pmr::polymorphic_allocator<char> const char_allocator{&arena};
+    std::optional<codecs::result<std::pmr::vector<std::uint8_t>>> decoded;
+    std::optional<codecs::result<std::pmr::vector<std::uint8_t>>> url_decoded;
+    std::optional<codecs::result<std::pmr::string>> encoded;
+    expect_no_global_allocation("base64's typed decode into a pmr vector", [&] {
+        decoded.emplace(
+            codecs::decode<std::pmr::vector<std::uint8_t>>(formats::base64, text_value, allocator));
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
     expect_no_global_allocation("base64url's typed decode into a pmr vector", [&] {
-        auto const decoded =
-            codecs::decode<std::pmr::vector<std::uint8_t>>(formats::base64url, url_text, allocator);
-        BOOST_TEST(decoded.has_value() && std::ranges::equal(decoded.value(), input));
-        BOOST_TEST(decoded.has_value() && arena.owns(decoded.value().data()));
+        url_decoded.emplace(codecs::decode<std::pmr::vector<std::uint8_t>>(formats::base64url,
+                                                                           url_text, allocator));
     });
     BOOST_TEST_EQ(arena.allocation_count(), 2U);
-    // The text, with its encode into the arena's strings.
-    std::pmr::polymorphic_allocator<char> const char_allocator{&arena};
     expect_no_global_allocation("base64's return_string over an arena", [&] {
-        auto const encoded =
-            codecs::encode(formats::base64, input, tokens::return_string(char_allocator));
-        BOOST_TEST(encoded.has_value() && std::string_view{encoded.value()} == text_value);
-        BOOST_TEST(encoded.has_value() && arena.owns(encoded.value().data()));
+        encoded.emplace(
+            codecs::encode(formats::base64, input, tokens::return_string(char_allocator)));
     });
     BOOST_TEST_EQ(arena.allocation_count(), 3U);
+    BOOST_TEST(decoded->has_value() && std::ranges::equal(decoded->value(), input));
+    BOOST_TEST(decoded->has_value() && arena.owns(decoded->value().data()));
+    BOOST_TEST(decoded->has_value() && decoded->value().get_allocator().resource() == &arena);
+    BOOST_TEST(url_decoded->has_value() && std::ranges::equal(url_decoded->value(), input));
+    BOOST_TEST(url_decoded->has_value() && arena.owns(url_decoded->value().data()));
+    BOOST_TEST(encoded->has_value() && std::string_view{encoded->value()} == text_value);
+    BOOST_TEST(encoded->has_value() && arena.owns(encoded->value().data()));
     // An error reaches the caller and the arena is given nothing.
     auto const refused = codecs::decode<std::pmr::vector<std::uint8_t>>(
         formats::base64, std::string_view{"Zh=="}, allocator);
