@@ -814,6 +814,14 @@ int bech32_invalid_paths() {
         failures += check(!public_success<Checker>(into_buffer.has_value()) &&
                               into_buffer.error() == error::invalid_padding,
                           name, ", padding");
+        auto padded_decoder = codecs::decoder(format, codecs::secret_operation);
+        std::array<std::uint8_t, 51> padded_streamed{};
+        auto const padded_stream =
+            stream_through(padded_decoder, std::span<char const>{padded_text},
+                           std::span<std::uint8_t>{padded_streamed});
+        failures += check(!public_success<Checker>(padded_stream.has_value()) &&
+                              padded_stream.error() == error::invalid_padding,
+                          name, ", padding, stream");
     } else {
         std::array<std::uint8_t, 32> input = configuration::elements();
         input[20] = 40;

@@ -107,6 +107,25 @@ template <class Data>
     return variant == formats::bech32_variant::bech32m ? bech32_word{0x2bc830a3U} : bech32_word{1};
 }
 
+/**
+ What a text is checked against, for one variant and data mode: the one definition both the
+ codec's decode and the stream decoder's verdict use.
+
+ @param part The format's human-readable part; empty, any part is accepted.
+ @param variant The variant.
+ @param words Whether the data are words.
+ @return The expectation.
+*/
+[[nodiscard]] constexpr bech32_expectation bech32_expect(std::string_view part,
+                                                         formats::bech32_variant variant,
+                                                         bool words) noexcept {
+    return bech32_expectation{
+        .part = part,
+        .final_constant = bech32_final_constant(variant),
+        .words = words,
+    };
+}
+
 }  // namespace webcpp::codecs::detail
 
 namespace webcpp::codecs::formats {
@@ -412,8 +431,9 @@ struct codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
         if (text_characters.size() > MaximumLength) {
             return error::input_too_long;
         }
-        result<detail::bech32_layout> const layout =
-            detail::bech32_check(text_characters, expectation(format_value));
+        result<detail::bech32_layout> const layout = detail::bech32_check(
+            text_characters,
+            detail::bech32_expect(format_value.human_readable_part(), Variant, words));
         if (!layout) {
             return layout.error();
         }
@@ -475,8 +495,9 @@ struct codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
         if (text_characters.size() > MaximumLength) {
             return error::input_too_long;
         }
-        result<detail::bech32_layout> const layout =
-            detail::bech32_check(text_characters, expectation(format_value));
+        result<detail::bech32_layout> const layout = detail::bech32_check(
+            text_characters,
+            detail::bech32_expect(format_value.human_readable_part(), Variant, words));
         if (!layout) {
             return layout.error();
         }
@@ -487,21 +508,6 @@ struct codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
         }
         detail::bech32_write_data(text_characters, found, words, output_bytes.first(found.count));
         return found.count;
-    }
-
-    /**
-     What a text is checked against in `format_value`.
-
-     @param format_value The format.
-     @return Its part, its variant's constant and its data mode.
-    */
-    [[nodiscard]] static constexpr detail::bech32_expectation expectation(
-        format_type const& format_value) noexcept {
-        return detail::bech32_expectation{
-            .part = format_value.human_readable_part(),
-            .final_constant = detail::bech32_final_constant(Variant),
-            .words = words,
-        };
     }
 };
 
@@ -537,8 +543,9 @@ struct value_codec<formats::basic_bech32<Variant, MaximumLength, Data>,
         if (text_characters.size() > MaximumLength) {
             return make_error_code(error::input_too_long);
         }
-        result<detail::bech32_layout> const layout =
-            detail::bech32_check(text_characters, format_codec::expectation(format_value));
+        result<detail::bech32_layout> const layout = detail::bech32_check(
+            text_characters, detail::bech32_expect(format_value.human_readable_part(), Variant,
+                                                   format_codec::words));
         if (!layout) {
             return layout.error();
         }
@@ -1187,11 +1194,8 @@ struct stream_codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
                 return false;
             }
             std::string_view const text{hold_.data(), received_};
-            detail::bech32_expectation const expected{
-                .part = part_.view(),
-                .final_constant = final_constant,
-                .words = words,
-            };
+            detail::bech32_expectation const expected =
+                detail::bech32_expect(part_.view(), Variant, words);
             result<detail::bech32_layout> const layout = detail::bech32_check(text, expected);
             if (!layout) {
                 error_ = layout.error();

@@ -260,6 +260,7 @@ void invalid_texts_give_the_one_shot_error_after_flush() {
     }
     for (test::invalid_string const& entry : test::bip350_invalid_strings) {
         expect_the_one_shot_verdict(formats::bech32m, entry.text);
+        expect_the_one_shot_verdict(formats::bech32m.words(), entry.text);
     }
     std::string_view const base = "a12uel5l";
     for (std::size_t place = 0; place <= base.size(); ++place) {

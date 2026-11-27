@@ -403,21 +403,6 @@ void a_file_with_no_heap() {
     BOOST_TEST(decoded == file);
 }
 
-/** The wipes of one byte inside `object`, as @ref wipes_inside counts them. */
-template <class T>
-std::size_t byte_wipes_in(T const& object) {
-    return test::wipes_inside(&object, sizeof(T), 1);
-}
-
-/** The wipes of one byte inside `held` at its destruction, which it is reset to. */
-template <class T>
-std::size_t byte_wipes_at_destruction(std::optional<T>& held) {
-    void const* const object = &*held;
-    test::clear_wipes();
-    held.reset();
-    return test::wipes_inside(object, sizeof(T), 1);
-}
-
 /**
  A secret stream wipes its carries (D21): the encoder's waiting character, a byte, and the decoder's
  held digit and error mask, a byte each, in the source after a move, at reset and at destruction;
@@ -432,11 +417,11 @@ void a_secret_streams_carries_are_wiped() {
     BOOST_TEST(is_step(encoder->receive(one_character), 1, codecs::flow::output_pending));
     test::clear_wipes();
     secret_stream_encoder moved_encoder{std::move(*encoder)};
-    BOOST_TEST_EQ(byte_wipes_in(*encoder), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*encoder, 1), 1U);
     test::clear_wipes();
     moved_encoder.reset();
-    BOOST_TEST_EQ(byte_wipes_in(moved_encoder), 1U);
-    BOOST_TEST_EQ(byte_wipes_at_destruction(encoder), 1U);
+    BOOST_TEST_EQ(test::wipes_in(moved_encoder, 1), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(encoder, 1), 1U);
 
     std::optional<secret_stream_decoder> decoder;
     decoder.emplace(formats::hex);
@@ -445,11 +430,11 @@ void a_secret_streams_carries_are_wiped() {
     BOOST_TEST(is_step(decoder->receive(one_byte), 1, codecs::flow::needs_input));
     test::clear_wipes();
     secret_stream_decoder moved_decoder{std::move(*decoder)};
-    BOOST_TEST_EQ(byte_wipes_in(*decoder), 2U);
+    BOOST_TEST_EQ(test::wipes_in(*decoder, 1), 2U);
     test::clear_wipes();
     moved_decoder.reset();
-    BOOST_TEST_EQ(byte_wipes_in(moved_decoder), 2U);
-    BOOST_TEST_EQ(byte_wipes_at_destruction(decoder), 2U);
+    BOOST_TEST_EQ(test::wipes_in(moved_decoder, 1), 2U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(decoder, 1), 2U);
 
     // A public stream wipes nothing.
     test::clear_wipes();

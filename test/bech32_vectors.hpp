@@ -203,6 +203,22 @@ inline constexpr std::array bip173_invalid_strings{
         .bytes_error = codecs::error::invalid_padding,
         .words_error = codecs::error::invalid_prefix,
     },
+    // BIP-173's invalid segwit addresses that are faults of the bech32 text itself; the others
+    // (an unknown witness version, a program of another length, more than 4 padding bits in the
+    // program, empty data) are valid bech32 texts, whose fault is segwit's. Over bytes the data of
+    // the first also leave more than 4 padding bits: invalid_padding, the lowest value (B23).
+    invalid_string{
+        .text = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5",
+        .reason = "Invalid checksum",
+        .bytes_error = codecs::error::invalid_padding,
+        .words_error = codecs::error::checksum_mismatch,
+    },
+    invalid_string{
+        .text = "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sL5k7",
+        .reason = "Mixed case",
+        .bytes_error = codecs::error::mixed_case,
+        .words_error = codecs::error::mixed_case,
+    },
 };
 
 /** BIP-350's invalid strings, of bech32m. */
