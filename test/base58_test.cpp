@@ -65,6 +65,7 @@ public:
 }  // namespace
 
 namespace webcpp::codecs::test {
+namespace {
 
 /** An alphabet of the test's own: Bitcoin's characters reversed. */
 struct reversed_alphabet {
@@ -72,6 +73,8 @@ struct reversed_alphabet {
     static constexpr std::string_view characters =
         "zyxwvutsrqponmkjihgfedcbaZYXWVUTSRQPNMLKJHGFEDCBA987654321";
 };
+
+}  // namespace
 
 }  // namespace webcpp::codecs::test
 
