@@ -4,19 +4,24 @@
 // accompanying file LICENSE_1_0.txt or copy at
 // https://www.boost.org/LICENSE_1_0.txt)
 
-// The planted leak under dudect: a hex validation of 4096 characters that returns at the first
-// character that is no hex digit, where hex's decode accumulates its verdict over the whole text;
-// class 0 is invalid at its first character, class 1 valid, so that class 1 reads every character.
-// The program passes only when dudect finds the leak, judged everywhere, on hosted runners too: it
-// shows that the measurement, on the machine it ran on, finds a leak the lane's cases must not
-// have. It is an early exit, as secure's and crypto's dudect_planted are, and not the table-indexed
-// encode that memcheck and MemorySanitizer must report (paths.hpp's planted_hex): whether a load
-// from a 16-byte table in one cache line takes a time that depends on its index is the processor's
-// own (measured on an Apple M5 Max natively, 2026-11-26: |t| 372 over 4096 bytes, zeros against
-// random), and this program must find its leak on every machine the lane runs on, the CI's x86-64
-// runners among them. secure's dudect_planted_test.cpp at 951401a is the model (pre-flight F27).
+// The planted leak under dudect: a hex validation of the 64 characters of a real dudect_formats
+// case (hex's decode) that returns at the first character that is no hex digit, where hex's decode
+// accumulates its verdict over the whole text; class 0 is invalid at its first character, class 1
+// valid, so that class 1 reads every character. Like crypto's dudect_sodium_test.cpp's planted
+// leak, it runs inside a secure::timing_guard, as a public operation's code would, so that DIT is
+// set over it where the CPU has it: the program then also shows that DIT does not hide a leak of
+// that size. The program passes only when dudect finds the leak, judged everywhere, on hosted
+// runners too: it shows that the measurement, on the machine it ran on, finds a leak the lane's
+// cases must not have. It is an early exit, as secure's and crypto's dudect_planted are, and not
+// the table-indexed encode that memcheck and MemorySanitizer must report (paths.hpp's
+// planted_hex): whether a load from a 16-byte table in one cache line takes a time that depends on
+// its index is the processor's own, and this program must find its leak on every machine the lane
+// runs on, the CI's x86-64 runners among them. secure's dudect_planted_test.cpp at 951401a is the
+// model (pre-flight F27).
 
 #include "dudect.hpp"
+
+#include <webcpp/secure/timing_guard.hpp>
 
 #include <array>
 #include <cstddef>
@@ -28,6 +33,10 @@ namespace {
 namespace test = webcpp::codecs::test;
 
 constexpr std::size_t count = 200'000;
+/** The characters of the text: those of a real dudect_formats case, hex's decode of 64. */
+constexpr std::size_t text_size = 64;
+/** The scans of the text a measured call makes, so that the leak is some tens of nanoseconds. */
+constexpr int scans = 4;
 
 /**
  * The planted leak: whether every character is a hex digit, returning at the first that is not.
@@ -59,11 +68,11 @@ int main(int argc, char** argv) {
         return 1;
     }
     test::report_machine();
-    std::array<char, 4096> valid{};
+    std::array<char, text_size> valid{};
     valid.fill('0');
-    std::array<char, 4096> invalid = valid;
+    std::array<char, text_size> invalid = valid;
     invalid[0] = 'g';
-    std::array<char, 4096> text{};
+    std::array<char, text_size> text{};
     bool volatile sink = false;  // keeps the validation from being optimised away
     // Class 0 validates a text invalid at its first character; class 1 the valid text.
     auto const planted = test::measure(
@@ -79,7 +88,16 @@ int main(int argc, char** argv) {
                                                 (unsigned{valid_byte} & drop));
             }
         },
-        [&] { sink = planted_hex_validation(text); });
+        [&] {
+            // Inside secure's guard, as a public operation's code would be, so that DIT is set
+            // over the scans where the CPU has it.
+            webcpp::secure::timing_guard const timing;
+            bool verdict = true;
+            for (int scan = 0; scan < scans; ++scan) {
+                verdict = planted_hex_validation(text) && verdict;
+            }
+            sink = verdict;
+        });
     static_cast<void>(sink);
     test::report_case("planted_hex_validation", planted, true,
                       {{"valid", valid.data()}, {"text", text.data()}});
