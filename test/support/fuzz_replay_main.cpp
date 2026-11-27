@@ -50,7 +50,10 @@ constexpr int drawn_inputs = 4096;
 
 using webcpp::codecs::test::fuzz_detail::xorshift;
 
-/** Every file of the corpus, in the order of their names; none when the directory is unread. */
+/**
+ Every file of the corpus, in the order of their names; the test fails when the directory is
+ unread or holds no file, since a drawn input is an edit of a corpus file's text.
+*/
 std::vector<std::vector<std::uint8_t>> corpus_inputs() {
     std::vector<std::filesystem::path> paths;
     std::error_code error;
@@ -61,6 +64,7 @@ std::vector<std::vector<std::uint8_t>> corpus_inputs() {
         }
     }
     if (error) {
+        BOOST_ERROR("the corpus directory is unread");
         std::printf("%s: %s\n", WEBCPP_TEST_CODECS_FUZZ_CORPUS, error.message().c_str());
         return {};
     }
@@ -76,6 +80,9 @@ std::vector<std::vector<std::uint8_t>> corpus_inputs() {
                                         std::istreambuf_iterator<char>{}};
         BOOST_TEST(!file.bad());
         inputs.push_back(std::move(input));
+    }
+    if (!BOOST_TEST(!inputs.empty())) {
+        std::printf("no corpus file in %s\n", WEBCPP_TEST_CODECS_FUZZ_CORPUS);
     }
     return inputs;
 }
@@ -138,8 +145,8 @@ void replay(std::vector<std::uint8_t> const& input) {
 
 int main() {
     std::vector<std::vector<std::uint8_t>> const corpus = corpus_inputs();
-    if (!BOOST_TEST(!corpus.empty())) {
-        std::printf("no corpus in %s\n", WEBCPP_TEST_CODECS_FUZZ_CORPUS);
+    if (corpus.empty()) {
+        // corpus_inputs has failed the test; a drawn input needs a corpus file to edit.
         return boost::report_errors();
     }
     for (std::vector<std::uint8_t> const& input : corpus) {

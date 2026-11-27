@@ -55,8 +55,15 @@ constexpr std::size_t longest_input = 16384;
 */
 constexpr std::size_t arena_size = 32 * longest_input;
 
-/** The alignment and the least size of each block: AddressSanitizer poisons in 8-byte steps. */
+/**
+ The alignment of each block and the step its extent is rounded to: `alignof(std::max_align_t)`, 16
+ bytes where that is, a multiple of AddressSanitizer's shadow granule of 8 bytes, so that the extent
+ of a block (its bytes rounded up to this step) is a whole number of shadow granules and poisoning
+ it leaves no tail byte accessible.
+*/
 constexpr std::size_t granule = alignof(std::max_align_t);
+static_assert(granule % 8 == 0,
+              "an extent is a whole number of AddressSanitizer's 8-byte granules");
 
 /** The most blocks an input makes: 17 are made (measured). */
 constexpr std::size_t most_blocks = 64;
@@ -135,6 +142,17 @@ private:
         bool live;
     };
 
+    /**
+     The extent of a block of `bytes`: they rounded up to a granule, at least one, as the next
+     free offset leaves it.
+
+     @param bytes The bytes asked for.
+     @return The bytes the block's place takes.
+    */
+    [[nodiscard]] static std::size_t extent_of(std::size_t bytes) noexcept {
+        return (std::max(bytes, std::size_t{1}) + granule - 1) / granule * granule;
+    }
+
     void* do_allocate(std::size_t bytes, std::size_t alignment) override {
         expect(alignment != 0 && (alignment & (alignment - 1)) == 0,
                "an allocation's alignment is no power of two");
@@ -148,7 +166,7 @@ private:
         ++block_count_;
         ++live_blocks_;
         // A block of no bytes takes a granule too, so that no two blocks share an address.
-        used_ = offset + std::max(bytes, std::size_t{1});
+        used_ = offset + extent_of(bytes);
         std::byte* const given = arena_.data() + offset;
         unpoison(given, bytes);
         return given;
@@ -164,7 +182,9 @@ private:
                "a release names another size or alignment than its allocation");
         found->live = false;
         --live_blocks_;
-        poison(released, bytes);
+        // The whole extent, so that a use after the release in the tail bytes of the block, which
+        // its size does not cover, is as caught as one in its first.
+        poison(released, extent_of(bytes));
     }
 
     [[nodiscard]] bool do_is_equal(std::pmr::memory_resource const& other) const noexcept override {
