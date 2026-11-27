@@ -28,6 +28,7 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <span>
 #include <type_traits>
@@ -67,13 +68,25 @@ template <class T, std::size_t N>
 concept item_fits_in_place = has_constant_max_output_size<T> && (T::max_output_size(1) <= N);
 
 /**
+ Whether `T`'s bound for `N` input elements is not the saturated `SIZE_MAX` of an `N` past the
+ transformer's bound; true too where `T` does not state the bound as a constant expression, which
+ buffered's other check refuses.
+*/
+template <class T, std::size_t N>
+concept output_bound_within_capacity =
+    !has_constant_max_output_size<T, N> ||
+    (T::max_output_size(N) != std::numeric_limits<std::size_t>::max());
+
+/**
  The output elements `buffered<T, capacity_t<N>>` holds in place: `T::max_output_size(N)`, or none
- when `T` does not state it as a constant expression, which the class refuses.
+ when `T` does not state it as a constant expression or states it saturated (`SIZE_MAX`, an `N`
+ past the transformer's bound), which the class refuses.
 */
 template <class T, std::size_t N>
 constexpr std::size_t in_place_output_size() noexcept {
     if constexpr (has_constant_max_output_size<T, N>) {
-        return T::max_output_size(N);
+        constexpr std::size_t bound = T::max_output_size(N);
+        return bound == std::numeric_limits<std::size_t>::max() ? 0 : bound;
     } else {
         return 0;
     }
@@ -416,6 +429,9 @@ struct buffered_storage<T, capacity_t<N>> {
     static_assert(detail::has_constant_max_output_size<T, N>,
                   "webcpp::codecs: buffered(transformer, capacity<N>) needs T::max_output_size(N) "
                   "as a constant expression; declare it, or pass an allocator");
+    static_assert(detail::output_bound_within_capacity<T, N>,
+                  "webcpp::codecs: buffered(transformer, capacity<N>): the capacity is past the "
+                  "transformer's bound; choose a capacity within it or a larger instance");
 };
 
 }  // namespace detail
