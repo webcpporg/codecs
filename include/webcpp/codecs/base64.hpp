@@ -41,8 +41,9 @@ namespace webcpp::codecs::detail {
  @tparam Url Whether the format is base64url, whose padding is omitted by default.
 */
 template <class Format, bool Url>
-// NOLINTNEXTLINE(bugprone-crtp-constructor-accessibility): a format is an aggregate a program
-// value-initialises, `formats::base64_t{}`, so that the base's constructor must be public.
+// A format is an aggregate a program value-initialises, `formats::base64_t{}`, so that the base's
+// constructor must be public.
+// NOLINTNEXTLINE(bugprone-crtp-constructor-accessibility): the formats are public aggregates
 struct base64_options {
     /** Whether the padding `=` is written; decode requires it exactly then. */
     formats::padding padding_option = Url ? formats::padding::omitted : formats::padding::written;
