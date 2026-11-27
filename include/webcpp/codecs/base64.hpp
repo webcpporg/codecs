@@ -510,17 +510,18 @@ struct base64_stream_codec {
      are bytes. Bytes the span has no room for wait for the next `receive`, and every character
      that delivers nothing is read whether the span has room or not: a caller that gives a span of
      exactly the room the bytes need reaches `flow::needs_input` with the padding read, and
-     `flow::finished` after `flush` and the receive of the held bytes. Every character's verdict
-     is accumulated in the masks, and reported after `flush` by the call that reads the end of the
-     input, which runs it over everything still borrowed before it writes, as the one-shot form
-     reports it (B44): @ref error::invalid_character, else @ref error::invalid_length, else
-     @ref error::invalid_padding. The bytes delivered before `flush` may come from characters that
-     later fail that verdict (the error is reported after `flush` so that the time does not depend
-     on where the text is invalid): a caller discards what was delivered when the stream reports an
-     error. For "Zm9v*A==" received into a span of 3, the bytes of the first group are delivered
-     and the call after `flush` that reads the end reports @ref error::invalid_character. With
-     `Options.secret` it is move-only and wipes the bits, the masks and the held and waiting bytes
-     by `secure::erase_secret` on `reset`, on destruction and in the moved-from decoder.
+     `flow::finished` after `flush` and the receive of the held bytes, or at `flush` when none are
+     held. Every character's verdict is accumulated in the masks, and reported after `flush` by
+     the call that reads the end of the input, which runs it over everything still borrowed before
+     it writes, as the one-shot form reports it (B44): @ref error::invalid_character, else
+     @ref error::invalid_length, else @ref error::invalid_padding. The bytes delivered before
+     `flush` may come from characters that later fail that verdict (the error is reported after
+     `flush` so that the time does not depend on where the text is invalid): a caller discards
+     what was delivered when the stream reports an error. For "Zm9v*A==" received into a span of
+     3, the bytes of the first group are delivered and the call after `flush` that reads the end
+     reports @ref error::invalid_character. With `Options.secret` it is move-only and wipes the
+     bits, the masks and the held and waiting bytes by `secure::erase_secret` on `reset`, on
+     destruction and in the moved-from decoder.
 
      @tparam Options The stream's options.
     */

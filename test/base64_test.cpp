@@ -54,6 +54,9 @@ using base64url_codec = codecs::codec<formats::base64url_t>;
 
 constexpr std::size_t size_maximum = std::numeric_limits<std::size_t>::max();
 
+/** The result of a buffer decode: the count of bytes written. */
+using result_count = codecs::result<std::size_t>;
+
 // The formats: values whose call configures the padding (D2); base64 writes it, base64url omits it.
 static_assert(codecs::format<formats::base64_t> && codecs::format<formats::base64url_t>);
 static_assert(!std::is_same_v<formats::base64_t, formats::base64url_t>);
@@ -293,6 +296,24 @@ void expect_decodes(Format const& format, rfc_vector const& vector, std::string 
                                   test::bytes_of(vector.input)));
     auto const size = codecs::codec<Format>::decoded_size(format, text);
     BOOST_TEST(size.has_value() && size.value() == vector.input.size());
+    // A buffer larger than the result, filled with a sentinel, given to the core and to the
+    // codec's own decode: the bytes past the count are unchanged, also where the text's `=` read
+    // as bytes that are no bytes of the result.
+    auto const expect_tail_unchanged = [&](auto&& decode_into) {
+        std::array<std::uint8_t, 12> sentinel_buffer{};
+        sentinel_buffer.fill(0xa5);
+        result_count const written = decode_into(std::span<std::uint8_t>{sentinel_buffer});
+        BOOST_TEST(written.has_value() && written.value() == vector.input.size());
+        BOOST_TEST(std::ranges::equal(std::span{sentinel_buffer}.first(vector.input.size()),
+                                      test::bytes_of(vector.input)));
+        BOOST_TEST(std::ranges::all_of(std::span{sentinel_buffer}.subspan(vector.input.size()),
+                                       [](std::uint8_t byte) { return byte == 0xa5; }));
+    };
+    expect_tail_unchanged(
+        [&](std::span<std::uint8_t> output) { return codecs::decode(format, text, output); });
+    expect_tail_unchanged([&](std::span<std::uint8_t> output) {
+        return codecs::codec<Format>::decode(format, text, output);
+    });
 }
 
 /**
