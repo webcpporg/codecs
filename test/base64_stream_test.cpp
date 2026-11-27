@@ -7,15 +7,16 @@
 // base64 and base64url as streams (D20): encoder(base64) and decoder(base64) are its one-shot
 // transformers always and its stream transformers through stream_codec, whose encoder holds the up
 // to two bytes of a group and the characters its output had no room for, and whose decoder the bits
-// of a group, the padding seen and the fault masks (D20's table). RFC 4648's vectors, bytes of 0 to
-// 1000, and 1000 random inputs, in both alphabets and both paddings, equal the one-shot forms for
-// every chunking (support/chunkings.hpp) and output spans of one and 1024, and every invalid text
-// gives the one-shot form's error after flush, every byte value as a character at each place of a
-// group among them (Review Focus 1); the spec's "Send while output is pending", "After the end
-// and after an error", "The call that fails writes nothing" (B44) and "A file in base64 with no
-// heap"; empty input (Review Focus 3); a moved-from stream converts from the start (Review Focus
-// 5); a secret stream wipes its pending state, as secure's wipe seam records it. base64 has no
-// configuration to be at fault, so no stream call reports one.
+// of a group, the padding seen and the fault masks (D20's table), and with the padding written the
+// third and fourth bytes of a group until the next character or the flush. RFC 4648's vectors,
+// bytes of 0 to 1000, and 1000 random inputs, in both alphabets and both paddings, equal the
+// one-shot forms for every chunking (support/chunkings.hpp) and output spans of one and 1024, and
+// every invalid text gives the one-shot form's error after flush, every byte value as a character
+// at each place of a group among them (Review Focus 1); the spec's "Send while output is pending",
+// "After the end and after an error", "The call that fails writes nothing" (B44) and "A file in
+// base64 with no heap"; empty input (Review Focus 3); a moved-from stream converts from the start
+// (Review Focus 5); a secret stream wipes its pending state, as secure's wipe seam records it.
+// base64 has no configuration to be at fault, so no stream call reports one.
 
 #include "support/wipe_recorder.hpp"
 

@@ -257,7 +257,8 @@ struct base64_codec {
 /**
  The stream codec of base64 and of base64url (D20): an encoder that holds the up to two bytes of
  a group and the characters its output had no room for, and a decoder that holds the bits of a
- group, the padding seen and the fault masks, each in constant time.
+ group, the padding seen and the fault masks, and with the padding written the third and fourth
+ bytes of a group until it is known not to be the last, each in constant time.
 
  @tparam Url Whether the alphabet is the URL one.
  @tparam Format The format's type.
