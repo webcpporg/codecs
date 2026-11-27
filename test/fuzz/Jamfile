@@ -7,8 +7,9 @@
 # Fuzzing (D15): the own lane fuzz, one target per decoder and one for over,
 # each <name>_fuzz.cpp a libFuzzer target whose checks are target.hpp's: no
 # crash, no heap in the buffer form, the stream split where the input chooses
-# equal to the one-shot form, and the round trip (pre-flight F8). Each format's
-# task adds its target, its corpus and its line below; hex's and over's first.
+# equal to the one-shot form, and the round trip (pre-flight F8), over the
+# input's text and over the text its bytes encode to. Each format's task adds
+# its target, its corpus and its line below; hex's and over's first.
 project : requirements <library>/webcpp/codecs//codecs ;
 
 import webcpp regex ;
@@ -36,7 +37,10 @@ FUZZ_FLAGS = -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all ;
 FUZZ = <cxxflags>$(FUZZ_FLAGS) <linkflags>$(FUZZ_FLAGS) <variant>release
     <debug-symbols>on <conditional>@clang-on-linux <webcpp-drive-timeout>240 ;
 
-# The corpora, one directory a target, read by the replays at run time from
+# The corpora, one directory a target, one input a file: a split seed of four
+# bytes, which draws the stream's chunks and spans (target.hpp's
+# split_seed_size), the first four bytes of the SHA-256 of the file's name,
+# then the text, as is, with no end of line. Read by the replays at run time from
 # the directory WEBCPP_TEST_CODECS_FUZZ_CORPUS names, with forward slashes
 # and quoted whole as third_party/Jamfile's blake3_vectors is, so that a path
 # with a space or a backslash survives; webcpp.data gives WASI the directory.

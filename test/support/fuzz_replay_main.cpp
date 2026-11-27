@@ -8,11 +8,12 @@
 // every lane, with exceptions on and off, where no fuzzing engine runs: it calls the target's
 // LLVMFuzzerTestOneInput with every file of the target's corpus, in the order of their names, and
 // then with 4096 inputs drawn from a xorshift64 stream of a fixed seed, so that every lane and
-// every run sees the same. One drawn input in four is the stream's own bytes, 0 to 63 of them;
-// the others are a file of the corpus with one to four edits, each the stream's choice: a byte
-// replaced by one of the stream's or by another of the file's, a byte of the file's inserted, a
-// byte removed. So the targets' assertions (fuzz/target.hpp) run everywhere, over texts near the
-// valid ones. The heap is counted by support/counting.hpp, which this translation unit alone
+// every run sees the same. Each drawn input is a split seed of the stream's four bytes and a text
+// (fuzz/target.hpp's split_seed_size): one in four the stream's own bytes, 0 to 63 of them; the
+// others a corpus file's text with one to four edits, each the stream's choice: a byte replaced by
+// one of the stream's or by another of the text's, a byte of the text's inserted, a byte removed.
+// So the targets' assertions (fuzz/target.hpp) run everywhere, over texts near the valid ones and
+// over many splits. The heap is counted by support/counting.hpp, which this translation unit alone
 // includes, through fuzz_allocations (pre-flight F7). WEBCPP_TEST_CODECS_FUZZ_CORPUS names the
 // corpus's directory, which webcpp.data gives a WASI program.
 
@@ -46,48 +47,7 @@ namespace {
 /** The inputs drawn from the stream after the corpus. */
 constexpr int drawn_inputs = 4096;
 
-/** Marsaglia's xorshift64, its shifts 13, 7 and 17: a stream every lane computes alike. */
-class xorshift {
-public:
-    /**
-     Constructs the stream from `seed`, which is not zero.
-
-     @param seed The first state.
-    */
-    explicit xorshift(std::uint64_t seed) noexcept : state_(seed) {}
-
-    /**
-     The next value of the stream.
-
-     @return The value.
-    */
-    std::uint64_t next() noexcept {
-        state_ ^= state_ << 13U;
-        state_ ^= state_ >> 7U;
-        state_ ^= state_ << 17U;
-        return state_;
-    }
-
-    /**
-     A value of the stream below `bound`, by its remainder, through no distribution.
-
-     @param bound The bound, not zero.
-     @return The value.
-    */
-    std::size_t below(std::size_t bound) noexcept {
-        return static_cast<std::size_t>(next() % bound);
-    }
-
-    /**
-     A byte of the stream.
-
-     @return The byte.
-    */
-    std::uint8_t byte() noexcept { return static_cast<std::uint8_t>(next()); }
-
-private:
-    std::uint64_t state_;
-};
+using webcpp::codecs::test::fuzz_detail::xorshift;
 
 /** Every file of the corpus, in the order of their names; none when the directory is unread. */
 std::vector<std::vector<std::uint8_t>> corpus_inputs() {
@@ -107,6 +67,10 @@ std::vector<std::vector<std::uint8_t>> corpus_inputs() {
     std::vector<std::vector<std::uint8_t>> inputs;
     for (std::filesystem::path const& path : paths) {
         std::ifstream file{path, std::ios::binary};
+        if (!BOOST_TEST(file.is_open())) {
+            std::printf("%s: not opened\n", path.string().c_str());
+            continue;
+        }
         std::vector<std::uint8_t> input{std::istreambuf_iterator<char>{file},
                                         std::istreambuf_iterator<char>{}};
         BOOST_TEST(!file.bad());
@@ -135,18 +99,27 @@ void edit(std::vector<std::uint8_t>& input, xorshift& stream) {
     }
 }
 
-/** An input drawn from the stream: its own bytes, or a file of the corpus edited. */
+/**
+ An input drawn from the stream: a split seed of the stream's, and a text of the stream's own
+ bytes or a corpus file's text (the bytes after its seed) edited.
+*/
 std::vector<std::uint8_t> drawn_input(std::vector<std::vector<std::uint8_t>> const& corpus,
                                       xorshift& stream) {
+    std::vector<std::uint8_t> input(webcpp::codecs::test::split_seed_size);
+    std::ranges::generate(input, [&stream] { return stream.byte(); });
     if (stream.below(4) == 0) {
-        std::vector<std::uint8_t> input(stream.below(64));
-        std::ranges::generate(input, [&stream] { return stream.byte(); });
+        std::ranges::generate_n(std::back_inserter(input), stream.below(64),
+                                [&stream] { return stream.byte(); });
         return input;
     }
-    std::vector<std::uint8_t> input = corpus[stream.below(corpus.size())];
+    std::vector<std::uint8_t> const& file = corpus[stream.below(corpus.size())];
+    std::size_t const seed_size = std::min(file.size(), webcpp::codecs::test::split_seed_size);
+    std::vector<std::uint8_t> text{file.begin() + static_cast<std::ptrdiff_t>(seed_size),
+                                   file.end()};
     for (std::size_t edits = stream.below(4) + 1; edits > 0; --edits) {
-        edit(input, stream);
+        edit(text, stream);
     }
+    input.insert(input.end(), text.begin(), text.end());
     return input;
 }
 

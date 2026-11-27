@@ -5,13 +5,18 @@
 // https://www.boost.org/LICENSE_1_0.txt)
 
 // The checks of the own lane fuzz (D15, the spec's "Tests: vectors, fuzzing and lanes"), which
-// every target's LLVMFuzzerTestOneInput calls: check_decoder reads the target's input as a text
-// and decodes it through the format's buffer form, with no heap counted, and through its stream
-// decoder, sent in chunks the input's own bytes choose, and asserts that both give the same bytes
-// or the same error; what decodes is encoded again, with no heap counted, and decodes back to the
-// same bytes, and its text equals the input where the format's decode is canonical (pre-flight
-// F8). A mismatch prints what failed and ends the program by a trap, which libFuzzer reports with
-// the input and the replay with the test's failure.
+// every target's LLVMFuzzerTestOneInput calls. A target's input is a split seed, its first
+// split_seed_size bytes, and a text, the bytes after them; the seed starts a xorshift stream that
+// draws each chunk the stream decoder is sent and each span its output is received into, so that
+// the splits are the fuzzer's to choose, whatever the text holds. check_decoder decodes the text
+// through the format's buffer form, with no heap counted, and through its stream decoder, split as
+// the seed draws, and asserts that both give the same bytes or the same error; what decodes is
+// encoded again, with no heap counted, and decodes back to the same bytes, and its text equals the
+// input where the format's decode is canonical (pre-flight F8). Then the text's bytes, read as
+// bytes, are encoded, and their valid text goes through the same checks, which must decode it to
+// those bytes: every input reaches a valid text, whatever share of the fuzzer's texts decode (a
+// checksummed format's almost never do). A mismatch prints what failed and ends the program by a
+// trap, which libFuzzer reports with the input and the replay with the test's failure.
 //
 // The heap is counted by fuzz_allocations, which this header declares and each program defines
 // once (pre-flight F7): the replay, on every lane, through support/counting.hpp's replaced
@@ -56,6 +61,12 @@ namespace webcpp::codecs::test {
 */
 std::size_t fuzz_allocations() noexcept;
 
+/**
+ The bytes at an input's start that seed its stream splits; the input's text is the bytes after
+ them. An input of fewer bytes is a seed alone, its missing bytes zero, and an empty text.
+*/
+inline constexpr std::size_t split_seed_size = 4;
+
 /** What a text that decodes must give when its bytes are encoded again (pre-flight F8). */
 enum class round_trip : unsigned char {
     /** The text itself: the format writes the one text that decodes to its bytes. */
@@ -76,8 +87,8 @@ namespace fuzz_detail {
 inline constexpr std::uint8_t untouched_byte = 0x5a;
 /** The value a text buffer holds before a call, to see what the call wrote. */
 inline constexpr char untouched_character = '~';
-/** The most characters a chunk of the stream holds; a chunk's size is its byte modulo 16. */
-inline constexpr std::size_t chunk_sizes = 16;
+/** The most characters a chunk of the stream holds. */
+inline constexpr std::size_t longest_chunk = 16;
 /** The most bytes a span the stream is received into holds. */
 inline constexpr std::size_t longest_span = 16;
 /** Calls in a row that move nothing, after which a stream that never ends is reported. */
@@ -110,6 +121,96 @@ inline void expect(bool holds, char const* what) noexcept {
         mismatch(what);
     }
 }
+
+/** Marsaglia's xorshift64, its shifts 13, 7 and 17: a stream every lane computes alike. */
+class xorshift {
+public:
+    /**
+     Constructs the stream from `seed`, which is not zero.
+
+     @param seed The first state.
+    */
+    explicit xorshift(std::uint64_t seed) noexcept : state_(seed) {}
+
+    /**
+     The next value of the stream.
+
+     @return The value.
+    */
+    std::uint64_t next() noexcept {
+        state_ ^= state_ << 13U;
+        state_ ^= state_ >> 7U;
+        state_ ^= state_ << 17U;
+        return state_;
+    }
+
+    /**
+     A value of the stream below `bound`, by its remainder, through no distribution.
+
+     @param bound The bound, not zero.
+     @return The value.
+    */
+    std::size_t below(std::size_t bound) noexcept {
+        return static_cast<std::size_t>(next() % bound);
+    }
+
+    /**
+     A byte of the stream.
+
+     @return The byte.
+    */
+    std::uint8_t byte() noexcept { return static_cast<std::uint8_t>(next()); }
+
+private:
+    std::uint64_t state_;
+};
+
+/**
+ The splits of a stream, drawn from a xorshift stream that an input's split seed starts: each
+ chunk, an empty send or 1 to `longest_chunk` characters, and each span, 1 to `longest_span`
+ bytes, so that every split is reached by some seed, whatever the text.
+*/
+class splits {
+public:
+    /**
+     Starts the draws from `seed`, its bytes read in little-endian order.
+
+     @param seed The input's split seed, `split_seed_size` bytes or fewer.
+    */
+    explicit splits(std::span<std::uint8_t const> seed) noexcept : draws_(start(seed)) {}
+
+    /**
+     The next chunk's size.
+
+     @return 0 for an empty send, else the characters to send, 1 to `longest_chunk`.
+    */
+    std::size_t chunk() noexcept { return draws_.below(longest_chunk + 1); }
+
+    /**
+     The next span's size.
+
+     @return The bytes to receive into, 1 to `longest_span`.
+    */
+    std::size_t span() noexcept { return draws_.below(longest_span) + 1; }
+
+private:
+    /**
+     The xorshift state of `seed`: its value, under 2^32, mixed with a constant whose high bits
+     are set, so that the state is never zero.
+
+     @param seed The split seed.
+     @return The state.
+    */
+    static std::uint64_t start(std::span<std::uint8_t const> seed) noexcept {
+        std::uint64_t value = 0;
+        for (std::size_t index = 0; index < seed.size(); ++index) {
+            value |= std::uint64_t{seed[index]} << (8U * index);
+        }
+        return value ^ 0x9e37'79b9'7f4a'7c15U;
+    }
+
+    xorshift draws_;
+};
 
 /**
  Whether every element of `elements` is `untouched`.
@@ -205,35 +306,38 @@ void expect_error_kept(Decoder& decoder, boost::system::error_code first_error) 
 }
 
 /**
- Streams `text` through `decoder`, from the state `reset` leaves. The byte of the text at each
- chunk's start chooses the chunk, its value modulo 16 characters (an empty send, then one
- character, when that is 0), and the span its output is received into, its value divided by 16
- plus one bytes: the splits are the fuzzer's, as the spec asks. Each chunk is copied into one
- buffer, sent, received until the decoder needs input again, and the buffer is then overwritten,
- so that a decoder that keeps a view of its input past the protocol's bound reads other
- characters (D18). No call fails before flush, since a fault of the data is reported after it;
- the first error after it is returned, and every call returns it until `reset`.
+ Streams `text` through `decoder`, from the state `reset` leaves, split as `draws` chooses: each
+ chunk is an empty send, which must accept nothing, or the next 1 to 16 characters, received in
+ spans of 1 to 16 bytes, both drawn for each chunk, and the span of the output pending after flush
+ drawn last. Each chunk is copied into one buffer, sent, received until the decoder needs input
+ again, and the buffer is then overwritten, so that a decoder that keeps a view of its input past
+ the protocol's bound reads other characters (D18). No call fails before flush, since a fault of
+ the data is reported after it; the first error after it is returned, and every call returns it
+ until `reset`.
 
  @param decoder The stream decoder.
  @param text The text.
+ @param draws The splits.
  @return Every byte received, or the stream's error.
 */
 template <class Decoder>
 [[nodiscard]] result<std::vector<std::uint8_t>> stream_decode(Decoder& decoder,
-                                                              std::string_view text) {
+                                                              std::string_view text,
+                                                              splits& draws) {
     std::vector<std::uint8_t> output;
-    std::array<char, chunk_sizes> chunk_buffer{};
+    std::array<char, longest_chunk> chunk_buffer{};
     std::size_t position = 0;
     while (position < text.size()) {
-        auto const chooser = static_cast<std::uint8_t>(text[position]);
-        std::size_t const span_size = (std::size_t{chooser} / chunk_sizes) + 1;
-        std::size_t chunk_size = std::size_t{chooser} % chunk_sizes;
+        std::size_t const chunk_size = std::min(draws.chunk(), text.size() - position);
+        std::size_t const span_size = draws.span();
         if (chunk_size == 0) {
             auto const empty = decoder.send(std::span<char const>{});
             expect(empty.has_value() && empty->count == 0, "an empty send failed or accepted");
-            chunk_size = 1;
+            auto const state = receive_pending(decoder, span_size, output);
+            expect(state.has_value() && state.value() == flow::needs_input,
+                   "an empty send left the stream other than needing input");
+            continue;
         }
-        chunk_size = std::min(chunk_size, text.size() - position);
         std::ranges::copy(text.substr(position, chunk_size), chunk_buffer.begin());
         std::span<char const> const chunk = std::span{chunk_buffer}.first(chunk_size);
         std::size_t sent = 0;
@@ -257,11 +361,7 @@ template <class Decoder>
         return flushed.error();
     }
     if (flushed.value() == flow::output_pending) {
-        // The text's last byte chooses the span, as each chunk's first byte does.
-        std::size_t const span_size =
-            text.empty() ? 1
-                         : (std::size_t{static_cast<std::uint8_t>(text.back())} / chunk_sizes) + 1;
-        auto const state = receive_pending(decoder, span_size, output);
+        auto const state = receive_pending(decoder, draws.span(), output);
         if (!state) {
             expect_error_kept(decoder, state.error());
             return state.error();
@@ -274,12 +374,13 @@ template <class Decoder>
 }
 
 /**
- Encodes `bytes` in `format` into a buffer of their exact size, with no heap counted, and checks
- that it wrote that size and nothing past it.
+ Encodes `bytes` in `format` into a buffer of their exact size and one character more, with no
+ heap counted, and checks that it wrote that size and nothing past it.
 
  @param format The format.
- @param bytes The bytes a text decoded to.
- @return The text.
+ @param bytes The bytes to encode.
+ @return The text, in a buffer of its exact size, so that a read past it is the sanitizer's to
+ see.
 */
 template <class Format>
 [[nodiscard]] std::vector<char> encode_counted(Format const& format,
@@ -294,8 +395,7 @@ template <class Format>
     expect(written.has_value() && written.value() == size,
            "the decoded bytes do not encode to their exact size");
     expect(encoded[size] == untouched_character, "encode wrote past its size");
-    encoded.resize(size);
-    return encoded;
+    return {encoded.begin(), encoded.begin() + static_cast<std::ptrdiff_t>(size)};
 }
 
 /**
@@ -310,11 +410,13 @@ template <class Format>
 template <class Format>
 [[nodiscard]] result<std::size_t> decode_counted(Format const& format, std::string_view text,
                                                  std::vector<std::uint8_t>& output) {
-    std::size_t const bound = codecs::max_decoded_size(format, text);
-    output.assign(bound + 1, untouched_byte);
     std::size_t const before = fuzz_allocations();
+    std::size_t const bound = codecs::max_decoded_size(format, text);
+    expect(fuzz_allocations() == before, "max_decoded_size allocated");
+    output.assign(bound + 1, untouched_byte);
+    std::size_t const counted_from = fuzz_allocations();
     auto const written = codecs::decode(format, text, std::span{output});
-    expect(fuzz_allocations() == before, "the buffer form of decode allocated");
+    expect(fuzz_allocations() == counted_from, "the buffer form of decode allocated");
     std::size_t const count = written.has_value() ? written.value() : 0;
     expect(count <= bound, "decode wrote past its bound");
     expect(all_untouched<std::uint8_t>(std::span{output}.subspan(count), untouched_byte),
@@ -322,56 +424,92 @@ template <class Format>
     return written;
 }
 
-}  // namespace fuzz_detail
-
 /**
- Decodes `input` as a text in `format`, one-shot through the buffer form, with no heap counted,
- and through `decoder`, a stream split where the input's bytes choose; asserts that both give the
- same bytes, or the same error. A text that decodes is encoded again, with no heap counted: its
- bytes decode back to themselves, and its text is the input as `expected` says. Ends the program
- by a trap on a mismatch.
+ Decodes `text` in `format`, one-shot through the buffer form, with no heap counted, and through
+ `decoder`, a stream split as `draws` chooses; checks that both give the same bytes, or the same
+ error. A text that decodes is encoded again, with no heap counted: its bytes decode back to
+ themselves, and its text is `text` as `expected` says.
 
  @param format The format.
- @param decoder The format's stream decoder, as `codecs::decoder(format)` makes it, in the state
- `reset` leaves.
- @param input The fuzzer's input.
+ @param decoder The format's stream decoder, in the state `reset` leaves.
+ @param text The text.
+ @param draws The splits of the stream.
  @param expected What the bytes of a text that decodes encode to.
+ @return The bytes decoded, or the error.
 */
 template <class Format, class Decoder>
-void check_decoder(Format const& format, Decoder decoder, std::span<std::uint8_t const> input,
-                   round_trip expected) {
-    using fuzz_detail::expect;
-    // A byte is read through a char, which may alias any object; the input's own buffer, which
-    // ends where the input does, so that a read past it is the sanitizer's to see.
-    std::string_view const text{reinterpret_cast<char const*>(input.data()), input.size()};
+[[nodiscard]] result<std::vector<std::uint8_t>> check_text(Format const& format, Decoder& decoder,
+                                                           std::string_view text, splits& draws,
+                                                           round_trip expected) {
     std::vector<std::uint8_t> decoded;
-    auto const written = fuzz_detail::decode_counted(format, text, decoded);
-    auto const streamed = fuzz_detail::stream_decode(decoder, text);
+    auto const written = decode_counted(format, text, decoded);
+    auto streamed = stream_decode(decoder, text, draws);
     if (!written) {
         expect(!streamed && streamed.error() == written.error(),
                "the stream's verdict differs from the one-shot form's error");
-        return;
+        return written.error();
     }
     std::span<std::uint8_t const> const bytes = std::span{decoded}.first(written.value());
     expect(streamed.has_value() && std::ranges::equal(streamed.value(), bytes),
            "the stream's bytes differ from the one-shot form's");
-    std::vector<char> const encoded = fuzz_detail::encode_counted(format, bytes);
+    std::vector<char> const encoded = encode_counted(format, bytes);
     std::string_view const encoded_text{encoded.data(), encoded.size()};
     switch (expected) {
         case round_trip::same_text:
             expect(encoded_text == text, "the decoded bytes encode to another text");
             break;
         case round_trip::same_text_any_case:
-            expect(fuzz_detail::same_any_case(encoded_text, text),
+            expect(same_any_case(encoded_text, text),
                    "the decoded bytes encode to another text, case folded");
             break;
         case round_trip::same_bytes: break;
     }
     std::vector<std::uint8_t> decoded_again;
-    auto const written_again = fuzz_detail::decode_counted(format, encoded_text, decoded_again);
+    auto const written_again = decode_counted(format, encoded_text, decoded_again);
     expect(written_again.has_value() &&
                std::ranges::equal(std::span{decoded_again}.first(written_again.value()), bytes),
            "the encoded text does not decode to the same bytes");
+    return streamed;
+}
+
+}  // namespace fuzz_detail
+
+/**
+ Checks `format`'s decoder on `input`, a split seed and a text (`split_seed_size`), in two passes,
+ each through the buffer form, with no heap counted, and through `decoder`, a stream split as the
+ seed draws, which must give the same bytes or the same error. The first decodes the text, and a
+ text that decodes is encoded again, with no heap counted: its bytes decode back to themselves,
+ and its text is the input's as `expected` says. The second encodes the text's bytes, read as
+ bytes, with no heap counted, and checks their text likewise, which must decode to those bytes and
+ encode back to the same text. Ends the program by a trap on a mismatch.
+
+ @param format The format.
+ @param decoder The format's stream decoder, as `codecs::decoder(format)` makes it, in the state
+ `reset` leaves; reset again between the passes.
+ @param input The fuzzer's input.
+ @param expected What the bytes of a text of the input that decodes encode to.
+*/
+template <class Format, class Decoder>
+void check_decoder(Format const& format, Decoder decoder, std::span<std::uint8_t const> input,
+                   round_trip expected) {
+    using fuzz_detail::expect;
+    std::size_t const seed_size = std::min(input.size(), split_seed_size);
+    std::span<std::uint8_t const> const seed = input.first(seed_size);
+    std::span<std::uint8_t const> const text_bytes = input.subspan(seed_size);
+    // A byte is read through a char, which may alias any object; the input's own buffer, which
+    // ends where the input does, so that a read past it is the sanitizer's to see.
+    std::string_view const text{reinterpret_cast<char const*>(text_bytes.data()),
+                                text_bytes.size()};
+    fuzz_detail::splits text_draws{seed};
+    static_cast<void>(fuzz_detail::check_text(format, decoder, text, text_draws, expected));
+    decoder.reset();
+    std::vector<char> const valid = fuzz_detail::encode_counted(format, text_bytes);
+    fuzz_detail::splits valid_draws{seed};
+    auto const decoded =
+        fuzz_detail::check_text(format, decoder, std::string_view{valid.data(), valid.size()},
+                                valid_draws, round_trip::same_text);
+    expect(decoded.has_value() && std::ranges::equal(decoded.value(), text_bytes),
+           "the text of the input's bytes does not decode to them");
 }
 
 /**
