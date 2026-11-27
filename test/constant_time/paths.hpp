@@ -1222,68 +1222,45 @@ int base58_decode_paths(Format const& format, char const* name) {
 }
 
 /**
+ * base58's secret decode of an invalid secret text in `format`, whose fault is `fault`: into
+ * secure::secret<32> and through the secret stream, the verdict reported once, after the
+ * library's declassify.
+ */
+template <class Checker, class Format>
+int base58_invalid_path(Format const& format, std::string text, error fault, char const* name) {
+    Checker::mark_secret(writable_bytes_of_characters(text));
+    int failures = 0;
+    auto const key = codecs::decode<secure::secret<32>>(format, std::string_view{text});
+    failures += check(!public_success<Checker>(key.has_value()) && key.error() == fault, name,
+                      ", secure::secret<32>");
+    auto decoder = codecs::buffered(codecs::decoder(format, codecs::secret_operation),
+                                    codecs::capacity<Format::maximum_characters>);
+    std::array<std::uint8_t, 32> streamed{};
+    auto const stream_written =
+        stream_through(decoder, std::span<char const>{text.data(), text.size()},
+                       std::span<std::uint8_t>{streamed});
+    failures += check(
+        !public_success<Checker>(stream_written.has_value()) && stream_written.error() == fault,
+        name, ", stream");
+    return failures;
+}
+
+/**
  * base58's secret decode of invalid secret texts: a character outside the alphabet in base58's
  * text, invalid_character, and a changed character in the text with the tests' checksum,
- * checksum_mismatch, its checksum compared inside the guard; each into secure::secret<32> and
- * through the secret stream, the verdict reported once, after the library's declassify.
+ * checksum_mismatch, its checksum compared inside the guard.
  */
 template <class Checker>
 int base58_invalid_paths() {
-    struct invalid_text {
-        std::string text;
-        error fault;
-        char const* name;
-    };
-
     std::string outside = base58_plain_text(codecs::formats::base58);
     outside[20] = '0';
     std::string changed = base58_plain_text(test::base58_with_checksum);
     changed[20] = changed[20] == '2' ? '3' : '2';
-    std::array<invalid_text, 2> texts{
-        invalid_text{.text = outside,
-                     .fault = error::invalid_character,
-                     .name = "base58 decode of a character outside the alphabet"},
-        invalid_text{.text = changed,
-                     .fault = error::checksum_mismatch,
-                     .name = "base58 decode of a text whose checksum differs"},
-    };
-    int failures = 0;
-    for (std::size_t index = 0; index < texts.size(); ++index) {
-        invalid_text& invalid = texts[index];
-        Checker::mark_secret(writable_bytes_of_characters(invalid.text));
-        std::string_view const marked{invalid.text};
-        std::array<std::uint8_t, 32> streamed{};
-        if (index == 0) {
-            auto const key = codecs::decode<secure::secret<32>>(codecs::formats::base58, marked);
-            failures +=
-                check(!public_success<Checker>(key.has_value()) && key.error() == invalid.fault,
-                      invalid.name, ", secure::secret<32>");
-            auto decoder =
-                codecs::buffered(codecs::decoder(codecs::formats::base58, codecs::secret_operation),
-                                 codecs::capacity<137>);
-            auto const stream_written = stream_through(
-                decoder, std::span<char const>{invalid.text.data(), invalid.text.size()},
-                std::span<std::uint8_t>{streamed});
-            failures += check(!public_success<Checker>(stream_written.has_value()) &&
-                                  stream_written.error() == invalid.fault,
-                              invalid.name, ", stream");
-        } else {
-            auto const key = codecs::decode<secure::secret<32>>(test::base58_with_checksum, marked);
-            failures +=
-                check(!public_success<Checker>(key.has_value()) && key.error() == invalid.fault,
-                      invalid.name, ", secure::secret<32>");
-            auto decoder = codecs::buffered(
-                codecs::decoder(test::base58_with_checksum, codecs::secret_operation),
-                codecs::capacity<143>);
-            auto const stream_written = stream_through(
-                decoder, std::span<char const>{invalid.text.data(), invalid.text.size()},
-                std::span<std::uint8_t>{streamed});
-            failures += check(!public_success<Checker>(stream_written.has_value()) &&
-                                  stream_written.error() == invalid.fault,
-                              invalid.name, ", stream");
-        }
-    }
-    return failures;
+    return base58_invalid_path<Checker>(codecs::formats::base58, outside, error::invalid_character,
+                                        "base58 decode of a character outside the alphabet") +
+           base58_invalid_path<Checker>(test::base58_with_checksum, changed,
+                                        error::checksum_mismatch,
+                                        "base58 decode of a text whose checksum differs");
 }
 
 /** base58's block: its secret operations, without a checksum and with the tests' own. */
