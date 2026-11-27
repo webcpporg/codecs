@@ -20,7 +20,9 @@ namespace webcpp::codecs::formats {
  Whether a format writes its padding, `=`, which RFC 4648 section 3.2 completes the last group with.
 
  Decode takes the choice as the rule: a text with the padding the option does not give is refused
- with @ref error::invalid_padding.
+ with @ref error::invalid_padding. A value of neither enumerator, cast from another integer
+ (`formats::padding{0}`), is read as `written`, RFC 4648's own form: a format omits its padding for
+ `padding::omitted` alone, as each format that takes the option (base64's, base32's) does.
 */
 enum class padding : unsigned char {
     /** The last group is completed with `=` to a whole group: RFC 4648's own form. */
