@@ -369,6 +369,19 @@ struct base64_configuration {
         }
     }
 
+    /** The configuration's name for its invalid texts, for a failed check's line. */
+    static constexpr char const* invalid_name() noexcept {
+        if constexpr (Url && Padded) {
+            return "base64url(written) decode of an invalid text";
+        } else if constexpr (Url) {
+            return "base64url decode of an invalid text";
+        } else if constexpr (Padded) {
+            return "base64 decode of an invalid text";
+        } else {
+            return "base64(omitted) decode of an invalid text";
+        }
+    }
+
     /** The text of `hex_plain_bytes`, written plainly from public bytes by the reference. */
     static std::array<char, text_size> plain_text() {
         std::string const text = reference_base64_encode(hex_plain_bytes(), Url, Padded);
@@ -509,7 +522,7 @@ int base64_invalid_paths() {
     using configuration = base64_configuration<Url, Padded>;
     constexpr std::size_t text_size = configuration::text_size;
     auto const format = configuration::format();
-    char const* const name = "base64 decode of an invalid text";
+    char const* const name = configuration::invalid_name();
     int failures = 0;
     auto const expect_the_error = [&](std::array<char, text_size> text, error expected) {
         Checker::mark_secret(writable_bytes_of_characters(text));

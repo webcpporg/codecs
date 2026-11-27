@@ -1198,9 +1198,9 @@ void check_base64_mebibyte() {
 }
 
 /**
- base64's small streams allocate nothing once made: encoder(base64url) and decoder(base64url),
- public and secret, streamed, moved and reset; and each and buffered in place over
- encoder(base64).
+ base64's small streams allocate nothing once made: encoder(base64url), a secret
+ decoder(base64url) and a secret encoder(base64), streamed, moved and reset; and each and buffered
+ in place over encoder(base64).
 */
 void check_base64_streams() {
     namespace formats = codecs::formats;
@@ -1208,32 +1208,33 @@ void check_base64_streams() {
     std::array<std::uint8_t, 7> const bytes{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd};
     std::array<char, 12> characters{};
     std::array<std::uint8_t, 9> decoded{};
-    test::expect_no_allocation("encoder(base64) and decoder(base64), public and secret", [&] {
-        auto encoder = codecs::encoder(formats::base64url);
-        bool streamed = encoder.send(bytes).has_value() &&
-                        encoder.receive(std::span{characters}.first(3)).has_value() &&
-                        encoder.receive(std::span{characters}.subspan(3)).has_value() &&
-                        encoder.flush().has_value() &&
-                        encoder.receive(std::span{characters}.subspan(8)).has_value();
-        auto moved{std::move(encoder)};
-        moved.reset();
-        auto secret_decoder = codecs::decoder(formats::base64url, codecs::secret_operation);
-        streamed =
-            streamed &&
-            secret_decoder.send(std::span<char const>{characters}.first(5)).has_value() &&
-            secret_decoder.receive(decoded).has_value() &&
-            secret_decoder.send(std::span<char const>{characters}.subspan(5, 5)).has_value() &&
-            secret_decoder.receive(std::span{decoded}.subspan(3)).has_value() &&
-            secret_decoder.flush().has_value();
-        auto moved_decoder{std::move(secret_decoder)};
-        moved_decoder.reset();
-        auto secret_encoder = codecs::encoder(formats::base64, codecs::secret_operation);
-        streamed = streamed && secret_encoder.send(bytes).has_value() &&
-                   secret_encoder.receive(std::span{characters}.first(1)).has_value();
-        auto moved_secret{std::move(secret_encoder)};
-        moved_secret.reset();
-        verdict = streamed && characters[0] == 'A' && characters[1] == 'S';
-    });
+    test::expect_no_allocation(
+        "encoder(base64url), a secret decoder(base64url) and a secret encoder(base64)", [&] {
+            auto encoder = codecs::encoder(formats::base64url);
+            bool streamed = encoder.send(bytes).has_value() &&
+                            encoder.receive(std::span{characters}.first(3)).has_value() &&
+                            encoder.receive(std::span{characters}.subspan(3)).has_value() &&
+                            encoder.flush().has_value() &&
+                            encoder.receive(std::span{characters}.subspan(8)).has_value();
+            auto moved{std::move(encoder)};
+            moved.reset();
+            auto secret_decoder = codecs::decoder(formats::base64url, codecs::secret_operation);
+            streamed =
+                streamed &&
+                secret_decoder.send(std::span<char const>{characters}.first(5)).has_value() &&
+                secret_decoder.receive(decoded).has_value() &&
+                secret_decoder.send(std::span<char const>{characters}.subspan(5, 5)).has_value() &&
+                secret_decoder.receive(std::span{decoded}.subspan(3)).has_value() &&
+                secret_decoder.flush().has_value();
+            auto moved_decoder{std::move(secret_decoder)};
+            moved_decoder.reset();
+            auto secret_encoder = codecs::encoder(formats::base64, codecs::secret_operation);
+            streamed = streamed && secret_encoder.send(bytes).has_value() &&
+                       secret_encoder.receive(std::span{characters}.first(1)).has_value();
+            auto moved_secret{std::move(secret_encoder)};
+            moved_secret.reset();
+            verdict = streamed && characters[0] == 'A' && characters[1] == 'S';
+        });
     BOOST_TEST(verdict);
     test::expect_no_allocation("each and buffered in place over encoder(base64)", [&] {
         auto each = codecs::each(codecs::encoder(formats::base64), codecs::capacity<4>);
