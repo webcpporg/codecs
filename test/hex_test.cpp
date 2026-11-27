@@ -479,7 +479,7 @@ void empty_input_in_every_encode() {
     std::array<std::uint8_t, 0> const nothing{};
     auto const fixed = codecs::encode(formats::hex, nothing);
     static_assert(std::is_same_v<decltype(fixed), codecs::result<codecs::text<0>> const>);
-    BOOST_TEST(fixed.has_value() && fixed.value().view().empty());
+    BOOST_TEST(fixed.has_value() && fixed.value().size() == 0);
     auto const heap = codecs::encode(formats::hex, std::vector<std::uint8_t>{});
     BOOST_TEST(heap.has_value() && heap.value().empty());
     auto const upper = codecs::encode(formats::hex(formats::letter_case::upper), std::string{});
@@ -500,7 +500,7 @@ void empty_text_in_every_decode() {
     auto const decoded = codecs::decode(formats::hex, std::string_view{});
     BOOST_TEST(decoded.has_value() && decoded.value().empty());
     auto const fixed_decoded = codecs::decode(formats::hex, codecs::text<0>{});
-    BOOST_TEST(fixed_decoded.has_value() && fixed_decoded.value().view().empty());
+    BOOST_TEST(fixed_decoded.has_value() && fixed_decoded.value().size() == 0);
     auto const literal_decoded = codecs::decode(formats::hex, "");
     BOOST_TEST(literal_decoded.has_value() && literal_decoded.value().empty());
     auto const buffer_decoded =
@@ -511,7 +511,7 @@ void empty_text_in_every_decode() {
     auto const typed_array = codecs::decode<std::array<std::uint8_t, 0>>(formats::hex, "");
     BOOST_TEST(typed_array.has_value());
     auto const into_secret = codecs::decode(formats::hex, std::string_view{}, tokens::secret);
-    BOOST_TEST(into_secret.has_value() && into_secret.value().view().empty());
+    BOOST_TEST(into_secret.has_value() && into_secret.value().size() == 0);
     auto const size = hex_codec::decoded_size(formats::hex, std::string_view{});
     BOOST_TEST(size.has_value() && size.value() == 0);
     BOOST_TEST_EQ(codecs::max_decoded_size(formats::hex, std::string_view{}), 0U);

@@ -382,8 +382,9 @@ void packets_to_hex() {
                      frame_bytes.begin() + static_cast<std::ptrdiff_t>(written.value()));
     }
     std::string const expected = codecs::encode(codecs::formats::hex, bytes).value();
-    // Frames 0, 4, 5, 6, 8 and 9 have 2, 3, 4, 2, 4 and 2 bytes: 17 bytes, 34 digits.
-    BOOST_TEST_EQ(expected.size(), 34U);
+    // Frames 0, 4, 5, 6, 8 and 9 have 2, 3, 4, 2, 4 and 2 bytes: each index's low byte, then its
+    // pixels' low bytes.
+    BOOST_TEST_EQ(expected, std::string{"00000404050505060706060808090a0909"});
     std::array<char, 64> text{};
 
     auto heap_pipeline =

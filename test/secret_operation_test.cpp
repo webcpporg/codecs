@@ -1054,9 +1054,11 @@ void the_spec_scenarios_on_hex() {
         test::clear_wipes();
         auto const decoded =
             codecs::decode<secure::secret<32>>(formats::hex, encoded.value().view());
+        std::span<std::uint8_t const> const decoded_bytes =
+            decoded.has_value() ? decoded.value().bytes() : std::span<std::uint8_t const>{};
         verdict = encoded.has_value() && encoded.value().view() == expected &&
-                  decoded.has_value() && std::ranges::equal(decoded.value().bytes(), key_bytes()) &&
-                  wiped_elsewhere(decoded.value().bytes().data(), 32);
+                  std::ranges::equal(decoded_bytes, key_bytes()) &&
+                  wiped_elsewhere(decoded_bytes.data(), 32);
     });
     BOOST_TEST(verdict);
 

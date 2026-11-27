@@ -965,7 +965,7 @@ void check_hex_one_shot_forms() {
             codecs::decode(formats::hex, fixed_text.value(), codecs::tokens::fixed<32>{});
         verdict = encoded.has_value() && back.has_value() && into_array.has_value() &&
                   into_bytes.has_value() && into_key.has_value() && through_fixed.has_value() &&
-                  fixed_back.has_value() && back.value().view().size() == 32;
+                  fixed_back.has_value() && back.value().size() == 32;
     });
     BOOST_TEST(verdict);
     expect_no_allocation("hex's secret fixed results", [&] {
