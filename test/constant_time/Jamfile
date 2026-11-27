@@ -1,0 +1,108 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+# Constant time: Valgrind's memcheck and MemorySanitizer on Linux, and dudect's
+# statistics natively, as the own lane constant-time, outside the ordinary
+# lanes; secure's test/constant_time/Jamfile at 951401a, with codecs' names, is
+# the model (pre-flight F27). Both checkers run the same paths, paths.hpp:
+# every format's encode and decode, one-shot, in the buffer form, to a secret
+# result and streamed in fixed chunks through encoder(format, secret_operation)
+# and decoder(format, secret_operation), their input marked secret (each
+# format's task adds its block; hex's first). Each checker is shown to fail on
+# a planted leak in a function of its own that the report must name, a hex
+# encode that indexes its digits by each nibble (planted_hex); dudect to find
+# one, a hex validation that exits at the first character that is no hex
+# digit (dudect_planted). WEBCPP_SECURE_CT_VALGRIND and WEBCPP_SECURE_CT_MSAN
+# are the checkers' defines, which secure's declassify reads, so that the
+# library's own branch on a verdict is not reported.
+#
+# The lane's programs are native only, each one build of its checker: they are
+# not declared through test/Jamfile's codecs-run, and have no _no_exceptions
+# twins (this is a project of its own, where that rule is not visible, and a
+# checker's build is a release build of one configuration).
+project : requirements <library>/webcpp/codecs//codecs ;
+
+import webcpp os ;
+
+webcpp.targets native ;
+
+webcpp.original node ;
+
+# Valgrind and MemorySanitizer run on Linux alone: elsewhere their programs
+# are not built, and the lane runs dudect alone.
+rule linux-only ( properties * )
+{
+    if ! <target-os>linux in $(properties)
+    {
+        return <build>no ;
+    }
+}
+
+# MemorySanitizer is clang's alone: its programs are built with clang on
+# Linux, and not with GCC (-fsanitize=memory is no option of GCC's).
+rule clang-on-linux ( properties * )
+{
+    if ! <target-os>linux in $(properties) || ! <toolset>clang in $(properties)
+    {
+        return <build>no ;
+    }
+}
+
+CTGRIND = <variant>release <debug-symbols>on <conditional>@linux-only
+    <define>WEBCPP_SECURE_CT_VALGRIND <webcpp-drive-timeout>300 ;
+
+webcpp.drive ctgrind : ctgrind_test.cpp : $(CTGRIND) : valgrind.mjs : : native ;
+# The formats compile in the user's translation unit, so they are checked at
+# both optimisations: ctgrind is <variant>release, which is
+# <optimization>speed in b2, and ctgrind_space the other, a program of its
+# own, where an optimiser may if-convert a mask differently.
+webcpp.drive ctgrind_space : ctgrind_test.cpp : $(CTGRIND) <optimization>space
+  : valgrind.mjs : : native ;
+# The planted leak, run before every path: memcheck must report it in its own
+# function (valgrind.mjs --in). The same source, its own define.
+webcpp.drive ctgrind_planted_hex : ctgrind_planted_test.cpp
+  : $(CTGRIND) <define>WEBCPP_TEST_CODECS_PLANTED_HEX
+  : valgrind.mjs : --expect-leak --in planted_hex : native ;
+
+# MemorySanitizer's checking of what a function is passed and returns, eager
+# since clang 16, is off: a value derived from a secret is passed and returned
+# by design, and only a branch or an index on one is a leak.
+MSAN_FLAGS = -fsanitize=memory -fno-sanitize-memory-param-retval ;
+MSAN = <define>WEBCPP_SECURE_CT_MSAN <cxxflags>$(MSAN_FLAGS) <linkflags>-fsanitize=memory
+    <variant>release <debug-symbols>on <conditional>@clang-on-linux ;
+
+webcpp.run msan : msan_test.cpp : $(MSAN) : native ;
+# The planted leak under MemorySanitizer: it passes only on its report whose
+# first frame is the planted function (msan_report.mjs --in).
+webcpp.drive msan_planted_hex : msan_planted_test.cpp
+  : $(MSAN) <define>WEBCPP_TEST_CODECS_PLANTED_HEX
+  : msan_report.mjs : --in planted_hex : native ;
+
+# dudect's statistics on every format's secret operations, each with its A/A
+# control, natively: each operation holds secure's guard, which sets DIT in
+# each call on arm64 where the CPU has it, and the program fails if DIT is set
+# outside the calls, or not set inside a guard (dudect.hpp). On a runner GitHub
+# hosts each |t| is printed and the program does not judge it (secure's
+# Jamfile says why), and the CI's dudect_judge.py warns at 10 and measures a
+# case over 10 again in two fresh processes, failing when two of the three are
+# 10 or more. dudect_planted is judged everywhere.
+DUDECT = <variant>release ;
+if [ os.environ RUNNER_ENVIRONMENT ] = github-hosted
+{
+    DUDECT += <define>WEBCPP_TEST_DUDECT_UNJUDGED ;
+}
+# Named dudect_formats, not dudect: the CI's judge reads every dudect_*.output
+# (pre-flight F10).
+webcpp.run dudect_formats : dudect_test.cpp : $(DUDECT) : native ;
+webcpp.run dudect_planted : dudect_planted_test.cpp : <variant>release : native ;
+
+# dudect.hpp itself, on synthetic data and without timing: the statistics, the
+# A/A control's preparation, --case and the lines the CI's judge reads.
+webcpp.run dudect_harness : dudect_harness_test.cpp : : native ;
+
+webcpp.lane constant-time : ctgrind ctgrind_space ctgrind_planted_hex msan
+    msan_planted_hex dudect_formats dudect_planted dudect_harness
+  : native ;

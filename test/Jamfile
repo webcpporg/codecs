@@ -144,3 +144,7 @@ codecs-compile noexcept : noexcept_test.cpp ;
 
 # The refusals and a forgotten format header stop the build with their messages.
 build-project messages ;
+
+# The own lane constant-time: memcheck, MemorySanitizer and dudect over every
+# constant-time format, with planted leaks that must fail.
+build-project constant_time ;
