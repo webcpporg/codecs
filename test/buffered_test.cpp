@@ -17,6 +17,7 @@
 #include "support/arena.hpp"
 #include "support/letters.hpp"
 #include "support/limits.hpp"
+#include "support/steps.hpp"
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -146,23 +147,6 @@ std::string letters_of(std::span<std::uint8_t const> input) {
     return codecs::encode(test::letters, input, tokens::return_string).value();
 }
 
-/** Whether `actual` is a value of `expected_count` elements and `expected_flow`. */
-bool is_step(codecs::result<codecs::step> const& actual, std::size_t expected_count,
-             codecs::flow expected_flow) {
-    return actual.has_value() && actual->count == expected_count && actual->flow == expected_flow;
-}
-
-/** Whether `actual` is the value `expected_flow`. */
-bool is_flow(codecs::result<codecs::flow> const& actual, codecs::flow expected_flow) {
-    return actual.has_value() && *actual == expected_flow;
-}
-
-/** Whether `actual` is the error `expected`. */
-template <class Result>
-bool is_error(Result const& actual, codecs::error expected) {
-    return !actual.has_value() && actual.error() == expected;
-}
-
 /** What stream_into returns when a call fails or a state is not the protocol's. */
 constexpr std::size_t stream_failed = static_cast<std::size_t>(-1);
 
@@ -178,9 +162,9 @@ std::size_t stream_into(Adapter& adapter, std::span<std::uint8_t const> input,
     std::span<std::uint8_t const> rest = input;
     while (!rest.empty()) {
         std::span<std::uint8_t const> const chunk = rest.first(std::min(chunk_size, rest.size()));
-        if (!is_step(adapter.send(chunk), chunk.size(), codecs::flow::needs_input) ||
-            !is_step(adapter.receive(text.first(std::min(span_size, text.size()))), 0,
-                     codecs::flow::needs_input)) {
+        if (!test::is_step(adapter.send(chunk), chunk.size(), codecs::flow::needs_input) ||
+            !test::is_step(adapter.receive(text.first(std::min(span_size, text.size()))), 0,
+                           codecs::flow::needs_input)) {
             return stream_failed;
         }
         rest = rest.subspan(chunk.size());
@@ -279,11 +263,13 @@ void accumulating() {
     for (std::size_t index = 0; index < frames.size(); ++index) {
         frames[index] = test::make_frame(static_cast<std::uint32_t>(index));
     }
-    BOOST_TEST(is_step(images.send(std::span{frames}.first(2)), 2, codecs::flow::needs_input));
-    BOOST_TEST(is_step(images.send(std::span{frames}.subspan(2)), 3, codecs::flow::needs_input));
-    BOOST_TEST(is_flow(images.flush(), codecs::flow::output_pending));
+    BOOST_TEST(
+        test::is_step(images.send(std::span{frames}.first(2)), 2, codecs::flow::needs_input));
+    BOOST_TEST(
+        test::is_step(images.send(std::span{frames}.subspan(2)), 3, codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(images.flush(), codecs::flow::output_pending));
     std::array<test::image, 8> received{};
-    BOOST_TEST(is_step(images.receive(received), 5, codecs::flow::finished));
+    BOOST_TEST(test::is_step(images.receive(received), 5, codecs::flow::finished));
     BOOST_TEST_EQ(received[4].index, 4U);
 }
 
@@ -294,21 +280,24 @@ void accumulating() {
 void past_the_capacity() {
     std::vector<std::uint8_t> const input = bytes_of(65);
     auto adapter = codecs::buffered(letters_one_shot{}, codecs::capacity<64>);
-    BOOST_TEST(is_step(adapter.send(std::span{input}.first(60)), 60, codecs::flow::needs_input));
-    BOOST_TEST(is_step(adapter.send(std::span{input}.subspan(60)), 5, codecs::flow::needs_input));
-    BOOST_TEST(is_step(adapter.send(std::span{input}.subspan(60)), 5, codecs::flow::needs_input));
-    BOOST_TEST(is_error(adapter.flush(), codecs::error::input_too_long));
+    BOOST_TEST(
+        test::is_step(adapter.send(std::span{input}.first(60)), 60, codecs::flow::needs_input));
+    BOOST_TEST(
+        test::is_step(adapter.send(std::span{input}.subspan(60)), 5, codecs::flow::needs_input));
+    BOOST_TEST(
+        test::is_step(adapter.send(std::span{input}.subspan(60)), 5, codecs::flow::needs_input));
+    BOOST_TEST(test::failed_with(adapter.flush(), codecs::error::input_too_long));
     std::array<char, 8> output{};
-    BOOST_TEST(is_error(adapter.receive(output), codecs::error::input_too_long));
-    BOOST_TEST(is_error(adapter.send(input), codecs::error::input_too_long));
-    BOOST_TEST(is_error(adapter.flush(), codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(adapter.receive(output), codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(adapter.send(input), codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(adapter.flush(), codecs::error::input_too_long));
     adapter.reset();
     BOOST_TEST_EQ(stream(adapter, std::span{input}.first(64), 7, 32),
                   letters_of(std::span{input}.first(64)));
     // 65 bytes in one send.
     adapter.reset();
-    BOOST_TEST(is_step(adapter.send(input), 65, codecs::flow::needs_input));
-    BOOST_TEST(is_error(adapter.flush(), codecs::error::input_too_long));
+    BOOST_TEST(test::is_step(adapter.send(input), 65, codecs::flow::needs_input));
+    BOOST_TEST(test::failed_with(adapter.flush(), codecs::error::input_too_long));
 }
 
 /**
@@ -320,22 +309,22 @@ void protocol_edges() {
     auto adapter = codecs::buffered(letters_one_shot{}, codecs::capacity<8>);
     std::array<char, 16> output{};
     BOOST_TEST(
-        is_step(adapter.send(std::span<std::uint8_t const>{}), 0, codecs::flow::needs_input));
-    BOOST_TEST(is_flow(adapter.flush(), codecs::flow::finished));
-    BOOST_TEST(is_step(adapter.receive(output), 0, codecs::flow::finished));
+        test::is_step(adapter.send(std::span<std::uint8_t const>{}), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(adapter.flush(), codecs::flow::finished));
+    BOOST_TEST(test::is_step(adapter.receive(output), 0, codecs::flow::finished));
     adapter.reset();
     std::vector<std::uint8_t> const input = bytes_of(3);
-    BOOST_TEST(is_step(adapter.send(input), 3, codecs::flow::needs_input));
-    BOOST_TEST(is_flow(adapter.flush(), codecs::flow::output_pending));
-    BOOST_TEST(is_flow(adapter.flush(), codecs::flow::output_pending));
-    BOOST_TEST(is_step(adapter.send(input), 0, codecs::flow::output_pending));
-    BOOST_TEST(is_step(adapter.receive(std::span<char>{}), 0, codecs::flow::output_pending));
-    BOOST_TEST(
-        is_step(adapter.receive(std::span{output}.first(4)), 4, codecs::flow::output_pending));
-    BOOST_TEST(is_step(adapter.receive(output), 2, codecs::flow::finished));
+    BOOST_TEST(test::is_step(adapter.send(input), 3, codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(adapter.flush(), codecs::flow::output_pending));
+    BOOST_TEST(test::is_flow(adapter.flush(), codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(adapter.send(input), 0, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(adapter.receive(std::span<char>{}), 0, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(adapter.receive(std::span{output}.first(4)), 4,
+                             codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(adapter.receive(output), 2, codecs::flow::finished));
     BOOST_TEST_EQ((std::string{output.data(), 2}), letters_of(input).substr(4));
-    BOOST_TEST(is_step(adapter.send(input), 0, codecs::flow::finished));
-    BOOST_TEST(is_flow(adapter.flush(), codecs::flow::finished));
+    BOOST_TEST(test::is_step(adapter.send(input), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_flow(adapter.flush(), codecs::flow::finished));
 }
 
 /** A transformer's error is reported at flush, and by every call after it until reset. */
@@ -343,13 +332,13 @@ void transformer_error() {
     std::vector<std::uint8_t> input = bytes_of(10);
     input[6] = 0xFF;
     auto adapter = codecs::buffered(refusing_letters(), codecs::capacity<16>);
-    BOOST_TEST(is_step(adapter.send(input), 10, codecs::flow::needs_input));
-    BOOST_TEST(is_error(adapter.flush(), codecs::error::invalid_character));
+    BOOST_TEST(test::is_step(adapter.send(input), 10, codecs::flow::needs_input));
+    BOOST_TEST(test::failed_with(adapter.flush(), codecs::error::invalid_character));
     std::array<char, 32> output{};
     output.fill('-');
-    BOOST_TEST(is_error(adapter.receive(output), codecs::error::invalid_character));
+    BOOST_TEST(test::failed_with(adapter.receive(output), codecs::error::invalid_character));
     BOOST_TEST_EQ(output[0], '-');
-    BOOST_TEST(is_error(adapter.send(input), codecs::error::invalid_character));
+    BOOST_TEST(test::failed_with(adapter.send(input), codecs::error::invalid_character));
     adapter.reset();
     input[6] = 0;
     BOOST_TEST_EQ(stream(adapter, input, 3, 4), letters_of(input));
@@ -434,37 +423,41 @@ void heap_limits() {
     {
         // A static bound saturated past 4 input elements: wanted exceeds max_size().
         auto adapter = codecs::buffered(test::saturated_bound<4>{});
-        BOOST_TEST(is_step(adapter.send(input), 5, codecs::flow::needs_input));
+        BOOST_TEST(test::is_step(adapter.send(input), 5, codecs::flow::needs_input));
         test::expect_no_allocation("a flush past max_size", [&] {
-            BOOST_TEST(is_error(adapter.flush(), codecs::error::input_too_long));
-            BOOST_TEST(is_error(adapter.receive(output), codecs::error::input_too_long));
+            BOOST_TEST(test::failed_with(adapter.flush(), codecs::error::input_too_long));
+            BOOST_TEST(test::failed_with(adapter.receive(output), codecs::error::input_too_long));
         });
         // Within the bound the same transformer converts.
         adapter.reset();
-        BOOST_TEST(is_step(adapter.send(std::span{input}.first(4)), 4, codecs::flow::needs_input));
-        BOOST_TEST(is_flow(adapter.flush(), codecs::flow::output_pending));
-        BOOST_TEST(is_step(adapter.receive(output), 4, codecs::flow::finished));
+        BOOST_TEST(
+            test::is_step(adapter.send(std::span{input}.first(4)), 4, codecs::flow::needs_input));
+        BOOST_TEST(test::is_flow(adapter.flush(), codecs::flow::output_pending));
+        BOOST_TEST(test::is_step(adapter.receive(output), 4, codecs::flow::finished));
     }
     // An allocator that holds 10 elements, a transformer with no bound that writes `Need` bytes:
     // doubling goes 1, 2, 4, 8 and is then clamped to the 10 that fit.
     using ten = test::limited_allocator<std::uint8_t, 10>;
     {
         auto adapter = codecs::buffered(test::needs_bytes<9>{}, ten{});
-        BOOST_TEST(is_step(adapter.send(std::span{input}.first(1)), 1, codecs::flow::needs_input));
+        BOOST_TEST(
+            test::is_step(adapter.send(std::span{input}.first(1)), 1, codecs::flow::needs_input));
         std::array<std::uint8_t, 16> wide{};
-        BOOST_TEST(is_flow(adapter.flush(), codecs::flow::output_pending));
-        BOOST_TEST(is_step(adapter.receive(wide), 9, codecs::flow::finished));
+        BOOST_TEST(test::is_flow(adapter.flush(), codecs::flow::output_pending));
+        BOOST_TEST(test::is_step(adapter.receive(wide), 9, codecs::flow::finished));
     }
     {
         auto adapter = codecs::buffered(test::needs_bytes<10>{}, ten{});
-        BOOST_TEST(is_step(adapter.send(std::span{input}.first(1)), 1, codecs::flow::needs_input));
-        BOOST_TEST(is_flow(adapter.flush(), codecs::flow::output_pending));
+        BOOST_TEST(
+            test::is_step(adapter.send(std::span{input}.first(1)), 1, codecs::flow::needs_input));
+        BOOST_TEST(test::is_flow(adapter.flush(), codecs::flow::output_pending));
     }
     {
         auto adapter = codecs::buffered(test::needs_bytes<11>{}, ten{});
-        BOOST_TEST(is_step(adapter.send(std::span{input}.first(1)), 1, codecs::flow::needs_input));
-        BOOST_TEST(is_error(adapter.flush(), codecs::error::input_too_long));
-        BOOST_TEST(is_error(adapter.receive(output), codecs::error::input_too_long));
+        BOOST_TEST(
+            test::is_step(adapter.send(std::span{input}.first(1)), 1, codecs::flow::needs_input));
+        BOOST_TEST(test::failed_with(adapter.flush(), codecs::error::input_too_long));
+        BOOST_TEST(test::failed_with(adapter.receive(output), codecs::error::input_too_long));
     }
 }
 
@@ -476,24 +469,26 @@ template <class Adapter>
 void moved_mid_stream(Adapter source, Adapter target) {
     std::vector<std::uint8_t> const input = bytes_of(40);
     std::string const expected = letters_of(input);
-    BOOST_TEST(is_step(source.send(std::span{input}.first(20)), 20, codecs::flow::needs_input));
+    BOOST_TEST(
+        test::is_step(source.send(std::span{input}.first(20)), 20, codecs::flow::needs_input));
     Adapter moved{std::move(source)};
-    BOOST_TEST(is_step(moved.send(std::span{input}.subspan(20)), 20, codecs::flow::needs_input));
-    BOOST_TEST(is_flow(moved.flush(), codecs::flow::output_pending));
+    BOOST_TEST(
+        test::is_step(moved.send(std::span{input}.subspan(20)), 20, codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(moved.flush(), codecs::flow::output_pending));
     std::array<char, 80> output{};
-    BOOST_TEST(is_step(moved.receive(output), 80, codecs::flow::finished));
+    BOOST_TEST(test::is_step(moved.receive(output), 80, codecs::flow::finished));
     BOOST_TEST_EQ((std::string{output.data(), output.size()}), expected);
     // NOLINTNEXTLINE(bugprone-use-after-move,hicpp-invalid-access-moved): the case under test
-    BOOST_TEST(is_step(source.receive(output), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(source.receive(output), 0, codecs::flow::needs_input));
     BOOST_TEST_EQ(stream(source, input, 7, 16), expected);
     // By assignment, mid-output.
     source.reset();
-    BOOST_TEST(is_step(source.send(input), 40, codecs::flow::needs_input));
-    BOOST_TEST(is_flow(source.flush(), codecs::flow::output_pending));
-    BOOST_TEST(
-        is_step(source.receive(std::span{output}.first(30)), 30, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(source.send(input), 40, codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(source.flush(), codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(source.receive(std::span{output}.first(30)), 30,
+                             codecs::flow::output_pending));
     target = std::move(source);
-    BOOST_TEST(is_step(target.receive(output), 50, codecs::flow::finished));
+    BOOST_TEST(test::is_step(target.receive(output), 50, codecs::flow::finished));
     BOOST_TEST_EQ((std::string{output.data(), 50}), expected.substr(30));
     // NOLINTNEXTLINE(bugprone-use-after-move,hicpp-invalid-access-moved): the case under test
     BOOST_TEST_EQ(stream(source, input, 40, 3), expected);
@@ -507,10 +502,10 @@ void moved_from() {
     // again.
     std::vector<std::uint8_t> const input = bytes_of(65);
     auto too_long = codecs::buffered(letters_one_shot{}, codecs::capacity<64>);
-    BOOST_TEST(is_step(too_long.send(input), 65, codecs::flow::needs_input));
-    BOOST_TEST(is_error(too_long.flush(), codecs::error::input_too_long));
+    BOOST_TEST(test::is_step(too_long.send(input), 65, codecs::flow::needs_input));
+    BOOST_TEST(test::failed_with(too_long.flush(), codecs::error::input_too_long));
     auto moved{std::move(too_long)};
-    BOOST_TEST(is_error(moved.flush(), codecs::error::input_too_long));
+    BOOST_TEST(test::failed_with(moved.flush(), codecs::error::input_too_long));
     // NOLINTNEXTLINE(bugprone-use-after-move,hicpp-invalid-access-moved): the case under test
     BOOST_TEST_EQ(stream(too_long, std::span{input}.first(10), 3, 7),
                   letters_of(std::span{input}.first(10)));

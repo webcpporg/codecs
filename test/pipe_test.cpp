@@ -13,6 +13,7 @@
 
 #include "support/doubler.hpp"
 #include "support/failing.hpp"
+#include "support/steps.hpp"
 
 #include <webcpp/codecs.hpp>
 
@@ -313,11 +314,6 @@ void constant_time() {
     static_assert(!codecs::is_constant_time_v<codecs::piped<test::doubler, test::doubler, 512>>);
 }
 
-/** Whether `received` is the step `{count, state}`. */
-bool is_step(codecs::result<codecs::step> const& received, std::size_t count, codecs::flow state) {
-    return received.has_value() && received->count == count && received->flow == state;
-}
-
 /** Whether `returned` is the error `invalid_character`. */
 template <class Result>
 bool is_invalid_character(Result const& returned) {
@@ -329,25 +325,26 @@ void protocol() {
     auto piped = codecs::pipe(test::doubler{}, test::doubler{});
     std::array<char, 64> output{};
     // It starts in needs_input; an empty span returns {0, state}.
-    BOOST_TEST(is_step(piped.receive(std::span<char>{}), 0, codecs::flow::needs_input));
-    BOOST_TEST(is_step(piped.receive(output), 0, codecs::flow::needs_input));
-    BOOST_TEST(is_step(piped.send(std::string_view{"ab"}), 2, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(piped.receive(std::span<char>{}), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(piped.receive(output), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(piped.send(std::string_view{"ab"}), 2, codecs::flow::output_pending));
     // Output pending: no more input.
-    BOOST_TEST(is_step(piped.send(std::string_view{"c"}), 0, codecs::flow::output_pending));
-    BOOST_TEST(is_step(piped.receive(std::span<char>{}), 0, codecs::flow::output_pending));
-    BOOST_TEST(is_step(piped.receive(std::span{output}.first(3)), 3, codecs::flow::output_pending));
-    BOOST_TEST(is_step(piped.receive(output), 5, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(piped.send(std::string_view{"c"}), 0, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(piped.receive(std::span<char>{}), 0, codecs::flow::output_pending));
+    BOOST_TEST(
+        test::is_step(piped.receive(std::span{output}.first(3)), 3, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(piped.receive(output), 5, codecs::flow::needs_input));
     BOOST_TEST_EQ((std::string_view{output.data(), 5}), "abbbb");
     // Flushed with nothing pending: finished, and nothing more is accepted.
     BOOST_TEST(piped.flush().has_value() && piped.flush().value() == codecs::flow::finished);
-    BOOST_TEST(is_step(piped.send(std::string_view{"c"}), 0, codecs::flow::finished));
-    BOOST_TEST(is_step(piped.receive(output), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_step(piped.send(std::string_view{"c"}), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_step(piped.receive(output), 0, codecs::flow::finished));
     // A flush while output is pending.
     piped.reset();
-    BOOST_TEST(is_step(piped.send(std::string_view{"xy"}), 2, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(piped.send(std::string_view{"xy"}), 2, codecs::flow::output_pending));
     auto const flushed = piped.flush();
     BOOST_TEST(flushed.has_value() && flushed.value() == codecs::flow::output_pending);
-    BOOST_TEST(is_step(piped.receive(output), 8, codecs::flow::finished));
+    BOOST_TEST(test::is_step(piped.receive(output), 8, codecs::flow::finished));
     BOOST_TEST_EQ((std::string_view{output.data(), 8}), "xxxxyyyy");
     // A flush of an empty stream.
     piped.reset();
@@ -361,8 +358,9 @@ void errors() {
     {
         // The error at the pipe's flush, which flushes the second part at once.
         auto piped = codecs::pipe(test::doubler{}, test::failing{});
-        BOOST_TEST(is_step(piped.send(std::string_view{"ab"}), 2, codecs::flow::output_pending));
-        BOOST_TEST(is_step(piped.receive(output), 4, codecs::flow::needs_input));
+        BOOST_TEST(
+            test::is_step(piped.send(std::string_view{"ab"}), 2, codecs::flow::output_pending));
+        BOOST_TEST(test::is_step(piped.receive(output), 4, codecs::flow::needs_input));
         BOOST_TEST_EQ((std::string_view{output.data(), 4}), "aabb");
         BOOST_TEST(is_invalid_character(piped.flush()));
         BOOST_TEST(is_invalid_character(piped.flush()));
@@ -371,8 +369,9 @@ void errors() {
         BOOST_TEST(is_invalid_character(piped.receive(std::span<char>{})));
         // Reset forgets it: the pipe converts again, and fails again at the end.
         piped.reset();
-        BOOST_TEST(is_step(piped.send(std::string_view{"x"}), 1, codecs::flow::output_pending));
-        BOOST_TEST(is_step(piped.receive(output), 2, codecs::flow::needs_input));
+        BOOST_TEST(
+            test::is_step(piped.send(std::string_view{"x"}), 1, codecs::flow::output_pending));
+        BOOST_TEST(test::is_step(piped.receive(output), 2, codecs::flow::needs_input));
         BOOST_TEST_EQ((std::string_view{output.data(), 2}), "xx");
         BOOST_TEST(is_invalid_character(piped.flush()));
     }
@@ -380,11 +379,12 @@ void errors() {
         // The error in a receive that has written output: that receive returns its output, and
         // the next call returns the error, so a call that reports it writes nothing.
         auto piped = codecs::pipe(test::doubler{}, test::failing{});
-        BOOST_TEST(is_step(piped.send(std::string_view{"ab"}), 2, codecs::flow::output_pending));
+        BOOST_TEST(
+            test::is_step(piped.send(std::string_view{"ab"}), 2, codecs::flow::output_pending));
         auto const flushed = piped.flush();
         BOOST_TEST(flushed.has_value() && flushed.value() == codecs::flow::output_pending);
         output.fill('-');
-        BOOST_TEST(is_step(piped.receive(output), 4, codecs::flow::output_pending));
+        BOOST_TEST(test::is_step(piped.receive(output), 4, codecs::flow::output_pending));
         BOOST_TEST_EQ((std::string_view{output.data(), 5}), "aabb-");
         output.fill('-');
         BOOST_TEST(is_invalid_character(piped.receive(output)));
@@ -392,17 +392,19 @@ void errors() {
         BOOST_TEST(is_invalid_character(piped.send(std::string_view{"c"})));
         BOOST_TEST(is_invalid_character(piped.flush()));
         piped.reset();
-        BOOST_TEST(is_step(piped.receive(output), 0, codecs::flow::needs_input));
+        BOOST_TEST(test::is_step(piped.receive(output), 0, codecs::flow::needs_input));
     }
     {
         // The first part's error.
         auto piped = codecs::pipe(test::failing{}, test::doubler{});
-        BOOST_TEST(is_step(piped.send(std::string_view{"ab"}), 2, codecs::flow::output_pending));
-        BOOST_TEST(is_step(piped.receive(output), 4, codecs::flow::needs_input));
+        BOOST_TEST(
+            test::is_step(piped.send(std::string_view{"ab"}), 2, codecs::flow::output_pending));
+        BOOST_TEST(test::is_step(piped.receive(output), 4, codecs::flow::needs_input));
         BOOST_TEST(is_invalid_character(piped.flush()));
         BOOST_TEST(is_invalid_character(piped.receive(output)));
         piped.reset();
-        BOOST_TEST(is_step(piped.send(std::string_view{"c"}), 1, codecs::flow::output_pending));
+        BOOST_TEST(
+            test::is_step(piped.send(std::string_view{"c"}), 1, codecs::flow::output_pending));
     }
 }
 
@@ -413,9 +415,10 @@ void errors() {
 void first_part_error_while_refilling() {
     std::array<char, 64> output{};
     auto piped = codecs::pipe(test::refusing{}, test::doubler{}, codecs::capacity<2>);
-    BOOST_TEST(is_step(piped.send(std::string_view{"ab!c"}), 4, codecs::flow::output_pending));
+    BOOST_TEST(
+        test::is_step(piped.send(std::string_view{"ab!c"}), 4, codecs::flow::output_pending));
     output.fill('-');
-    BOOST_TEST(is_step(piped.receive(output), 4, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(piped.receive(output), 4, codecs::flow::output_pending));
     BOOST_TEST_EQ((std::string_view{output.data(), 5}), "aabb-");
     output.fill('-');
     BOOST_TEST(is_invalid_character(piped.receive(output)));
@@ -439,11 +442,13 @@ void moved_from() {
         // Mid-stream, in needs_input: one chunk sent and received, the stream not ended.
         auto piped = codecs::pipe(test::doubler{}, test::doubler{}, codecs::capacity<3>);
         std::string output;
-        BOOST_TEST(is_step(piped.send(std::string_view{"abc"}), 3, codecs::flow::output_pending));
+        BOOST_TEST(
+            test::is_step(piped.send(std::string_view{"abc"}), 3, codecs::flow::output_pending));
         BOOST_TEST(receive_all(piped, 5, output));
         auto moved{std::move(piped)};
         // The moved-to pipe carries on.
-        BOOST_TEST(is_step(moved.send(std::string_view{"def"}), 3, codecs::flow::output_pending));
+        BOOST_TEST(
+            test::is_step(moved.send(std::string_view{"def"}), 3, codecs::flow::output_pending));
         BOOST_TEST(receive_all(moved, 5, output));
         BOOST_TEST(moved.flush().has_value());
         BOOST_TEST(receive_all(moved, 5, output));
@@ -457,10 +462,12 @@ void moved_from() {
         auto piped = codecs::pipe(test::doubler{}, test::doubler{}, codecs::capacity<3>);
         auto moved = codecs::pipe(test::doubler{}, test::doubler{}, codecs::capacity<3>);
         std::string output;
-        BOOST_TEST(is_step(piped.send(std::string_view{"abc"}), 3, codecs::flow::output_pending));
+        BOOST_TEST(
+            test::is_step(piped.send(std::string_view{"abc"}), 3, codecs::flow::output_pending));
         moved = std::move(piped);
         BOOST_TEST(receive_all(moved, 1024, output));
-        BOOST_TEST(is_step(moved.send(std::string_view{"def"}), 3, codecs::flow::output_pending));
+        BOOST_TEST(
+            test::is_step(moved.send(std::string_view{"def"}), 3, codecs::flow::output_pending));
         BOOST_TEST(moved.flush().has_value());
         BOOST_TEST(receive_all(moved, 1, output));
         BOOST_TEST_EQ(output, expected_first);
@@ -473,14 +480,16 @@ void moved_from() {
         // moved-to pipe holds the rest of the intermediate.
         auto piped = codecs::pipe(test::doubler{}, two_at_a_time{}, codecs::capacity<8>);
         std::array<char, 2> output{};
-        BOOST_TEST(is_step(piped.send(std::string_view{"abc"}), 3, codecs::flow::output_pending));
-        BOOST_TEST(is_step(piped.receive(output), 2, codecs::flow::output_pending));
+        BOOST_TEST(
+            test::is_step(piped.send(std::string_view{"abc"}), 3, codecs::flow::output_pending));
+        BOOST_TEST(test::is_step(piped.receive(output), 2, codecs::flow::output_pending));
         BOOST_TEST_EQ((std::string_view{output.data(), 2}), "aa");
         auto moved{std::move(piped)};
         std::string rest;
         BOOST_TEST(receive_all(moved, 1024, rest));
         BOOST_TEST_EQ(rest, "bbcc");
-        BOOST_TEST(is_step(moved.send(std::string_view{"d"}), 1, codecs::flow::output_pending));
+        BOOST_TEST(
+            test::is_step(moved.send(std::string_view{"d"}), 1, codecs::flow::output_pending));
         BOOST_TEST(moved.flush().has_value());
         BOOST_TEST(receive_all(moved, 1, rest));
         BOOST_TEST_EQ(rest, "bbccdd");
@@ -493,11 +502,12 @@ void moved_from() {
         // error; the moved-from one starts again.
         auto piped = codecs::pipe(test::doubler{}, test::refusing{});
         std::array<char, 64> output{};
-        BOOST_TEST(is_step(piped.send(std::string_view{"a!"}), 2, codecs::flow::output_pending));
         BOOST_TEST(
-            is_step(piped.receive(std::span{output}.first(1)), 1, codecs::flow::output_pending));
+            test::is_step(piped.send(std::string_view{"a!"}), 2, codecs::flow::output_pending));
+        BOOST_TEST(test::is_step(piped.receive(std::span{output}.first(1)), 1,
+                                 codecs::flow::output_pending));
         // The second part borrows "aa!!" and refuses the first "!" after writing the second "a".
-        BOOST_TEST(is_step(piped.receive(output), 1, codecs::flow::output_pending));
+        BOOST_TEST(test::is_step(piped.receive(output), 1, codecs::flow::output_pending));
         auto moved{std::move(piped)};
         BOOST_TEST(is_invalid_character(moved.receive(output)));
         BOOST_TEST(is_invalid_character(moved.flush()));

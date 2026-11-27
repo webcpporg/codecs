@@ -5,8 +5,8 @@
 // https://www.boost.org/LICENSE_1_0.txt)
 
 // The small checks the stream tests make of a transformer's calls, once for all of them:
-// receive_until_done drains a transformer's output, is_step compares a call's step and
-// failed_with compares a call's error.
+// receive_until_done drains a transformer's output, is_step compares a call's step, is_flow a
+// flush's state and failed_with a call's error.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_STEPS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_STEPS_HPP
@@ -44,6 +44,11 @@ std::size_t receive_until_done(Transformer& transformer, std::size_t span_size) 
 inline bool is_step(codecs::result<codecs::step> const& actual, std::size_t count,
                     codecs::flow flow) {
     return actual.has_value() && actual->count == count && actual->flow == flow;
+}
+
+/** Whether `actual` is the state `flow`. */
+inline bool is_flow(codecs::result<codecs::flow> const& actual, codecs::flow flow) {
+    return actual.has_value() && *actual == flow;
 }
 
 /** Whether `actual` failed with `expected`. */

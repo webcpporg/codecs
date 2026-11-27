@@ -16,6 +16,7 @@
 
 #include "support/counting.hpp"
 
+#include "support/steps.hpp"
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -67,17 +68,6 @@ constexpr std::array<test::packet, 5> packets{
     test::packet{.index = 4, .frames = 2},
 };
 
-/** Whether `actual` is a value of `expected_count` elements and `expected_flow`. */
-bool is_step(codecs::result<codecs::step> const& actual, std::size_t expected_count,
-             codecs::flow expected_flow) {
-    return actual.has_value() && actual->count == expected_count && actual->flow == expected_flow;
-}
-
-/** Whether `actual` is the value `expected_flow`. */
-bool is_flow(codecs::result<codecs::flow> const& actual, codecs::flow expected_flow) {
-    return actual.has_value() && *actual == expected_flow;
-}
-
 /** Whether `actual` is frame `expected_index`, its pixels the index and the three that follow. */
 bool is_frame(test::frame const& actual, std::uint32_t expected_index) {
     bool same = actual.index == expected_index;
@@ -119,11 +109,11 @@ void check_packets_to_frames() {
 
     // The hold-back delays frame 9 until flush.
     test::frame received{};
-    BOOST_TEST(is_flow(decoder.flush(), codecs::flow::output_pending));
-    BOOST_TEST(is_step(decoder.receive(std::span{&received, 1}), 1, codecs::flow::finished));
+    BOOST_TEST(test::is_flow(decoder.flush(), codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(decoder.receive(std::span{&received, 1}), 1, codecs::flow::finished));
     BOOST_TEST(is_frame(received, 9));
-    BOOST_TEST(is_step(decoder.receive(std::span{&received, 1}), 0, codecs::flow::finished));
-    BOOST_TEST(is_step(decoder.send(std::span{packets}.first(1)), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_step(decoder.receive(std::span{&received, 1}), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_step(decoder.send(std::span{packets}.first(1)), 0, codecs::flow::finished));
 }
 
 /** Packets 0 to 3 one by one: a packet of one frame gives nothing until the next packet. */
@@ -132,20 +122,21 @@ void step_through_first_packets(test::packets_to_frames& decoder) {
     std::span<test::packet const> const all{packets};
 
     // Packet 0's frame 0 is held: absorbed, nothing to receive.
-    BOOST_TEST(is_step(decoder.send(all), 1, codecs::flow::needs_input));
-    BOOST_TEST(is_step(decoder.receive(output), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(decoder.send(all), 1, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(decoder.receive(output), 0, codecs::flow::needs_input));
     // Packet 1, of no frame, releases frame 0.
-    BOOST_TEST(is_step(decoder.send(all.subspan(1)), 1, codecs::flow::output_pending));
-    BOOST_TEST(is_step(decoder.send(all.subspan(2)), 0, codecs::flow::output_pending));
-    BOOST_TEST(is_step(decoder.receive(output), 1, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(decoder.send(all.subspan(1)), 1, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(decoder.send(all.subspan(2)), 0, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(decoder.receive(output), 1, codecs::flow::needs_input));
     BOOST_TEST(is_frame(output[0], 0));
     // Packet 2: frame 4 at once, frame 5 held; packet 3 releases 5 and holds 6.
-    BOOST_TEST(is_step(decoder.send(all.subspan(2)), 1, codecs::flow::output_pending));
-    BOOST_TEST(is_step(decoder.send(all.subspan(3)), 0, codecs::flow::output_pending));
-    BOOST_TEST(is_step(decoder.receive(std::span<test::frame>{}), 0, codecs::flow::output_pending));
-    BOOST_TEST(is_step(decoder.receive(output), 1, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(decoder.send(all.subspan(2)), 1, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(decoder.send(all.subspan(3)), 0, codecs::flow::output_pending));
+    BOOST_TEST(
+        test::is_step(decoder.receive(std::span<test::frame>{}), 0, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(decoder.receive(output), 1, codecs::flow::needs_input));
     BOOST_TEST(is_frame(output[0], 4));
-    BOOST_TEST(is_step(decoder.send(all.subspan(3)), 1, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(decoder.send(all.subspan(3)), 1, codecs::flow::output_pending));
 }
 
 /** Packet 4 and flush, after step_through_first_packets: frames 5, 6, 8, then 9 after flush. */
@@ -154,17 +145,17 @@ void step_through_last_packet(test::packets_to_frames& decoder) {
     std::span<test::packet const> const last = std::span{packets}.subspan(4);
 
     // Packet 4 before frame 5 is received is refused; then it releases 6 and gives 8, holding 9.
-    BOOST_TEST(is_step(decoder.send(last), 0, codecs::flow::output_pending));
-    BOOST_TEST(is_step(decoder.receive(output), 1, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(decoder.send(last), 0, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(decoder.receive(output), 1, codecs::flow::needs_input));
     BOOST_TEST(is_frame(output[0], 5));
-    BOOST_TEST(is_step(decoder.send(last), 1, codecs::flow::output_pending));
-    BOOST_TEST(is_step(decoder.receive(output), 2, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(decoder.send(last), 1, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(decoder.receive(output), 2, codecs::flow::needs_input));
     BOOST_TEST(is_frame(output[0], 6));
     BOOST_TEST(is_frame(output[1], 8));
     // flush releases 9; a second flush returns the state.
-    BOOST_TEST(is_flow(decoder.flush(), codecs::flow::output_pending));
-    BOOST_TEST(is_flow(decoder.flush(), codecs::flow::output_pending));
-    BOOST_TEST(is_step(decoder.receive(output), 1, codecs::flow::finished));
+    BOOST_TEST(test::is_flow(decoder.flush(), codecs::flow::output_pending));
+    BOOST_TEST(test::is_flow(decoder.flush(), codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(decoder.receive(output), 1, codecs::flow::finished));
     BOOST_TEST(is_frame(output[0], 9));
 }
 
@@ -176,7 +167,7 @@ void check_packets_to_frames_steps() {
 
     std::array<test::frame, 1> output{};
     decoder.reset();
-    BOOST_TEST(is_step(decoder.receive(output), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(decoder.receive(output), 0, codecs::flow::needs_input));
     std::vector<test::frame> const again = decode_one_by_one(decoder);
     BOOST_TEST_EQ(again.size(), 5U);
 }
@@ -185,17 +176,17 @@ void check_packets_to_frames_steps() {
 void check_packets_to_frames_empty_and_moved() {
     test::packets_to_frames decoder;
     std::array<test::frame, 2> output{};
-    BOOST_TEST(is_flow(decoder.flush(), codecs::flow::finished));
-    BOOST_TEST(is_step(decoder.receive(output), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_flow(decoder.flush(), codecs::flow::finished));
+    BOOST_TEST(test::is_step(decoder.receive(output), 0, codecs::flow::finished));
 
     test::packets_to_frames source;
     BOOST_TEST(
-        is_step(source.send(std::span{packets}.subspan(2)), 1, codecs::flow::output_pending));
+        test::is_step(source.send(std::span{packets}.subspan(2)), 1, codecs::flow::output_pending));
     test::packets_to_frames target{std::move(source)};
-    BOOST_TEST(is_step(target.receive(output), 1, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(target.receive(output), 1, codecs::flow::needs_input));
     BOOST_TEST(is_frame(output[0], 4));
     // NOLINTNEXTLINE(bugprone-use-after-move): a moved-from transformer is reused (Review Focus 5)
-    BOOST_TEST(is_step(source.receive(output), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(source.receive(output), 0, codecs::flow::needs_input));
     std::vector<test::frame> const frames = decode_one_by_one(source);
     BOOST_TEST_EQ(frames.size(), 5U);
     if (!frames.empty()) {

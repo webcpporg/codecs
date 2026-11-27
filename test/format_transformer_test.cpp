@@ -18,6 +18,7 @@
 #include "support/chunkings.hpp"
 #include "support/letters.hpp"
 #include "support/samples.hpp"
+#include "support/steps.hpp"
 #include "support/tagged_letters.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -190,24 +191,6 @@ void invalid_texts_give_the_one_shot_error_after_flush() {
                codecs::error::invalid_length);
 }
 
-/** Receives from `transformer` into `span_size` spans until it needs input or finishes. */
-template <class Transformer>
-std::size_t receive_until_done(Transformer& transformer, std::size_t span_size) {
-    std::vector<typename Transformer::output_type> span_buffer(span_size);
-    std::size_t total = 0;
-    for (;;) {
-        auto const received = transformer.receive(std::span{span_buffer});
-        BOOST_TEST(received.has_value());
-        if (!received) {
-            return total;
-        }
-        total += received->count;
-        if (received->flow != codecs::flow::output_pending) {
-            return total;
-        }
-    }
-}
-
 /**
  The spec's "Send while output is pending", on letters: 64 bytes then 4 more before any receive
  give {64, output_pending} then {0, output_pending}, and the second send is accepted once the
@@ -222,11 +205,11 @@ void send_while_output_is_pending() {
     auto const second = encoder.send(std::span{bytes}.subspan(64));
     BOOST_TEST(second.has_value() && second->count == 0 &&
                second->flow == codecs::flow::output_pending);
-    BOOST_TEST_EQ(receive_until_done(encoder, 100), 128U);
+    BOOST_TEST_EQ(test::receive_until_done(encoder, 100), 128U);
     auto const again = encoder.send(std::span{bytes}.subspan(64));
     BOOST_TEST(again.has_value() && again->count == 4 &&
                again->flow == codecs::flow::output_pending);
-    BOOST_TEST_EQ(receive_until_done(encoder, 3), 8U);
+    BOOST_TEST_EQ(test::receive_until_done(encoder, 3), 8U);
     auto const flushed = encoder.flush();
     BOOST_TEST(flushed.has_value() && flushed.value() == codecs::flow::finished);
     auto const after_end = encoder.send(std::span{bytes}.first(1));
@@ -616,7 +599,7 @@ void a_configuration_fault_comes_from_the_first_stream_call() {
 void an_error_stays_until_reset() {
     auto decoder = codecs::decoder(test::letters);
     BOOST_TEST(decoder.send(test::characters_of("abq")).has_value());
-    BOOST_TEST_EQ(receive_until_done(decoder, 8), 1U);
+    BOOST_TEST_EQ(test::receive_until_done(decoder, 8), 1U);
     auto const flushed = decoder.flush();
     BOOST_TEST(!flushed.has_value() && flushed.error() == codecs::error::invalid_character);
     std::array<std::uint8_t, 4> output{};
@@ -825,12 +808,12 @@ void a_moved_from_transformer_restarts() {
     auto decoder_source = codecs::decoder(test::letters);
     BOOST_TEST(
         decoder_source.send(test::characters_of(std::string_view{text}.substr(0, 3))).has_value());
-    BOOST_TEST_EQ(receive_until_done(decoder_source, 4), 1U);
+    BOOST_TEST_EQ(test::receive_until_done(decoder_source, 4), 1U);
     auto decoder_target = codecs::decoder(test::letters);
     decoder_target = std::move(decoder_source);
     BOOST_TEST(
         decoder_target.send(test::characters_of(std::string_view{text}.substr(3))).has_value());
-    BOOST_TEST_EQ(receive_until_done(decoder_target, 64), bytes.size() - 1);
+    BOOST_TEST_EQ(test::receive_until_done(decoder_target, 64), bytes.size() - 1);
     // NOLINTNEXTLINE(bugprone-use-after-move): a moved-from decoder converts from the start
     auto const decoded = test::stream_whole(decoder_source, std::span{text_chunks}, 5);
     BOOST_TEST(decoded.has_value() && decoded.value() == bytes);

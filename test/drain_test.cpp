@@ -11,6 +11,7 @@
 
 #include "support/doubler.hpp"
 #include "support/failing.hpp"
+#include "support/steps.hpp"
 
 #include <webcpp/codecs.hpp>
 
@@ -58,27 +59,22 @@ struct collector {
     }
 };
 
-/** Whether `drained` is the state `state`. */
-bool is_flow(codecs::result<codecs::flow> const& drained, codecs::flow state) {
-    return drained.has_value() && drained.value() == state;
-}
-
 /** drain stops at needs_input after a send and at finished after flush. */
 void stops() {
     test::doubler transformer;
     collector sink;
     BOOST_TEST(transformer.send(std::string_view{"abc"}).has_value());
-    BOOST_TEST(is_flow(codecs::drain(transformer, sink), codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(codecs::drain(transformer, sink), codecs::flow::needs_input));
     BOOST_TEST_EQ(sink.joined(), "aabbcc");
     BOOST_TEST(sink.pieces_within(codecs::default_capacity_v<char>));
     // Nothing pending: drain returns the state at once and calls no sink.
-    BOOST_TEST(is_flow(codecs::drain(transformer, sink), codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(codecs::drain(transformer, sink), codecs::flow::needs_input));
     BOOST_TEST_EQ(sink.pieces.size(), 1U);
     BOOST_TEST(transformer.send(std::string_view{"de"}).has_value());
     BOOST_TEST(transformer.flush().has_value());
-    BOOST_TEST(is_flow(codecs::drain(transformer, sink), codecs::flow::finished));
+    BOOST_TEST(test::is_flow(codecs::drain(transformer, sink), codecs::flow::finished));
     BOOST_TEST_EQ(sink.joined(), "aabbccddee");
-    BOOST_TEST(is_flow(codecs::drain(transformer, sink), codecs::flow::finished));
+    BOOST_TEST(test::is_flow(codecs::drain(transformer, sink), codecs::flow::finished));
     BOOST_TEST_EQ(sink.pieces.size(), 2U);
 }
 
@@ -87,11 +83,11 @@ void capacity_pieces() {
     test::doubler transformer;
     collector sink;
     BOOST_TEST(transformer.send(std::string_view{"abcdefgh"}).has_value());
-    BOOST_TEST(
-        is_flow(codecs::drain(transformer, sink, codecs::capacity<3>), codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(codecs::drain(transformer, sink, codecs::capacity<3>),
+                             codecs::flow::needs_input));
     BOOST_TEST(transformer.flush().has_value());
-    BOOST_TEST(
-        is_flow(codecs::drain(transformer, sink, codecs::capacity<3>), codecs::flow::finished));
+    BOOST_TEST(test::is_flow(codecs::drain(transformer, sink, codecs::capacity<3>),
+                             codecs::flow::finished));
     BOOST_TEST_EQ(sink.joined(), "aabbccddeeffgghh");
     BOOST_TEST(sink.pieces_within(3));
     BOOST_TEST_EQ(sink.pieces.size(), 6U);
@@ -113,7 +109,7 @@ void span_pieces() {
     BOOST_TEST(transformer.send(std::string_view{"abcdefgh"}).has_value());
     BOOST_TEST(transformer.flush().has_value());
     BOOST_TEST(
-        is_flow(codecs::drain(transformer, sink, std::span{buffer}), codecs::flow::finished));
+        test::is_flow(codecs::drain(transformer, sink, std::span{buffer}), codecs::flow::finished));
     BOOST_TEST_EQ(joined, "aabbccddeeffgghh");
     BOOST_TEST_EQ(pieces, 4U);
     BOOST_TEST(in_buffer);
@@ -144,8 +140,8 @@ void sink_error() {
         all.append(piece.begin(), piece.end());
         return {};
     };
-    BOOST_TEST(is_flow(codecs::drain(transformer, accepting, codecs::capacity<3>),
-                       codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(codecs::drain(transformer, accepting, codecs::capacity<3>),
+                             codecs::flow::needs_input));
     BOOST_TEST_EQ(all, "ddeeffgghh");
 }
 
@@ -155,7 +151,7 @@ void pipes_and_temporaries() {
     std::string joined;
     BOOST_TEST(piped.send(std::string_view{"xyz"}).has_value());
     BOOST_TEST(piped.flush().has_value());
-    BOOST_TEST(is_flow(
+    BOOST_TEST(test::is_flow(
         codecs::drain(
             piped,
             [&joined](std::span<char const> piece) { joined.append(piece.begin(), piece.end()); },
@@ -170,7 +166,7 @@ void pipes_and_temporaries() {
             through_function.append(piece.begin(), piece.end());
         };
     BOOST_TEST(piped.send(std::string_view{"q"}).has_value());
-    BOOST_TEST(is_flow(codecs::drain(piped, function_sink), codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(codecs::drain(piped, function_sink), codecs::flow::needs_input));
     BOOST_TEST_EQ(through_function, "qqqq");
 }
 
@@ -185,7 +181,7 @@ void transformer_error() {
         collector sink;
         BOOST_TEST(piped.send(std::string_view{"ab"}).has_value());
         auto const flushed = piped.flush();
-        BOOST_TEST(is_flow(flushed, codecs::flow::output_pending));
+        BOOST_TEST(test::is_flow(flushed, codecs::flow::output_pending));
         auto const drained = codecs::drain(piped, sink);
         BOOST_TEST(!drained.has_value());
         BOOST_TEST(drained.error() == codecs::error::invalid_character);
@@ -195,7 +191,7 @@ void transformer_error() {
         auto piped = codecs::pipe(test::doubler{}, test::failing{});
         collector sink;
         BOOST_TEST(piped.send(std::string_view{"ab"}).has_value());
-        BOOST_TEST(is_flow(codecs::drain(piped, sink), codecs::flow::needs_input));
+        BOOST_TEST(test::is_flow(codecs::drain(piped, sink), codecs::flow::needs_input));
         auto const flushed = piped.flush();
         BOOST_TEST(!flushed.has_value() && flushed.error() == codecs::error::invalid_character);
         auto const drained = codecs::drain(piped, sink);
@@ -213,8 +209,8 @@ void transformer_error() {
 void empty_buffer() {
     test::doubler transformer;
     collector sink;
-    BOOST_TEST(
-        is_flow(codecs::drain(transformer, sink, std::span<char>{}), codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(codecs::drain(transformer, sink, std::span<char>{}),
+                             codecs::flow::needs_input));
     BOOST_TEST(transformer.send(std::string_view{"a"}).has_value());
     auto const drained = codecs::drain(transformer, sink, std::span<char>{});
     BOOST_TEST(!drained.has_value());

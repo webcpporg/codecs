@@ -11,6 +11,7 @@
 // bounds of a transformer's output).
 
 #include "support/doubler.hpp"
+#include "support/steps.hpp"
 
 #include <webcpp/codecs.hpp>
 
@@ -263,17 +264,6 @@ static_assert(codecs::detail::has_max_output_size<types::constant_bound>);
 static_assert(codecs::detail::has_constant_max_output_size<types::constant_bound>);
 static_assert(!codecs::detail::has_max_output_size<types::member_bound>);
 
-/** Whether `actual` is a value of `expected_count` elements and `expected_flow`. */
-bool is_step(codecs::result<codecs::step> const& actual, std::size_t expected_count,
-             codecs::flow expected_flow) {
-    return actual.has_value() && actual->count == expected_count && actual->flow == expected_flow;
-}
-
-/** Whether `actual` is the value `expected_flow`. */
-bool is_flow(codecs::result<codecs::flow> const& actual, codecs::flow expected_flow) {
-    return actual.has_value() && *actual == expected_flow;
-}
-
 /** The protocol's states, D18's order, over the doubler. */
 void check_protocol() {
     test::doubler transformer;
@@ -281,42 +271,44 @@ void check_protocol() {
     std::array<char, 8> output{};
 
     // A transformer starts in needs_input: a receive gives nothing and says so.
-    BOOST_TEST(is_step(transformer.receive(output), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(transformer.receive(output), 0, codecs::flow::needs_input));
 
     // send accepts all of "ab" and has output; a second send accepts nothing.
-    BOOST_TEST(is_step(transformer.send(input), 2, codecs::flow::output_pending));
-    BOOST_TEST(is_step(transformer.send(input), 0, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(transformer.send(input), 2, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(transformer.send(input), 0, codecs::flow::output_pending));
 
     // An empty span gives nothing and the state.
-    BOOST_TEST(is_step(transformer.receive(std::span<char>{}), 0, codecs::flow::output_pending));
+    BOOST_TEST(
+        test::is_step(transformer.receive(std::span<char>{}), 0, codecs::flow::output_pending));
 
     // A span of 3: "aab", the second 'b' held.
-    BOOST_TEST(
-        is_step(transformer.receive(std::span{output}.first(3)), 3, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(transformer.receive(std::span{output}.first(3)), 3,
+                             codecs::flow::output_pending));
     BOOST_TEST_EQ((std::string_view{output.data(), 3}), "aab");
 
     // A span of 8: the held "b", and everything accepted is processed.
-    BOOST_TEST(is_step(transformer.receive(output), 1, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(transformer.receive(output), 1, codecs::flow::needs_input));
     BOOST_TEST_EQ(output[0], 'b');
-    BOOST_TEST(is_step(transformer.receive(std::span<char>{}), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(transformer.receive(std::span<char>{}), 0, codecs::flow::needs_input));
 
     // The input is free again: a second send is accepted.
-    BOOST_TEST(is_step(transformer.send(std::string_view{"c"}), 1, codecs::flow::output_pending));
-    BOOST_TEST(is_step(transformer.receive(output), 2, codecs::flow::needs_input));
+    BOOST_TEST(
+        test::is_step(transformer.send(std::string_view{"c"}), 1, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(transformer.receive(output), 2, codecs::flow::needs_input));
     BOOST_TEST_EQ((std::string_view{output.data(), 2}), "cc");
 
     // flush with nothing pending: finished; then send and receive give nothing, and a second flush
     // returns the state.
-    BOOST_TEST(is_flow(transformer.flush(), codecs::flow::finished));
-    BOOST_TEST(is_step(transformer.send(input), 0, codecs::flow::finished));
-    BOOST_TEST(is_step(transformer.receive(output), 0, codecs::flow::finished));
-    BOOST_TEST(is_flow(transformer.flush(), codecs::flow::finished));
+    BOOST_TEST(test::is_flow(transformer.flush(), codecs::flow::finished));
+    BOOST_TEST(test::is_step(transformer.send(input), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_step(transformer.receive(output), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_flow(transformer.flush(), codecs::flow::finished));
 
     // reset: needs_input, and send is accepted.
     transformer.reset();
-    BOOST_TEST(is_step(transformer.receive(output), 0, codecs::flow::needs_input));
-    BOOST_TEST(is_step(transformer.send(input), 2, codecs::flow::output_pending));
-    BOOST_TEST(is_step(transformer.receive(output), 4, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(transformer.receive(output), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(transformer.send(input), 2, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(transformer.receive(output), 4, codecs::flow::needs_input));
     BOOST_TEST_EQ((std::string_view{output.data(), 4}), "aabb");
 }
 
@@ -324,53 +316,55 @@ void check_protocol() {
 void check_flush_with_output_pending() {
     test::doubler transformer;
     std::array<char, 8> output{};
-    BOOST_TEST(is_step(transformer.send(std::string_view{"xyz"}), 3, codecs::flow::output_pending));
     BOOST_TEST(
-        is_step(transformer.receive(std::span{output}.first(1)), 1, codecs::flow::output_pending));
-    BOOST_TEST(is_flow(transformer.flush(), codecs::flow::output_pending));
+        test::is_step(transformer.send(std::string_view{"xyz"}), 3, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(transformer.receive(std::span{output}.first(1)), 1,
+                             codecs::flow::output_pending));
+    BOOST_TEST(test::is_flow(transformer.flush(), codecs::flow::output_pending));
     // Nothing more is accepted after flush, even once the output is received.
-    BOOST_TEST(is_step(transformer.send(std::string_view{"w"}), 0, codecs::flow::output_pending));
-    BOOST_TEST(is_flow(transformer.flush(), codecs::flow::output_pending));
-    BOOST_TEST(is_step(transformer.receive(output), 5, codecs::flow::finished));
+    BOOST_TEST(
+        test::is_step(transformer.send(std::string_view{"w"}), 0, codecs::flow::output_pending));
+    BOOST_TEST(test::is_flow(transformer.flush(), codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(transformer.receive(output), 5, codecs::flow::finished));
     BOOST_TEST_EQ((std::string_view{output.data(), 5}), "xyyzz");
-    BOOST_TEST(is_step(transformer.send(std::string_view{"w"}), 0, codecs::flow::finished));
-    BOOST_TEST(is_flow(transformer.flush(), codecs::flow::finished));
+    BOOST_TEST(test::is_step(transformer.send(std::string_view{"w"}), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_flow(transformer.flush(), codecs::flow::finished));
 }
 
 /** flush with nothing sent: finished at once, no output. */
 void check_empty_stream() {
     test::doubler transformer;
     std::array<char, 4> output{};
-    BOOST_TEST(is_step(transformer.send(std::string_view{}), 0, codecs::flow::needs_input));
-    BOOST_TEST(is_flow(transformer.flush(), codecs::flow::finished));
-    BOOST_TEST(is_step(transformer.receive(output), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_step(transformer.send(std::string_view{}), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(transformer.flush(), codecs::flow::finished));
+    BOOST_TEST(test::is_step(transformer.receive(output), 0, codecs::flow::finished));
 }
 
 /** A moved-from doubler is in reset's state and converts a new input from the start. */
 void check_moved_from() {
     std::array<char, 8> output{};
     test::doubler source;
-    BOOST_TEST(is_step(source.send(std::string_view{"pq"}), 2, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(source.send(std::string_view{"pq"}), 2, codecs::flow::output_pending));
     BOOST_TEST(
-        is_step(source.receive(std::span{output}.first(1)), 1, codecs::flow::output_pending));
+        test::is_step(source.receive(std::span{output}.first(1)), 1, codecs::flow::output_pending));
 
     // The target goes on where the source stopped.
     test::doubler target{std::move(source)};
-    BOOST_TEST(is_step(target.receive(output), 3, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(target.receive(output), 3, codecs::flow::needs_input));
     BOOST_TEST_EQ((std::string_view{output.data(), 3}), "pqq");
 
     // NOLINTBEGIN(bugprone-use-after-move): a moved-from transformer is reused (Review Focus 5)
-    BOOST_TEST(is_step(source.receive(output), 0, codecs::flow::needs_input));
-    BOOST_TEST(is_step(source.send(std::string_view{"r"}), 1, codecs::flow::output_pending));
-    BOOST_TEST(is_step(source.receive(output), 2, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(source.receive(output), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(source.send(std::string_view{"r"}), 1, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(source.receive(output), 2, codecs::flow::needs_input));
     BOOST_TEST_EQ((std::string_view{output.data(), 2}), "rr");
 
     // Move assignment alike, from a flushed source.
-    BOOST_TEST(is_flow(source.flush(), codecs::flow::finished));
+    BOOST_TEST(test::is_flow(source.flush(), codecs::flow::finished));
     target = std::move(source);
-    BOOST_TEST(is_step(target.send(std::string_view{"s"}), 0, codecs::flow::finished));
-    BOOST_TEST(is_step(source.send(std::string_view{"s"}), 1, codecs::flow::output_pending));
-    BOOST_TEST(is_step(source.receive(output), 2, codecs::flow::needs_input));
+    BOOST_TEST(test::is_step(target.send(std::string_view{"s"}), 0, codecs::flow::finished));
+    BOOST_TEST(test::is_step(source.send(std::string_view{"s"}), 1, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(source.receive(output), 2, codecs::flow::needs_input));
     BOOST_TEST_EQ((std::string_view{output.data(), 2}), "ss");
     // NOLINTEND(bugprone-use-after-move)
 }
