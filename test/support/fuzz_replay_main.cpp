@@ -30,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -108,8 +109,9 @@ std::vector<std::uint8_t> drawn_input(std::vector<std::vector<std::uint8_t>> con
     std::vector<std::uint8_t> input(webcpp::codecs::test::split_seed_size);
     std::ranges::generate(input, [&stream] { return stream.byte(); });
     if (stream.below(4) == 0) {
-        std::ranges::generate_n(std::back_inserter(input), stream.below(64),
-                                [&stream] { return stream.byte(); });
+        input.resize(input.size() + stream.below(64));
+        std::ranges::generate(std::span{input}.subspan(webcpp::codecs::test::split_seed_size),
+                              [&stream] { return stream.byte(); });
         return input;
     }
     std::vector<std::uint8_t> const& file = corpus[stream.below(corpus.size())];

@@ -40,8 +40,8 @@ FUZZ = <cxxflags>$(FUZZ_FLAGS) <linkflags>$(FUZZ_FLAGS) <variant>release
 # The corpora, one directory a target, one input a file: a split seed of four
 # bytes, which draws the stream's chunks and spans (target.hpp's
 # split_seed_size), the first four bytes of the SHA-256 of the file's name,
-# then the text, as is, with no end of line. Read by the replays at run time from
-# the directory WEBCPP_TEST_CODECS_FUZZ_CORPUS names, with forward slashes
+# then the text, as is, with no end of line. Read by the replays at run time
+# from the directory WEBCPP_TEST_CODECS_FUZZ_CORPUS names, with forward slashes
 # and quoted whole as third_party/Jamfile's blake3_vectors is, so that a path
 # with a space or a backslash survives; webcpp.data gives WASI the directory.
 path-constant FUZZ_CORPUS : corpus ;

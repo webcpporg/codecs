@@ -23,7 +23,7 @@
 
 #include <webcpp/codecs/hex.hpp>
 
-#if defined(__SANITIZE_ADDRESS__)
+#ifdef __SANITIZE_ADDRESS__
 #include <sanitizer/asan_interface.h>
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer)
