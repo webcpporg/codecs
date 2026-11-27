@@ -202,7 +202,10 @@ constexpr void base64_encode_bytes(std::span<std::uint8_t const> input_bytes,
     constexpr std::size_t size_maximum = std::numeric_limits<std::size_t>::max();
     std::size_t const whole_groups = byte_count / 3;
     std::size_t const rest = byte_count % 3;
-    std::size_t const last_group = padded ? (rest == 0 ? 0 : 4) : (rest == 0 ? 0 : rest + 1);
+    std::size_t last_group = 0;
+    if (rest != 0) {
+        last_group = padded ? 4 : rest + 1;
+    }
     if (whole_groups > (size_maximum - last_group) / 4) {
         return size_maximum;
     }
@@ -290,7 +293,7 @@ public:
             secure::constant_time::is_equal_mask(unsigned{code}, unsigned{'='});
         unsigned const not_a_symbol = unsigned{symbol_error} & ~padding_mask;
         // Every character after a group that ended in padding is a fault.
-        unsigned padding_fault = unsigned{pad_seen_};
+        auto padding_fault = static_cast<unsigned>(pad_seen_);
         if (!padded_) {
             padding_fault |= padding_mask;
         }
@@ -321,10 +324,10 @@ public:
         // The bits left at the end of a last short group must be zero.
         unsigned const trailing_bits = ~secure::constant_time::is_zero_mask(unsigned{leftover_});
         unsigned const padding_fault = unsigned{padding_fault_} | trailing_bits;
-        unsigned const character_fault = unsigned{character_fault_};
+        auto const character_fault = static_cast<unsigned>(character_fault_);
         // Bit 0: a bad character. Bit 1: a padding fault, when no character is bad.
-        std::uint8_t faults = static_cast<std::uint8_t>((character_fault & 1U) |
-                                                        (~character_fault & padding_fault & 2U));
+        auto faults = static_cast<std::uint8_t>((character_fault & 1U) |
+                                                (~character_fault & padding_fault & 2U));
         secure::declassify(faults);
         if ((faults & 1U) != 0) {
             return error::invalid_character;
@@ -400,8 +403,10 @@ private:
         leftover_ = static_cast<std::uint8_t>(
             secure::constant_time::select(padding_mask, unsigned{leftover_}, bits & 3U));
         column_ = 3;
-        return reading{.delivers = !is_set_in_the_open(padding_mask),
-                       .byte = static_cast<std::uint8_t>(bits >> 2U)};
+        return reading{
+            .delivers = !is_set_in_the_open(padding_mask),
+            .byte = static_cast<std::uint8_t>(bits >> 2U),
+        };
     }
 
     /**
@@ -409,7 +414,7 @@ private:
      must be zero, after a `=` there is nothing left. A symbol after a `=` is a fault.
     */
     reading read_fourth(unsigned value, unsigned padding_mask, unsigned padding_fault) noexcept {
-        unsigned const padded_third = unsigned{padding_at_third_};
+        auto const padded_third = static_cast<unsigned>(padding_at_third_);
         unsigned const two_bits_left = ~secure::constant_time::is_zero_mask(unsigned{leftover_});
         add_padding_fault(padding_fault | (padding_mask & ~padded_third & two_bits_left) |
                           (padded_third & ~padding_mask));

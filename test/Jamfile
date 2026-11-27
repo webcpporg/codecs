@@ -119,8 +119,8 @@ codecs-run hex : hex_test.cpp ;
 codecs-run hex_stream : hex_stream_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
 # base64 and base64url (D13): RFC 4648's vectors in both alphabets and both
 # paddings, every error of the format, every byte value as a character at each
-# place of a group against a plain reference, the bounds at SIZE_MAX, empty input
-# in every form and a text decoded into its own storage.
+# place of a group against a plain reference, the bounds at SIZE_MAX, empty
+# input in every form and a text decoded into its own storage.
 codecs-run base64 : base64_test.cpp ;
 # base64 as a stream (D20): every chunking equals the one-shot form, its errors
 # included; the protocol's states; a file in fixed chunks with no heap; a

@@ -215,8 +215,12 @@ void base64_typed_decode_into_an_arena() {
                                      codecs::result<std::pmr::vector<std::uint8_t>> const>);
         BOOST_TEST(decoded.has_value());
         BOOST_TEST(decoded.has_value() && std::ranges::equal(decoded.value(), input));
-        BOOST_TEST(decoded.has_value() && decoded.value().get_allocator().resource() == &arena);
-        BOOST_TEST(decoded.has_value() && arena.owns(decoded.value().data()));
+        BOOST_TEST(decoded.has_value());
+        if (decoded.has_value()) {
+            auto const& decoded_vector = decoded.value();
+            BOOST_TEST(decoded_vector.get_allocator().resource() == &arena);
+            BOOST_TEST(arena.owns(decoded_vector.data()));
+        }
     });
     BOOST_TEST_EQ(arena.allocation_count(), 1U);
     std::string const url_text =

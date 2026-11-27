@@ -739,6 +739,29 @@ void over_streams_through_a_pipe() {
 }
 
 /**
+ Streams `input` through `transformer` in chunks of 7 elements, draining each chunk's output into
+ `sink` before the next is sent, then flushes and drains the rest.
+
+ @return Whether every call succeeded.
+*/
+template <class Transformer, class Sink>
+bool stream_in_chunks_of_seven(Transformer& transformer,
+                               std::span<typename Transformer::input_type const> input, Sink sink) {
+    for (std::size_t offset = 0; offset < input.size(); offset += 7) {
+        auto const chunk = input.subspan(offset, std::min<std::size_t>(7, input.size() - offset));
+        std::size_t sent = 0;
+        while (sent < chunk.size()) {
+            auto const accepted = transformer.send(chunk.subspan(sent));
+            if (!accepted || !codecs::drain(transformer, sink)) {
+                return false;
+            }
+            sent += accepted->count;
+        }
+    }
+    return transformer.flush().has_value() && codecs::drain(transformer, sink).has_value();
+}
+
+/**
  The spec's "A stream over equals the one-shot over": 1000 random bytes streamed through
  `pipe(encoder(base64), encoder(hex))` in chunks of 7 and drained into a `std::string` equal the
  one-shot `encode(over{hex, base64}, bytes)`; the decoding pipe gives the bytes back, and the
@@ -751,48 +774,17 @@ void base64_into_hex_through_a_pipe() {
     BOOST_TEST(expected.has_value());
     auto piped = codecs::pipe(codecs::encoder(formats::base64), codecs::encoder(formats::hex));
     std::string streamed;
-    auto const text_sink = [&streamed](std::span<char const> piece) {
-        streamed.append(piece.data(), piece.size());
-    };
-    for (std::size_t offset = 0; offset < bytes.size(); offset += 7) {
-        std::span<std::uint8_t const> const chunk = std::span<std::uint8_t const>{bytes}.subspan(
-            offset, std::min<std::size_t>(7, bytes.size() - offset));
-        std::size_t sent = 0;
-        while (sent < chunk.size()) {
-            auto const accepted = piped.send(chunk.subspan(sent));
-            BOOST_TEST(accepted.has_value());
-            if (!accepted) {
-                return;
-            }
-            sent += accepted->count;
-            BOOST_TEST(codecs::drain(piped, text_sink).has_value());
-        }
-    }
-    BOOST_TEST(piped.flush().has_value());
-    BOOST_TEST(codecs::drain(piped, text_sink).has_value());
+    BOOST_TEST(stream_in_chunks_of_seven(
+        piped, std::span<std::uint8_t const>{bytes},
+        [&streamed](std::span<char const> piece) { streamed.append(piece.data(), piece.size()); }));
     BOOST_TEST(expected.has_value() && streamed == expected.value());
     // The decoding pipe, hex into base64, reads the text back.
     auto unpiped = codecs::pipe(codecs::decoder(formats::hex), codecs::decoder(formats::base64));
     std::vector<std::uint8_t> back;
-    auto const byte_sink = [&back](std::span<std::uint8_t const> piece) {
-        back.insert(back.end(), piece.begin(), piece.end());
-    };
-    for (std::size_t offset = 0; offset < streamed.size(); offset += 7) {
-        std::span<char const> const chunk = test::characters_of(streamed).subspan(
-            offset, std::min<std::size_t>(7, streamed.size() - offset));
-        std::size_t sent = 0;
-        while (sent < chunk.size()) {
-            auto const accepted = unpiped.send(chunk.subspan(sent));
-            BOOST_TEST(accepted.has_value());
-            if (!accepted) {
-                return;
-            }
-            sent += accepted->count;
-            BOOST_TEST(codecs::drain(unpiped, byte_sink).has_value());
-        }
-    }
-    BOOST_TEST(unpiped.flush().has_value());
-    BOOST_TEST(codecs::drain(unpiped, byte_sink).has_value());
+    BOOST_TEST(stream_in_chunks_of_seven(unpiped, test::characters_of(streamed),
+                                         [&back](std::span<std::uint8_t const> piece) {
+                                             back.insert(back.end(), piece.begin(), piece.end());
+                                         }));
     BOOST_TEST(back == bytes);
     // Every chunking of the over's own stream equals its one-shot form.
     std::span<std::uint8_t const> const twenty = std::span<std::uint8_t const>{bytes}.first(20);

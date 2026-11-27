@@ -219,11 +219,13 @@ bool decodes_to(codecs::result<std::vector<std::uint8_t>> const& decoded,
 }
 
 /**
- One vector through every form of one configuration: the default form, the buffer form, the
- tokens, and the decode through the default and the typed forms.
+ One vector's encode through the forms of one configuration: the default form, the buffer form
+ (the characters past the text unchanged, a short buffer refused) and the tokens.
+
+ @return The text the default form gave.
 */
 template <class Format>
-void expect_vector(Format const& format, bool url, rfc_vector const& vector, bool padded) {
+std::string expect_encodes(Format const& format, bool url, rfc_vector const& vector, bool padded) {
     std::string const expected =
         padded ? std::string{vector.padded} : without_padding(vector.padded);
     // The reference agrees with the RFC.
@@ -234,14 +236,12 @@ void expect_vector(Format const& format, bool url, rfc_vector const& vector, boo
                defaulted.value() ==
                    test::reference_base64_encode(test::bytes_of(vector.input), url, padded));
     BOOST_TEST_EQ(codecs::encoded_size(format, vector.input), expected.size());
-    BOOST_TEST_EQ(codecs::max_decoded_size(format, expected) >= vector.input.size(), true);
 
     std::array<char, 16> buffer{};
     buffer.fill('x');
     auto const written = codecs::encode(format, vector.input, std::span{buffer});
     BOOST_TEST(written.has_value() && written.value() == expected.size());
-    BOOST_TEST(std::string_view(buffer.data(), expected.size()) ==
-               test::reference_base64_encode(test::bytes_of(vector.input), url, padded));
+    BOOST_TEST(std::string_view(buffer.data(), expected.size()) == expected);
     // The characters past the text are unchanged.
     BOOST_TEST(std::all_of(buffer.begin() + static_cast<std::ptrdiff_t>(expected.size()),
                            buffer.end(), [](char character) { return character == 'x'; }));
@@ -253,36 +253,50 @@ void expect_vector(Format const& format, bool url, rfc_vector const& vector, boo
     }
 
     auto const returned = codecs::encode(format, vector.input, tokens::return_string);
-    BOOST_TEST(returned.has_value() && returned.value() == defaulted.value());
+    BOOST_TEST(returned.has_value() && returned.value() == expected);
     std::string appended{"<"};
     BOOST_TEST(codecs::encode(format, vector.input, tokens::append_to(appended)).has_value());
-    BOOST_TEST(appended == "<" + defaulted.value());
+    BOOST_TEST(appended == "<" + expected);
     auto const fixed = codecs::encode(format, vector.input, tokens::fixed<8>{});
-    BOOST_TEST(fixed.has_value() && fixed.value().view() == defaulted.value());
+    BOOST_TEST(fixed.has_value() && fixed.value().view() == expected);
+    return expected;
+}
 
-    // Decode: the default form, the typed forms and the tokens.
-    auto const decoded = codecs::decode(format, defaulted.value());
+/**
+ One vector's decode through the forms of one configuration: the default form, the typed forms,
+ the tokens and the buffer form, and the sizes.
+*/
+template <class Format>
+void expect_decodes(Format const& format, rfc_vector const& vector, std::string const& text) {
+    BOOST_TEST_EQ(codecs::max_decoded_size(format, text) >= vector.input.size(), true);
+    auto const decoded = codecs::decode(format, text);
     BOOST_TEST(decodes_to(decoded, vector.input));
-    auto const typed = codecs::decode<std::vector<std::uint8_t>>(format, defaulted.value());
+    auto const typed = codecs::decode<std::vector<std::uint8_t>>(format, text);
     BOOST_TEST(decodes_to(typed, vector.input));
-    auto const fixed_bytes = codecs::decode(format, defaulted.value(), tokens::fixed<6>{});
+    auto const fixed_bytes = codecs::decode(format, text, tokens::fixed<6>{});
     BOOST_TEST(fixed_bytes.has_value() &&
                std::ranges::equal(fixed_bytes.value().view(), test::bytes_of(vector.input)));
     std::vector<std::uint8_t> appended_bytes{0x5a};
-    BOOST_TEST(
-        codecs::decode(format, defaulted.value(), tokens::append_to(appended_bytes)).has_value());
+    BOOST_TEST(codecs::decode(format, text, tokens::append_to(appended_bytes)).has_value());
     BOOST_TEST_EQ(appended_bytes.size(), vector.input.size() + 1);
     std::array<std::uint8_t, 8> byte_buffer{};
-    auto const decoded_count =
-        codecs::decode(format, defaulted.value(), std::span<std::uint8_t>{byte_buffer});
+    auto const decoded_count = codecs::decode(format, text, std::span<std::uint8_t>{byte_buffer});
     BOOST_TEST(decoded_count.has_value() && decoded_count.value() == vector.input.size());
     BOOST_TEST(std::ranges::equal(std::span{byte_buffer}.first(vector.input.size()),
                                   test::bytes_of(vector.input)));
-    BOOST_TEST_EQ(codecs::max_decoded_size(format, defaulted.value()) >= vector.input.size(), true);
-    auto const size = codecs::codec<Format>::decoded_size(format, defaulted.value());
+    auto const size = codecs::codec<Format>::decoded_size(format, text);
     BOOST_TEST(size.has_value() && size.value() == vector.input.size());
-    // The other padding is refused, whichever the format writes (a fault of the text, not of the
-    // format): the unpadded form where the padding is written and the padded one where it is not.
+}
+
+/**
+ One vector through every form of one configuration, and the other padding refused, whichever the
+ format writes (a fault of the text, not of the format): the unpadded form where the padding is
+ written is invalid_length, and the padded one where it is not invalid_padding.
+*/
+template <class Format>
+void expect_vector(Format const& format, bool url, rfc_vector const& vector, bool padded) {
+    std::string const text = expect_encodes(format, url, vector, padded);
+    expect_decodes(format, vector, text);
     if (!vector.padded.empty() && vector.padded.back() == '=') {
         auto const other = padded ? without_padding(vector.padded) : std::string{vector.padded};
         auto const refused = codecs::decode(format, other);
@@ -389,7 +403,8 @@ void expect_refusal(Format const& format, std::string_view text, codecs::error e
  Every error of the format, one input each, with the padding written (base64's default): a
  character outside the alphabet, whitespace and a line break (invalid_character), a length that is
  no multiple of 4 (invalid_length), a `=` against the rules and non-zero trailing bits
- (invalid_padding); the spec's "Zh==", "Zm9v\n", "Zm9v Zm9v", "Zm9" and a base64url character.
+ (invalid_padding); the spec's "Zh==", "Zm9v" and a line feed, "Zm9v Zm9v", "Zm9" and a base64url
+ character.
 */
 void every_error_with_the_padding_written() {
     auto const& base64 = formats::base64;
@@ -525,15 +540,26 @@ void expect_the_reference_reading_everywhere(std::string_view text) {
 /**
  Review Focus 1: each of the 256 byte values as a character, `char` signed, at each place of a
  text, in every configuration: the verdict and the bytes equal a plain reference's. NUL, 0x80 to
- 0xff, the characters one past each range (`/`, `:`, `@`, `[`, `` ` ``, `{`), `=`, and the symbols
- of the other alphabet are among them. The places are the four of a group, in the first group and
- in the last, with the padding written and with it omitted, and as the lone last character of a
- text of 4k + 1 characters.
+ 0xff, the characters one past each range (the slash, the colon, the at sign, `[`, the backquote,
+ `{`), `=`, and the symbols of the other alphabet are among them. The places are the four of a
+ group, in the first group and in the last, with the padding written and with it omitted, and as the
+ lone last character of a text of 4k + 1 characters.
 */
 void every_byte_value_as_a_character() {
-    for (std::string_view const base : {"Zm9vYmFy", "Zm9vYg==", "Zm9vYmE=", "Zm9vYg", "Zm9vYmE",
-                                        "AAAAAAAA", "Zg==", "Zm9v", "Zg", "Zm8", "Zm9vY"}) {
-        std::string text{base};
+    for (std::string_view const base : {
+             "Zm9vYmFy",
+             "Zm9vYg==",
+             "Zm9vYmE=",
+             "Zm9vYg",
+             "Zm9vYmE",
+             "AAAAAAAA",
+             "Zg==",
+             "Zm9v",
+             "Zg",
+             "Zm8",
+             "Zm9vY",
+         }) {
+        std::string const text{base};
         for (std::size_t place = 0; place <= base.size(); ++place) {
             for (unsigned value = 0; value < 256; ++value) {
                 auto const character = static_cast<char>(static_cast<unsigned char>(value));
@@ -609,6 +635,40 @@ void texts_near_the_valid_ones() {
 }
 
 /**
+ A text of `bytes` in `format` decoded into its own storage by the core and by the codec gives the
+ bytes, and one with an invalid last character leaves the storage as it was.
+*/
+template <class Format>
+void expect_in_place(Format const& format, std::vector<std::uint8_t> const& bytes, bool padded) {
+    std::string const text = test::reference_base64_encode(bytes, false, padded);
+    std::vector<char> storage(text.size() + 8, 'q');
+    std::ranges::copy(text, storage.begin());
+    // The bytes are written over the characters, through an unsigned char, which may alias them.
+    std::span<std::uint8_t> const output{reinterpret_cast<std::uint8_t*>(storage.data()),
+                                         storage.size()};
+    auto const written =
+        codecs::decode(format, std::string_view{storage.data(), text.size()}, output);
+    BOOST_TEST(written.has_value() && written.value() == bytes.size());
+    BOOST_TEST(std::ranges::equal(output.first(bytes.size()), bytes));
+    // The codec's own decode, likewise.
+    std::ranges::copy(text, storage.begin());
+    auto const codec_written =
+        base64_codec::decode(format, std::string_view{storage.data(), text.size()}, output);
+    BOOST_TEST(codec_written.has_value() && codec_written.value() == bytes.size());
+    BOOST_TEST(std::ranges::equal(output.first(bytes.size()), bytes));
+    // An invalid last character: nothing is written.
+    if (!text.empty()) {
+        std::ranges::copy(text, storage.begin());
+        storage[text.size() - 1] = '*';
+        std::vector<char> const before = storage;
+        auto const refused =
+            codecs::decode(format, std::string_view{storage.data(), text.size()}, output);
+        BOOST_TEST(!refused.has_value() && refused.error() == codecs::error::invalid_character);
+        BOOST_TEST(storage == before);
+    }
+}
+
+/**
  Review Focus 4: a text decoded into its own storage gives the right bytes, byte `i` written after
  the characters it comes from are read; an invalid one leaves the storage as it was. Both
  paddings, each length of the last group.
@@ -616,38 +676,8 @@ void texts_near_the_valid_ones() {
 void decoding_in_place() {
     for (std::size_t const size : {0U, 1U, 2U, 3U, 4U, 5U, 6U, 31U, 32U, 33U, 100U}) {
         std::vector<std::uint8_t> const bytes = test::random_bytes(size);
-        for (bool const padded : {true, false}) {
-            auto const format =
-                formats::base64(padded ? formats::padding::written : formats::padding::omitted);
-            std::string const text = test::reference_base64_encode(bytes, false, padded);
-            std::vector<char> storage(text.size() + 8, 'q');
-            std::ranges::copy(text, storage.begin());
-            // The bytes are written over the characters, through an unsigned char, which may alias
-            // them.
-            std::span<std::uint8_t> const output{reinterpret_cast<std::uint8_t*>(storage.data()),
-                                                 storage.size()};
-            auto const written =
-                codecs::decode(format, std::string_view{storage.data(), text.size()}, output);
-            BOOST_TEST(written.has_value() && written.value() == size);
-            BOOST_TEST(std::ranges::equal(output.first(size), bytes));
-            // The codec's own decode, likewise.
-            std::ranges::copy(text, storage.begin());
-            auto const codec_written =
-                base64_codec::decode(format, std::string_view{storage.data(), text.size()}, output);
-            BOOST_TEST(codec_written.has_value() && codec_written.value() == size);
-            BOOST_TEST(std::ranges::equal(output.first(size), bytes));
-            // An invalid last character: nothing is written.
-            if (!text.empty()) {
-                std::ranges::copy(text, storage.begin());
-                storage[text.size() - 1] = '*';
-                std::vector<char> const before = storage;
-                auto const refused =
-                    codecs::decode(format, std::string_view{storage.data(), text.size()}, output);
-                BOOST_TEST(!refused.has_value() &&
-                           refused.error() == codecs::error::invalid_character);
-                BOOST_TEST(storage == before);
-            }
-        }
+        expect_in_place(formats::base64, bytes, true);
+        expect_in_place(formats::base64(formats::padding::omitted), bytes, false);
     }
 }
 
@@ -683,39 +713,34 @@ void empty_input_in_every_encode() {
     BOOST_TEST_EQ(codecs::encoded_size(formats::base64url, std::vector<std::uint8_t>{}), 0U);
 }
 
+/** An empty text gives an empty result in every decode form of `format`. */
+template <class Format>
+void expect_empty_text_decodes(Format const& format) {
+    auto const decoded = codecs::decode(format, std::string_view{});
+    BOOST_TEST(decoded.has_value() && decoded.value().empty());
+    auto const fixed_decoded = codecs::decode(format, codecs::text<0>{});
+    BOOST_TEST(fixed_decoded.has_value() && fixed_decoded.value().size() == 0);
+    auto const literal_decoded = codecs::decode(format, "");
+    BOOST_TEST(literal_decoded.has_value() && literal_decoded.value().empty());
+    auto const buffer_decoded =
+        codecs::decode(format, std::string_view{}, std::span<std::uint8_t>{});
+    BOOST_TEST(buffer_decoded.has_value() && buffer_decoded.value() == 0);
+    auto const typed = codecs::decode<std::vector<std::uint8_t>>(format, std::string{});
+    BOOST_TEST(typed.has_value() && typed.value().empty());
+    auto const typed_array = codecs::decode<std::array<std::uint8_t, 0>>(format, "");
+    BOOST_TEST(typed_array.has_value());
+    auto const into_secret = codecs::decode(format, std::string_view{}, tokens::secret);
+    BOOST_TEST(into_secret.has_value() && into_secret.value().empty());
+    auto const size = codecs::codec<Format>::decoded_size(format, std::string_view{});
+    BOOST_TEST(size.has_value() && size.value() == 0);
+    BOOST_TEST_EQ(codecs::max_decoded_size(format, std::string_view{}), 0U);
+}
+
 /** Review Focus 3, the decodes: an empty text gives an empty result in every form. */
 void empty_text_in_every_decode() {
-    for (bool const url : {false, true}) {
-        for (formats::padding const option :
-             {formats::padding::written, formats::padding::omitted}) {
-            auto const check = [&](auto const& format) {
-                auto const decoded = codecs::decode(format, std::string_view{});
-                BOOST_TEST(decoded.has_value() && decoded.value().empty());
-                auto const fixed_decoded = codecs::decode(format, codecs::text<0>{});
-                BOOST_TEST(fixed_decoded.has_value() && fixed_decoded.value().size() == 0);
-                auto const literal_decoded = codecs::decode(format, "");
-                BOOST_TEST(literal_decoded.has_value() && literal_decoded.value().empty());
-                auto const buffer_decoded =
-                    codecs::decode(format, std::string_view{}, std::span<std::uint8_t>{});
-                BOOST_TEST(buffer_decoded.has_value() && buffer_decoded.value() == 0);
-                auto const typed = codecs::decode<std::vector<std::uint8_t>>(format, std::string{});
-                BOOST_TEST(typed.has_value() && typed.value().empty());
-                auto const typed_array = codecs::decode<std::array<std::uint8_t, 0>>(format, "");
-                BOOST_TEST(typed_array.has_value());
-                auto const into_secret = codecs::decode(format, std::string_view{}, tokens::secret);
-                BOOST_TEST(into_secret.has_value() && into_secret.value().empty());
-                auto const size =
-                    codecs::codec<std::remove_cvref_t<decltype(format)>>::decoded_size(
-                        format, std::string_view{});
-                BOOST_TEST(size.has_value() && size.value() == 0);
-                BOOST_TEST_EQ(codecs::max_decoded_size(format, std::string_view{}), 0U);
-            };
-            if (url) {
-                check(formats::base64url(option));
-            } else {
-                check(formats::base64(option));
-            }
-        }
+    for (formats::padding const option : {formats::padding::written, formats::padding::omitted}) {
+        expect_empty_text_decodes(formats::base64(option));
+        expect_empty_text_decodes(formats::base64url(option));
     }
 }
 

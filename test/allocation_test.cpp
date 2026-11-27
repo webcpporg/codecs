@@ -1128,79 +1128,83 @@ void check_base64_one_shot_forms() {
 }
 
 /**
- base64's streams allocate nothing once made (the spec's "Streams allocate nothing", on base64): 1
- MiB of random bytes in random chunks through encoder(base64) piped into decoder(base64) and
- through base64url's, drained into a fixed span and compared as it goes; encoder(base64) and
- decoder(base64), public and secret, streamed, moved and reset; and each and buffered in place over
- encoder(base64).
+ Streams `input`, in random chunks drawn from `generator`, through `transformer`, drained into a
+ fixed span of `Span` elements, and checks that what comes out is `expected`.
+
+ @return Whether every call succeeded and the output is `expected`.
 */
-void check_base64_streams() {
+template <std::size_t Span, class Transformer, class Input, class Output>
+bool stream_in_random_chunks(Transformer& transformer, std::span<Input const> input,
+                             std::span<Output const> expected, std::mt19937_64& generator) {
+    std::size_t compared = 0;
+    bool same = true;
+    auto const sink = [&](std::span<Output const> piece) noexcept {
+        same = same && compared + piece.size() <= expected.size() &&
+               std::ranges::equal(piece, expected.subspan(compared, piece.size()));
+        compared += piece.size();
+    };
+    bool streamed = true;
+    std::array<Output, Span> fixed_span{};
+    for (std::size_t position = 0; position < input.size() && streamed;) {
+        // The engine's output modulo the sizes, through no distribution, whose output is each
+        // standard library's own.
+        auto const drawn = static_cast<std::size_t>(generator() % 3001U);
+        std::size_t const size = std::min(drawn, input.size() - position);
+        auto const sent = transformer.send(input.subspan(position, size));
+        streamed =
+            sent.has_value() && codecs::drain(transformer, sink, std::span{fixed_span}).has_value();
+        position += sent.has_value() ? sent->count : 0;
+    }
+    streamed = streamed && transformer.flush().has_value() &&
+               codecs::drain(transformer, sink, std::span{fixed_span}).has_value();
+    return streamed && same && compared == expected.size();
+}
+
+/**
+ base64's streams of 1 MiB allocate nothing (the spec's "Streams allocate nothing", on base64):
+ random bytes in random chunks through encoder(base64) piped into decoder(base64) and through
+ base64url's, drained into a fixed span and compared as it goes; the text of the bytes decoded by
+ a secret decoder likewise.
+*/
+void check_base64_mebibyte() {
     namespace formats = codecs::formats;
     std::vector<std::uint8_t> input(std::size_t{1024} * 1024);
     // A fixed seed, so that every lane and every run sees the same bytes.
     // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
     std::mt19937_64 generator{20261126};
     std::ranges::generate(input, [&] { return static_cast<std::uint8_t>(generator()); });
-    bool volatile verdict = false;
-    auto const through_a_pipe = [&](auto const& format) {
-        auto piped = codecs::pipe(codecs::encoder(format), codecs::decoder(format));
-        std::size_t compared = 0;
-        bool same = true;
-        auto const sink = [&](std::span<std::uint8_t const> piece) noexcept {
-            same = same && compared + piece.size() <= input.size() &&
-                   std::ranges::equal(piece, std::span{input}.subspan(compared, piece.size()));
-            compared += piece.size();
-        };
-        bool streamed = true;
-        std::array<std::uint8_t, 777> fixed_span{};
-        for (std::size_t position = 0; position < input.size() && streamed;) {
-            // The engine's output modulo the sizes, through no distribution, whose output is each
-            // standard library's own.
-            auto const drawn = static_cast<std::size_t>(generator() % 3001U);
-            std::size_t const size = std::min(drawn, input.size() - position);
-            auto const sent = piped.send(std::span{input}.subspan(position, size));
-            streamed =
-                sent.has_value() && codecs::drain(piped, sink, std::span{fixed_span}).has_value();
-            position += sent.has_value() ? sent->count : 0;
-        }
-        streamed = streamed && piped.flush().has_value() &&
-                   codecs::drain(piped, sink, std::span{fixed_span}).has_value();
-        return streamed && same && compared == input.size();
-    };
-    test::expect_no_allocation("1 MiB through pipe(encoder(base64), decoder(base64))",
-                               [&] { verdict = through_a_pipe(formats::base64); });
-    BOOST_TEST(verdict);
-    test::expect_no_allocation("1 MiB through pipe(encoder(base64url), decoder(base64url))",
-                               [&] { verdict = through_a_pipe(formats::base64url); });
-    BOOST_TEST(verdict);
-
-    // The text of 1 MiB, decoded in random chunks into a fixed span, with no allocation.
     std::string const text = codecs::encode(formats::base64, input).value();
-    test::expect_no_allocation("1 MiB of base64 text through decoder(base64)", [&] {
-        auto decoder = codecs::decoder(formats::base64, codecs::secret_operation);
-        std::size_t compared = 0;
-        bool same = true;
-        auto const sink = [&](std::span<std::uint8_t const> piece) noexcept {
-            same = same && compared + piece.size() <= input.size() &&
-                   std::ranges::equal(piece, std::span{input}.subspan(compared, piece.size()));
-            compared += piece.size();
-        };
-        bool streamed = true;
-        std::array<std::uint8_t, 555> fixed_span{};
-        for (std::size_t position = 0; position < text.size() && streamed;) {
-            auto const drawn = static_cast<std::size_t>(generator() % 3001U);
-            std::size_t const size = std::min(drawn, text.size() - position);
-            auto const sent = decoder.send(test::characters_of(text).subspan(position, size));
-            streamed =
-                sent.has_value() && codecs::drain(decoder, sink, std::span{fixed_span}).has_value();
-            position += sent.has_value() ? sent->count : 0;
-        }
-        streamed = streamed && decoder.flush().has_value() &&
-                   codecs::drain(decoder, sink, std::span{fixed_span}).has_value();
-        verdict = streamed && same && compared == input.size();
+    bool volatile verdict = false;
+    test::expect_no_allocation("1 MiB through pipe(encoder(base64), decoder(base64))", [&] {
+        auto piped =
+            codecs::pipe(codecs::encoder(formats::base64), codecs::decoder(formats::base64));
+        verdict = stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
+                                               std::span<std::uint8_t const>{input}, generator);
     });
     BOOST_TEST(verdict);
+    test::expect_no_allocation("1 MiB through pipe(encoder(base64url), decoder(base64url))", [&] {
+        auto piped =
+            codecs::pipe(codecs::encoder(formats::base64url), codecs::decoder(formats::base64url));
+        verdict = stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
+                                               std::span<std::uint8_t const>{input}, generator);
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("1 MiB of base64 text through decoder(base64)", [&] {
+        auto decoder = codecs::decoder(formats::base64, codecs::secret_operation);
+        verdict = stream_in_random_chunks<555>(decoder, test::characters_of(text),
+                                               std::span<std::uint8_t const>{input}, generator);
+    });
+    BOOST_TEST(verdict);
+}
 
+/**
+ base64's small streams allocate nothing once made: encoder(base64url) and decoder(base64url),
+ public and secret, streamed, moved and reset; and each and buffered in place over
+ encoder(base64).
+*/
+void check_base64_streams() {
+    namespace formats = codecs::formats;
+    bool volatile verdict = false;
     std::array<std::uint8_t, 7> const bytes{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd};
     std::array<char, 12> characters{};
     std::array<std::uint8_t, 9> decoded{};
@@ -1270,6 +1274,7 @@ int main() {
     check_hex_one_shot_forms();
     check_hex_streams();
     check_base64_one_shot_forms();
+    check_base64_mebibyte();
     check_base64_streams();
     return boost::report_errors();
 }

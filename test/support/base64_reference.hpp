@@ -65,36 +65,21 @@ struct reference_reading {
     std::vector<std::uint8_t> bytes;
 };
 
-/** The plain reading of `text`, by the rules of the header's comment. */
-inline reference_reading reference_base64_decode(std::string_view text, bool url, bool padded) {
-    std::string_view const symbols = base64_symbols(url);
-    for (char const character : text) {
-        if (character != '=' && symbols.find(character) == std::string_view::npos) {
-            return {.fault = error::invalid_character, .bytes = {}};
-        }
-    }
-    if (padded ? text.size() % 4 != 0 : text.size() % 4 == 1) {
-        return {.fault = error::invalid_length, .bytes = {}};
-    }
+/**
+ Whether `text`'s `=` are where the padding is: none when the padding is omitted, else at most the
+ two last characters of the text.
+*/
+inline bool reference_padding_in_place(std::string_view text, bool padded) {
     std::size_t trailing = 0;
     while (trailing < text.size() && text[text.size() - 1 - trailing] == '=') {
         ++trailing;
     }
-    std::size_t padding_characters = 0;
-    for (char const character : text) {
-        padding_characters += character == '=' ? 1U : 0U;
-    }
-    if (padding_characters != trailing || trailing > 2 || (!padded && trailing != 0)) {
-        return {.fault = error::invalid_padding, .bytes = {}};
-    }
-    std::vector<unsigned> values;
-    for (char const character : text.substr(0, text.size() - trailing)) {
-        values.push_back(static_cast<unsigned>(symbols.find(character)));
-    }
-    std::size_t const rest = values.size() % 4;
-    if ((rest == 2 && (values.back() & 15U) != 0) || (rest == 3 && (values.back() & 3U) != 0)) {
-        return {.fault = error::invalid_padding, .bytes = {}};
-    }
+    auto const padding_characters = static_cast<std::size_t>(std::ranges::count(text, '='));
+    return padding_characters == trailing && trailing <= 2 && (padded || trailing == 0);
+}
+
+/** The bytes of the 6-bit `values` of a text with no fault: three a group of four, by shifts. */
+inline std::vector<std::uint8_t> reference_base64_bytes(std::vector<unsigned> const& values) {
     std::vector<std::uint8_t> bytes;
     for (std::size_t index = 0; index < values.size(); index += 4) {
         std::size_t const count = std::min<std::size_t>(4, values.size() - index);
@@ -106,7 +91,33 @@ inline reference_reading reference_base64_decode(std::string_view text, bool url
             bytes.push_back(static_cast<std::uint8_t>((group >> (16U - (8U * byte))) & 255U));
         }
     }
-    return {.fault = std::nullopt, .bytes = std::move(bytes)};
+    return bytes;
+}
+
+/** The plain reading of `text`, by the rules of the header's comment. */
+inline reference_reading reference_base64_decode(std::string_view text, bool url, bool padded) {
+    std::string_view const symbols = base64_symbols(url);
+    for (char const character : text) {
+        if (character != '=' && symbols.find(character) == std::string_view::npos) {
+            return {.fault = error::invalid_character, .bytes = {}};
+        }
+    }
+    if (padded ? text.size() % 4 != 0 : text.size() % 4 == 1) {
+        return {.fault = error::invalid_length, .bytes = {}};
+    }
+    if (!reference_padding_in_place(text, padded)) {
+        return {.fault = error::invalid_padding, .bytes = {}};
+    }
+    auto const trailing = static_cast<std::size_t>(std::ranges::count(text, '='));
+    std::vector<unsigned> values;
+    for (char const character : text.substr(0, text.size() - trailing)) {
+        values.push_back(static_cast<unsigned>(symbols.find(character)));
+    }
+    std::size_t const rest = values.size() % 4;
+    if ((rest == 2 && (values.back() & 15U) != 0) || (rest == 3 && (values.back() & 3U) != 0)) {
+        return {.fault = error::invalid_padding, .bytes = {}};
+    }
+    return {.fault = std::nullopt, .bytes = reference_base64_bytes(values)};
 }
 
 }  // namespace webcpp::codecs::test

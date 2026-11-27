@@ -487,38 +487,35 @@ void the_call_that_fails_writes_nothing() {
     BOOST_TEST(std::ranges::all_of(span, [](std::uint8_t byte) { return byte == 0x5a; }));
 }
 
+/** A stream of `format` flushed with nothing sent finishes at once with nothing written. */
+template <class Format>
+void expect_empty_streams_finish(Format const& format) {
+    auto encoder = codecs::encoder(format);
+    auto const flushed = encoder.flush();
+    BOOST_TEST(flushed.has_value() && flushed.value() == codecs::flow::finished);
+    std::array<char, 4> text{};
+    BOOST_TEST(is_step(encoder.receive(text), 0, codecs::flow::finished));
+    auto decoder = codecs::decoder(format);
+    auto const decoder_flushed = decoder.flush();
+    BOOST_TEST(decoder_flushed.has_value() && decoder_flushed.value() == codecs::flow::finished);
+    std::array<std::uint8_t, 4> decoded{};
+    BOOST_TEST(is_step(decoder.receive(decoded), 0, codecs::flow::finished));
+    auto const encoded_nothing =
+        encoder.transform(std::span<std::uint8_t const>{}, std::span<char>{});
+    BOOST_TEST(encoded_nothing.has_value() && encoded_nothing.value() == 0);
+    auto const decoded_nothing =
+        decoder.transform(std::span<char const>{}, std::span<std::uint8_t>{});
+    BOOST_TEST(decoded_nothing.has_value() && decoded_nothing.value() == 0);
+}
+
 /**
  Review Focus 3: a stream flushed with nothing sent finishes at once with nothing written, and
  transform of empty spans writes nothing and returns 0.
 */
 void empty_input() {
-    for (bool const url : {false, true}) {
-        auto const check = [&](auto const& format) {
-            auto encoder = codecs::encoder(format);
-            auto const flushed = encoder.flush();
-            BOOST_TEST(flushed.has_value() && flushed.value() == codecs::flow::finished);
-            std::array<char, 4> text{};
-            BOOST_TEST(is_step(encoder.receive(text), 0, codecs::flow::finished));
-            auto decoder = codecs::decoder(format);
-            auto const decoder_flushed = decoder.flush();
-            BOOST_TEST(decoder_flushed.has_value() &&
-                       decoder_flushed.value() == codecs::flow::finished);
-            std::array<std::uint8_t, 4> decoded{};
-            BOOST_TEST(is_step(decoder.receive(decoded), 0, codecs::flow::finished));
-            auto const encoded_nothing =
-                encoder.transform(std::span<std::uint8_t const>{}, std::span<char>{});
-            BOOST_TEST(encoded_nothing.has_value() && encoded_nothing.value() == 0);
-            auto const decoded_nothing =
-                decoder.transform(std::span<char const>{}, std::span<std::uint8_t>{});
-            BOOST_TEST(decoded_nothing.has_value() && decoded_nothing.value() == 0);
-        };
-        if (url) {
-            check(formats::base64url);
-            check(formats::base64url(formats::padding::written));
-        } else {
-            check(formats::base64);
-            check(formats::base64(formats::padding::omitted));
-        }
+    for (formats::padding const option : {formats::padding::written, formats::padding::omitted}) {
+        expect_empty_streams_finish(formats::base64(option));
+        expect_empty_streams_finish(formats::base64url(option));
     }
 }
 
