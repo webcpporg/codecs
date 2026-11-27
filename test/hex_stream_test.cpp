@@ -32,7 +32,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -404,30 +403,10 @@ void a_file_with_no_heap() {
     BOOST_TEST(decoded == file);
 }
 
-/**
- The wipes of `size` bytes, every byte zero when reported, whose first byte is inside the
- `object_size` bytes at `object`: an object's own storage, alive or destroyed.
-*/
-std::size_t wipes_inside(void const* object, std::size_t object_size, std::size_t size) {
-    auto const* const first = static_cast<unsigned char const*>(object);
-    auto const* const end = first + object_size;
-    std::less<> const before;
-    std::size_t found = 0;
-    for (std::size_t index = 0; index < test::wipes.count && index < test::wipes.entries.size();
-         ++index) {
-        test::wipe_entry const& entry = test::wipes.entries[index];
-        if (entry.size == size && entry.zero && !before(entry.address, first) &&
-            before(entry.address, end)) {
-            ++found;
-        }
-    }
-    return found;
-}
-
 /** The wipes of one byte inside `object`, as @ref wipes_inside counts them. */
 template <class T>
 std::size_t byte_wipes_in(T const& object) {
-    return wipes_inside(&object, sizeof(T), 1);
+    return test::wipes_inside(&object, sizeof(T), 1);
 }
 
 /** The wipes of one byte inside `held` at its destruction, which it is reset to. */
@@ -436,7 +415,7 @@ std::size_t byte_wipes_at_destruction(std::optional<T>& held) {
     void const* const object = &*held;
     test::clear_wipes();
     held.reset();
-    return wipes_inside(object, sizeof(T), 1);
+    return test::wipes_inside(object, sizeof(T), 1);
 }
 
 /**

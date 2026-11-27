@@ -21,6 +21,8 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
+#include <optional>
 
 namespace webcpp::codecs::test {
 
@@ -60,6 +62,40 @@ inline bool wiped(void const* address, std::size_t size) noexcept {
         }
     }
     return false;
+}
+
+/**
+ The wipes of `size` bytes, every byte zero when reported, whose first byte is inside the
+ `object_size` bytes at `object`: an object's own storage, alive or destroyed.
+*/
+inline std::size_t wipes_inside(void const* object, std::size_t object_size, std::size_t size) {
+    auto const* const first = static_cast<unsigned char const*>(object);
+    auto const* const end = first + object_size;
+    std::less<> const before;
+    std::size_t found = 0;
+    for (std::size_t index = 0; index < wipes.count && index < wipes.entries.size(); ++index) {
+        wipe_entry const& entry = wipes.entries[index];
+        if (entry.size == size && entry.zero && !before(entry.address, first) &&
+            before(entry.address, end)) {
+            ++found;
+        }
+    }
+    return found;
+}
+
+/** The wipes of `size` bytes inside `object`, as @ref wipes_inside counts them. */
+template <class T>
+std::size_t wipes_in(T const& object, std::size_t size) {
+    return wipes_inside(&object, sizeof(T), size);
+}
+
+/** The wipes of `size` bytes inside `held` at its destruction, which it is reset to. */
+template <class T>
+std::size_t wipes_at_destruction(std::optional<T>& held, std::size_t size) {
+    void const* const object = &*held;
+    clear_wipes();
+    held.reset();
+    return wipes_inside(object, sizeof(T), size);
 }
 
 }  // namespace webcpp::codecs::test

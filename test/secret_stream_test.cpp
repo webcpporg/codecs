@@ -40,7 +40,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <functional>
 #include <initializer_list>
 #include <optional>
 #include <span>
@@ -403,26 +402,6 @@ std::vector<std::uint8_t> bytes_of(Stream& stream, std::span<std::uint8_t const>
     return output;
 }
 
-/**
- The wipes of `size` bytes, every byte zero when reported, whose first byte is inside the
- `object_size` bytes at `object`: an object's own storage, alive or destroyed.
-*/
-std::size_t wipes_inside(void const* object, std::size_t object_size, std::size_t size) {
-    auto const* const first = static_cast<unsigned char const*>(object);
-    auto const* const end = first + object_size;
-    std::less<> const before;
-    std::size_t found = 0;
-    for (std::size_t index = 0; index < test::wipes.count && index < test::wipes.entries.size();
-         ++index) {
-        test::wipe_entry const& entry = test::wipes.entries[index];
-        if (entry.size == size && entry.zero && !before(entry.address, first) &&
-            before(entry.address, end)) {
-            ++found;
-        }
-    }
-    return found;
-}
-
 /** The wipes of `size` bytes, every byte zero when reported, wherever they were. */
 std::size_t wipes_of_size(std::size_t size) {
     std::size_t found = 0;
@@ -434,24 +413,6 @@ std::size_t wipes_of_size(std::size_t size) {
         }
     }
     return found;
-}
-
-/** The wipes of `size` bytes inside `object`, as @ref wipes_inside counts them. */
-template <class T>
-std::size_t wipes_in(T const& object, std::size_t size) {
-    return wipes_inside(&object, sizeof(T), size);
-}
-
-/**
- Destroys the object `holder` holds and returns the wipes of `size` bytes inside the storage it
- had, as @ref wipes_inside counts them.
-*/
-template <class T>
-std::size_t wipes_at_destruction(std::optional<T>& holder, std::size_t size) {
-    void const* const storage = &*holder;
-    test::clear_wipes();
-    holder.reset();
-    return wipes_inside(storage, sizeof(T), size);
 }
 
 /**
@@ -594,7 +555,7 @@ void a_secret_encoders_pending_state_is_wiped() {
     test::clear_wipes();
     std::optional<secret_encoder> target;
     target.emplace(std::move(*source));
-    BOOST_TEST_EQ(wipes_in(*source, 1), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*source, 1), 1U);
     std::string rest;
     BOOST_TEST(stream_guarded(*target, std::span<std::uint8_t const>{}, 1, rest));
     BOOST_TEST_EQ(text.substr(0, 1) + rest, text);
@@ -607,14 +568,14 @@ void a_secret_encoders_pending_state_is_wiped() {
     BOOST_TEST(target->receive(letter).has_value());
     test::clear_wipes();
     target->reset();
-    BOOST_TEST_EQ(wipes_in(*target, 1), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*target, 1), 1U);
     BOOST_TEST_EQ(text_of(*target, input, 2), text);
 
     // The destruction of each wipes.
     BOOST_TEST(target->send(input).has_value());
     BOOST_TEST(target->receive(letter).has_value());
-    BOOST_TEST_EQ(wipes_at_destruction(target, 1), 1U);
-    BOOST_TEST_EQ(wipes_at_destruction(source, 1), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(target, 1), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(source, 1), 1U);
 
     // A move assignment wipes the source as the move does.
     secret_encoder assigned{test::letters};
@@ -624,7 +585,7 @@ void a_secret_encoders_pending_state_is_wiped() {
     test::clear_wipes();
     assigned = std::move(moved);
     // NOLINTNEXTLINE(bugprone-use-after-move,hicpp-invalid-access-moved): the case under test
-    BOOST_TEST_EQ(wipes_in(moved, 1), 1U);
+    BOOST_TEST_EQ(test::wipes_in(moved, 1), 1U);
     BOOST_TEST_EQ(text_of(moved, input, 3), text);
 }
 
@@ -649,7 +610,7 @@ void a_secret_decoders_pending_state_is_wiped() {
     test::clear_wipes();
     std::optional<secret_decoder> target;
     target.emplace(std::move(*source));
-    BOOST_TEST_EQ(wipes_in(*source, 1), 2U);
+    BOOST_TEST_EQ(test::wipes_in(*source, 1), 2U);
     std::vector<std::uint8_t> rest{input[0]};
     BOOST_TEST(stream_guarded(*target, test::characters_of(text).subspan(3), 1, rest));
     BOOST_TEST(rest == expected);
@@ -660,9 +621,9 @@ void a_secret_decoders_pending_state_is_wiped() {
 
     test::clear_wipes();
     target->reset();
-    BOOST_TEST_EQ(wipes_in(*target, 1), 2U);
-    BOOST_TEST_EQ(wipes_at_destruction(target, 1), 2U);
-    BOOST_TEST_EQ(wipes_at_destruction(source, 1), 2U);
+    BOOST_TEST_EQ(test::wipes_in(*target, 1), 2U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(target, 1), 2U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(source, 1), 2U);
 }
 
 /**
@@ -770,8 +731,8 @@ void a_secret_base64_streams_state_is_wiped() {
     test::clear_wipes();
     std::optional<base64_secret_encoder> target;
     target.emplace(std::move(*source));
-    BOOST_TEST_EQ(wipes_in(*source, 3), 1U);
-    BOOST_TEST_EQ(wipes_in(*source, 4), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*source, 3), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*source, 4), 1U);
     BOOST_TEST(guarded([&] { return target->flush(); }).has_value());
     std::string rest;
     BOOST_TEST(stream_guarded(*target, std::span<std::uint8_t const>{}, 1, rest));
@@ -786,16 +747,16 @@ void a_secret_base64_streams_state_is_wiped() {
     BOOST_TEST(guarded([&] { return target->receive(characters); }).has_value());
     test::clear_wipes();
     guarded([&] { target->reset(); });
-    BOOST_TEST_EQ(wipes_in(*target, 3), 1U);
-    BOOST_TEST_EQ(wipes_in(*target, 4), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*target, 3), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*target, 4), 1U);
     BOOST_TEST_EQ(text_of(*target, input, 2), text);
 
     // The destruction of each wipes.
     target->reset();
     BOOST_TEST(target->send(input).has_value());
     BOOST_TEST(target->receive(characters).has_value());
-    BOOST_TEST_EQ(wipes_at_destruction(target, 3), 1U);
-    BOOST_TEST_EQ(wipes_at_destruction(source, 3), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(target, 3), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(source, 3), 1U);
     BOOST_TEST(!secure::dit_is_set());
 
     // The decoder: a group's bits, the masks and the padding seen, six bytes wiped as one, and
@@ -811,8 +772,8 @@ void a_secret_base64_streams_state_is_wiped() {
     test::clear_wipes();
     std::optional<base64_secret_decoder> decoder_target;
     decoder_target.emplace(std::move(*decoder_source));
-    BOOST_TEST_EQ(wipes_in(*decoder_source, 6), 1U);
-    BOOST_TEST_EQ(wipes_in(*decoder_source, 2), 2U);
+    BOOST_TEST_EQ(test::wipes_in(*decoder_source, 6), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*decoder_source, 2), 2U);
     std::vector<std::uint8_t> decoded(bytes.begin(), bytes.begin() + 4);
     BOOST_TEST(stream_guarded(*decoder_target, test::characters_of(text).subspan(6), 3, decoded));
     BOOST_TEST(std::ranges::equal(decoded, input));
@@ -822,10 +783,10 @@ void a_secret_base64_streams_state_is_wiped() {
     decoder_target->reset();
     test::clear_wipes();
     guarded([&] { decoder_target->reset(); });
-    BOOST_TEST_EQ(wipes_in(*decoder_target, 6), 1U);
-    BOOST_TEST_EQ(wipes_in(*decoder_target, 2), 2U);
-    BOOST_TEST_EQ(wipes_at_destruction(decoder_target, 6), 1U);
-    BOOST_TEST_EQ(wipes_at_destruction(decoder_source, 6), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*decoder_target, 6), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*decoder_target, 2), 2U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(decoder_target, 6), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(decoder_source, 6), 1U);
 }
 
 /**
@@ -851,7 +812,7 @@ void a_secret_pipes_intermediate_is_wiped() {
     test::clear_wipes();
     std::optional<secret_pipe> target;
     target.emplace(std::move(*source));
-    BOOST_TEST_EQ(wipes_in(*source, intermediate_size), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*source, intermediate_size), 1U);
     std::string rest;
     BOOST_TEST(stream_guarded(*target, std::span<std::uint8_t const>{}, 8, rest));
     BOOST_TEST(rest.empty());
@@ -860,16 +821,16 @@ void a_secret_pipes_intermediate_is_wiped() {
 
     test::clear_wipes();
     target->reset();
-    BOOST_TEST_EQ(wipes_in(*target, intermediate_size), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*target, intermediate_size), 1U);
     BOOST_TEST_EQ(text_of(*target, input, 64), text);
-    BOOST_TEST_EQ(wipes_at_destruction(target, intermediate_size), 1U);
-    BOOST_TEST_EQ(wipes_at_destruction(source, intermediate_size), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(target, intermediate_size), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(source, intermediate_size), 1U);
 
     // A public pipe wipes nothing of its own.
     std::optional<public_pipe> public_holder;
     public_holder.emplace(codecs::encoder(test::letters), codecs::encoder(test::letters));
     BOOST_TEST_EQ(text_of(*public_holder, input, 64).size(), text.size());
-    BOOST_TEST_EQ(wipes_at_destruction(public_holder, intermediate_size), 0U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(public_holder, intermediate_size), 0U);
 }
 
 /**
@@ -893,8 +854,8 @@ void a_secret_buffereds_storage_is_wiped() {
     test::clear_wipes();
     std::optional<secret_buffered> target;
     target.emplace(std::move(*source));
-    BOOST_TEST_EQ(wipes_in(*source, 31), 1U);
-    BOOST_TEST_EQ(wipes_in(*source, 62), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*source, 31), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*source, 62), 1U);
     std::string rest{letter[0]};
     BOOST_TEST(stream_guarded(*target, std::span<std::uint8_t const>{}, 4, rest));
     BOOST_TEST_EQ(rest, text);
@@ -903,11 +864,11 @@ void a_secret_buffereds_storage_is_wiped() {
 
     test::clear_wipes();
     target->reset();
-    BOOST_TEST_EQ(wipes_in(*target, 31), 1U);
-    BOOST_TEST_EQ(wipes_in(*target, 62), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*target, 31), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*target, 62), 1U);
     BOOST_TEST_EQ(text_of(*target, input, 64), text);
-    BOOST_TEST_EQ(wipes_at_destruction(target, 62), 1U);
-    BOOST_TEST_EQ(wipes_at_destruction(source, 31), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(target, 62), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(source, 31), 1U);
 }
 
 /**
@@ -931,7 +892,7 @@ void a_secret_eachs_storage_is_wiped() {
     test::clear_wipes();
     std::optional<secret_each> target;
     target.emplace(std::move(*source));
-    BOOST_TEST_EQ(wipes_in(*source, 2), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*source, 2), 1U);
     std::string rest{letter[0]};
     BOOST_TEST(stream_guarded(*target, std::span{input}.subspan(1), 1, rest));
     BOOST_TEST_EQ(rest, text);
@@ -940,9 +901,9 @@ void a_secret_eachs_storage_is_wiped() {
 
     test::clear_wipes();
     target->reset();
-    BOOST_TEST_EQ(wipes_in(*target, 2), 1U);
-    BOOST_TEST_EQ(wipes_at_destruction(target, 2), 1U);
-    BOOST_TEST_EQ(wipes_at_destruction(source, 2), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*target, 2), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(target, 2), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(source, 2), 1U);
 }
 
 /**
@@ -1012,7 +973,7 @@ void a_move_assignment_wipes_what_the_target_held() {
         BOOST_TEST(received.has_value() && received->flow == codecs::flow::needs_input);
         test::clear_wipes();
         target = std::move(source);
-        BOOST_TEST_EQ(wipes_in(target, intermediate_size), 1U);
+        BOOST_TEST_EQ(test::wipes_in(target, intermediate_size), 1U);
         BOOST_TEST_EQ(text_of(target, input, 64), letters_of_letters(input));
     }
     {
@@ -1024,8 +985,8 @@ void a_move_assignment_wipes_what_the_target_held() {
         BOOST_TEST(target.flush().has_value());
         test::clear_wipes();
         target = std::move(source);
-        BOOST_TEST_EQ(wipes_in(target, 31), 1U);
-        BOOST_TEST_EQ(wipes_in(target, 62), 1U);
+        BOOST_TEST_EQ(test::wipes_in(target, 31), 1U);
+        BOOST_TEST_EQ(test::wipes_in(target, 62), 1U);
         BOOST_TEST_EQ(text_of(target, input, 64), text);
     }
     {
@@ -1039,7 +1000,7 @@ void a_move_assignment_wipes_what_the_target_held() {
         BOOST_TEST(first.has_value() && first->flow == codecs::flow::output_pending);
         test::clear_wipes();
         target = std::move(source);
-        BOOST_TEST_EQ(wipes_in(target, 2), 1U);
+        BOOST_TEST_EQ(test::wipes_in(target, 2), 1U);
         BOOST_TEST_EQ(text_of(target, input, 1), text);
     }
 }

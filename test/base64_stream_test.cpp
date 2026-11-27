@@ -36,7 +36,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <functional>
 #include <optional>
 #include <random>
 #include <span>
@@ -649,41 +648,6 @@ void a_file_with_no_heap() {
 }
 
 /**
- The wipes of `size` bytes, every byte zero when reported, whose first byte is inside the
- `object_size` bytes at `object`: an object's own storage, alive or destroyed.
-*/
-std::size_t wipes_inside(void const* object, std::size_t object_size, std::size_t size) {
-    auto const* const first = static_cast<unsigned char const*>(object);
-    auto const* const end = first + object_size;
-    std::less<> const before;
-    std::size_t found = 0;
-    for (std::size_t index = 0; index < test::wipes.count && index < test::wipes.entries.size();
-         ++index) {
-        test::wipe_entry const& entry = test::wipes.entries[index];
-        if (entry.size == size && entry.zero && !before(entry.address, first) &&
-            before(entry.address, end)) {
-            ++found;
-        }
-    }
-    return found;
-}
-
-/** The wipes of `size` bytes inside `object`, as @ref wipes_inside counts them. */
-template <class T>
-std::size_t wipes_in(T const& object, std::size_t size) {
-    return wipes_inside(&object, sizeof(T), size);
-}
-
-/** The wipes of `size` bytes inside `held` at its destruction, which it is reset to. */
-template <class T>
-std::size_t wipes_at_destruction(std::optional<T>& held, std::size_t size) {
-    void const* const object = &*held;
-    test::clear_wipes();
-    held.reset();
-    return wipes_inside(object, sizeof(T), size);
-}
-
-/**
  A secret stream wipes its pending state (D21): the encoder's waiting bytes (3) and characters
  (4), and the decoder's six bytes of bits and masks, its two held bytes and its two waiting bytes,
  in the source after a move, at reset and at destruction; a public stream wipes nothing. The encoder
@@ -699,8 +663,8 @@ void a_secret_streams_state_is_wiped() {
     BOOST_TEST(is_step(encoder->receive(text), 40, codecs::flow::needs_input));
     test::clear_wipes();
     secret_stream_encoder moved_encoder{std::move(*encoder)};
-    BOOST_TEST_EQ(wipes_in(*encoder, 3), 1U);
-    BOOST_TEST_EQ(wipes_in(*encoder, 4), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*encoder, 3), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*encoder, 4), 1U);
     BOOST_TEST(moved_encoder.flush().has_value());
     BOOST_TEST(is_step(moved_encoder.receive(text), 4, codecs::flow::finished));
     // The moved-to encoder holds the byte again: its reset and destruction wipe it.
@@ -709,9 +673,9 @@ void a_secret_streams_state_is_wiped() {
     BOOST_TEST(moved_encoder.receive(text).has_value());
     test::clear_wipes();
     moved_encoder.reset();
-    BOOST_TEST_EQ(wipes_in(moved_encoder, 3), 1U);
-    BOOST_TEST_EQ(wipes_in(moved_encoder, 4), 1U);
-    BOOST_TEST_EQ(wipes_at_destruction(encoder, 3), 1U);
+    BOOST_TEST_EQ(test::wipes_in(moved_encoder, 3), 1U);
+    BOOST_TEST_EQ(test::wipes_in(moved_encoder, 4), 1U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(encoder, 3), 1U);
 
     std::optional<secret_stream_decoder> decoder;
     decoder.emplace(formats::base64);
@@ -720,13 +684,13 @@ void a_secret_streams_state_is_wiped() {
     BOOST_TEST(is_step(decoder->receive(decoded), 4, codecs::flow::needs_input));
     test::clear_wipes();
     secret_stream_decoder moved_decoder{std::move(*decoder)};
-    BOOST_TEST_EQ(wipes_in(*decoder, 6), 1U);
-    BOOST_TEST_EQ(wipes_in(*decoder, 2), 2U);
+    BOOST_TEST_EQ(test::wipes_in(*decoder, 6), 1U);
+    BOOST_TEST_EQ(test::wipes_in(*decoder, 2), 2U);
     test::clear_wipes();
     moved_decoder.reset();
-    BOOST_TEST_EQ(wipes_in(moved_decoder, 6), 1U);
-    BOOST_TEST_EQ(wipes_in(moved_decoder, 2), 2U);
-    BOOST_TEST_EQ(wipes_at_destruction(decoder, 6), 1U);
+    BOOST_TEST_EQ(test::wipes_in(moved_decoder, 6), 1U);
+    BOOST_TEST_EQ(test::wipes_in(moved_decoder, 2), 2U);
+    BOOST_TEST_EQ(test::wipes_at_destruction(decoder, 6), 1U);
     BOOST_TEST_EQ(test::wipes.count, 3U);
 
     // A public stream wipes nothing.
