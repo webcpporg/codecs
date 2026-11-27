@@ -202,10 +202,16 @@ void expect_the_one_shot_verdict(std::string_view text) {
 */
 void invalid_texts_give_the_one_shot_error_after_flush() {
     std::string const high_character{'a', 'b', static_cast<char>(0xc1), 'b'};
-    for (std::string_view const text :
-         {std::string_view{"abq"}, std::string_view{"abc"}, std::string_view{"qbc"},
-          std::string_view{"abcdeq"}, std::string_view{"abc\n"}, std::string_view{"0g"},
-          std::string_view{"g0"}, std::string_view{high_character}}) {
+    for (std::string_view const text : {
+             std::string_view{"abq"},
+             std::string_view{"abc"},
+             std::string_view{"qbc"},
+             std::string_view{"abcdeq"},
+             std::string_view{"abc\n"},
+             std::string_view{"0g"},
+             std::string_view{"g0"},
+             std::string_view{high_character},
+         }) {
         BOOST_TEST(!codecs::decode(formats::hex, text).has_value());
         expect_the_one_shot_verdict(text);
     }
@@ -269,12 +275,9 @@ void send_while_output_is_pending() {
     BOOST_TEST((decoded == std::array<std::uint8_t, 2>{0xab, 0xcd}));
 }
 
-/**
- The spec's "After the end and after an error": a finished hex encoder's send is {0, finished};
- a decoder whose flush reported invalid_character returns it from both receives after, and from
- every call, and decodes a valid text after reset.
-*/
-void after_the_end_and_after_an_error() {
+/** The spec's "After the end and after an error", its first half: a finished hex encoder's send is
+ {0, finished}, and so is every call after. */
+void after_the_end() {
     std::array<std::uint8_t, 2> const bytes{0x12, 0x34};
     auto encoder = codecs::encoder(formats::hex);
     BOOST_TEST(encoder.send(bytes).has_value());
@@ -286,36 +289,42 @@ void after_the_end_and_after_an_error() {
     BOOST_TEST(second_flush.has_value() && second_flush.value() == codecs::flow::finished);
     std::array<char, 4> text{};
     BOOST_TEST(is_step(encoder.receive(text), 0, codecs::flow::finished));
+}
 
+/** Whether `actual` failed with `expected`. */
+template <class Result>
+bool failed_with(Result const& actual, codecs::error expected) {
+    return !actual.has_value() && actual.error() == expected;
+}
+
+/**
+ The spec's "After the end and after an error", its second half: a decoder whose flush reported
+ invalid_character returns it from both receives after, writing nothing, and from every call, and
+ decodes a valid text after reset; an odd length is invalid_length, from flush when nothing is
+ still borrowed.
+*/
+void after_an_error() {
     auto decoder = codecs::decoder(formats::hex);
     BOOST_TEST(decoder.send(characters_of("0g12")).has_value());
     std::array<std::uint8_t, 4> decoded{};
     BOOST_TEST(is_step(decoder.receive(decoded), 2, codecs::flow::needs_input));
-    auto const failed = decoder.flush();
-    BOOST_TEST(!failed.has_value() && failed.error() == codecs::error::invalid_character);
+    BOOST_TEST(failed_with(decoder.flush(), codecs::error::invalid_character));
     decoded.fill(0x5a);
-    auto const first = decoder.receive(decoded);
-    auto const second = decoder.receive(decoded);
-    BOOST_TEST(!first.has_value() && first.error() == codecs::error::invalid_character);
-    BOOST_TEST(!second.has_value() && second.error() == codecs::error::invalid_character);
+    BOOST_TEST(failed_with(decoder.receive(decoded), codecs::error::invalid_character));
+    BOOST_TEST(failed_with(decoder.receive(decoded), codecs::error::invalid_character));
     BOOST_TEST(std::ranges::all_of(decoded, [](std::uint8_t byte) { return byte == 0x5a; }));
-    auto const sent = decoder.send(characters_of("12"));
-    BOOST_TEST(!sent.has_value() && sent.error() == codecs::error::invalid_character);
-    auto const flushed_again = decoder.flush();
-    BOOST_TEST(!flushed_again.has_value() &&
-               flushed_again.error() == codecs::error::invalid_character);
+    BOOST_TEST(failed_with(decoder.send(characters_of("12")), codecs::error::invalid_character));
+    BOOST_TEST(failed_with(decoder.flush(), codecs::error::invalid_character));
     decoder.reset();
     BOOST_TEST(is_step(decoder.send(characters_of("C0fFeE")), 6, codecs::flow::output_pending));
     BOOST_TEST(decoder.flush().has_value());
     BOOST_TEST(is_step(decoder.receive(decoded), 3, codecs::flow::finished));
     BOOST_TEST(decoded[0] == 0xc0 && decoded[1] == 0xff && decoded[2] == 0xee);
 
-    // An odd length after flush: invalid_length, from flush when nothing is still borrowed.
     decoder.reset();
     BOOST_TEST(decoder.send(characters_of("abc")).has_value());
     BOOST_TEST(is_step(decoder.receive(decoded), 1, codecs::flow::needs_input));
-    auto const odd = decoder.flush();
-    BOOST_TEST(!odd.has_value() && odd.error() == codecs::error::invalid_length);
+    BOOST_TEST(failed_with(decoder.flush(), codecs::error::invalid_length));
 }
 
 /**
@@ -530,7 +539,8 @@ int main() {
     every_chunking_equals_the_one_shot_form();
     invalid_texts_give_the_one_shot_error_after_flush();
     send_while_output_is_pending();
-    after_the_end_and_after_an_error();
+    after_the_end();
+    after_an_error();
     empty_input();
     a_moved_from_stream_converts_from_the_start(codecs::encoder(formats::hex),
                                                 codecs::decoder(formats::hex));

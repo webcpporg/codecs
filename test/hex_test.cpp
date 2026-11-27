@@ -175,15 +175,15 @@ struct base16_vector {
 };
 
 /** RFC 4648 section 10's base16 vectors. */
-constexpr std::array<base16_vector, 7> rfc4648_base16{{
-    {.input = "", .upper = ""},
-    {.input = "f", .upper = "66"},
-    {.input = "fo", .upper = "666F"},
-    {.input = "foo", .upper = "666F6F"},
-    {.input = "foob", .upper = "666F6F62"},
-    {.input = "fooba", .upper = "666F6F6261"},
-    {.input = "foobar", .upper = "666F6F626172"},
-}};
+constexpr std::array<base16_vector, 7> rfc4648_base16{
+    base16_vector{.input = "", .upper = ""},
+    base16_vector{.input = "f", .upper = "66"},
+    base16_vector{.input = "fo", .upper = "666F"},
+    base16_vector{.input = "foo", .upper = "666F6F"},
+    base16_vector{.input = "foob", .upper = "666F6F62"},
+    base16_vector{.input = "fooba", .upper = "666F6F6261"},
+    base16_vector{.input = "foobar", .upper = "666F6F626172"},
+};
 
 /** Whether `decoded` holds the bytes of `expected`. */
 bool decodes_to(codecs::result<std::vector<std::uint8_t>> const& decoded,
@@ -360,49 +360,55 @@ std::array<int, 256> plain_table() {
 }
 
 /**
+ Decodes the pair `first` and `second` into one byte and checks the verdict against `expected`, the
+ plain table's: the byte `expected_byte`, or invalid_character with nothing written.
+*/
+void expect_pair_verdict(char first, char second, bool expected_valid, unsigned expected_byte) {
+    std::array<char, 2> const text{first, second};
+    std::string_view const view{text.data(), text.size()};
+    std::array<std::uint8_t, 1> decoded{0x5a};
+    auto const written = codecs::decode(formats::hex, view, std::span{decoded});
+    auto const size = hex_codec::decoded_size(formats::hex, view);
+    if (!expected_valid) {
+        BOOST_TEST(!written.has_value() && written.error() == codecs::error::invalid_character);
+        BOOST_TEST(!size.has_value() && size.error() == codecs::error::invalid_character);
+        BOOST_TEST_EQ(decoded[0], 0x5aU);
+        return;
+    }
+    BOOST_TEST(written.has_value() && written.value() == 1);
+    BOOST_TEST(size.has_value() && size.value() == 1);
+    BOOST_TEST_EQ(decoded[0], expected_byte);
+}
+
+/**
  Review Focus 1: each of the 256 byte values as a character, `char` signed, at the first and the
  second place of a pair, and as the lone last character of a text of an odd length: the verdict and
- the byte equal a plain table's. NUL, 0x80 to 0xff and the characters one past each range (`/`,
- `:`, `@`, `G`, `` ` ``, `g`) are invalid_character; a lone valid digit is invalid_length, and a
- lone invalid one invalid_character, the lowest value (B23).
+ the byte equal a plain table's. NUL, 0x80 to 0xff and the characters one past each range (the
+ slash, the colon, the at sign, `G`, the backquote and `g`) are invalid_character; a lone valid
+ digit is invalid_length, and a lone invalid one invalid_character, the lowest value (B23).
 */
 void every_byte_value_as_a_character() {
     std::array<int, 256> const table = plain_table();
     for (unsigned value = 0; value < 256; ++value) {
         int const expected = table[value];
+        bool const valid = expected >= 0;
+        auto const nibble = static_cast<unsigned>(valid ? expected : 0);
         auto const character = static_cast<char>(static_cast<unsigned char>(value));
-        for (std::size_t const place : {std::size_t{0}, std::size_t{1}}) {
-            std::array<char, 2> text{'0', '0'};
-            text[place] = character;
-            std::string_view const view{text.data(), text.size()};
-            std::array<std::uint8_t, 1> decoded{0x5a};
-            auto const written = codecs::decode(formats::hex, view, std::span{decoded});
-            auto const size = hex_codec::decoded_size(formats::hex, view);
-            if (expected < 0) {
-                BOOST_TEST(!written.has_value() &&
-                           written.error() == codecs::error::invalid_character);
-                BOOST_TEST(!size.has_value() && size.error() == codecs::error::invalid_character);
-                BOOST_TEST_EQ(decoded[0], 0x5aU);
-            } else {
-                BOOST_TEST(written.has_value() && written.value() == 1);
-                BOOST_TEST(size.has_value() && size.value() == 1);
-                unsigned const shift = place == 0 ? 4U : 0U;
-                BOOST_TEST_EQ(decoded[0], static_cast<unsigned>(expected) << shift);
-            }
-        }
-        std::array<char, 3> odd{'a', 'B', character};
+        expect_pair_verdict(character, '0', valid, nibble << 4U);
+        expect_pair_verdict('0', character, valid, nibble);
+        std::array<char, 3> const odd{'a', 'B', character};
         auto const odd_size =
             hex_codec::decoded_size(formats::hex, std::string_view{odd.data(), odd.size()});
-        BOOST_TEST(!odd_size.has_value());
-        BOOST_TEST(odd_size.error() == (expected < 0 ? codecs::error::invalid_character
-                                                     : codecs::error::invalid_length));
+        BOOST_TEST(!odd_size.has_value() &&
+                   odd_size.error() ==
+                       (valid ? codecs::error::invalid_length : codecs::error::invalid_character));
     }
 }
 
 /**
  The spec's "Format: hex" refusals: an odd length is invalid_length, any other character
- invalid_character, and the lowest value wins when both are found (B23); "abc\n" is
- invalid_character.
+ invalid_character, and the lowest value wins when both are found (B23); "abc" and a line
+ feed is invalid_character.
 */
 void the_refusals() {
     BOOST_TEST(codecs::decode(formats::hex, std::string_view{"abc\n"}).error() ==
@@ -441,8 +447,10 @@ void decoding_in_place() {
     auto const written =
         codecs::decode(formats::hex, std::string_view{buffer.data(), buffer.size()}, bytes);
     BOOST_TEST(written.has_value() && written.value() == 16);
-    std::array<std::uint8_t, 16> const expected{0x00, 0xff, 0x7f, 0x80, 0xde, 0xad, 0xbe, 0xef,
-                                                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef};
+    std::array<std::uint8_t, 16> const expected{
+        0x00, 0xff, 0x7f, 0x80, 0xde, 0xad, 0xbe, 0xef,
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+    };
     BOOST_TEST(std::ranges::equal(bytes.first(16), expected));
     // The characters past the bytes are untouched.
     BOOST_TEST(std::string_view(buffer.data() + 16, 16) == text.substr(16));
@@ -464,10 +472,10 @@ void decoding_in_place() {
 }
 
 /**
- Review Focus 3: empty input in every form gives an empty result: the default results in place and
- on the heap, the buffer forms (0 written), the tokens, the typed decodes and the sizes.
+ Review Focus 3, the encodes: empty input in every form gives an empty result: the default results
+ in place and on the heap, the buffer form (0 written), the tokens and the size.
 */
-void empty_input_in_every_form() {
+void empty_input_in_every_encode() {
     std::array<std::uint8_t, 0> const nothing{};
     auto const fixed = codecs::encode(formats::hex, nothing);
     static_assert(std::is_same_v<decltype(fixed), codecs::result<codecs::text<0>> const>);
@@ -485,10 +493,13 @@ void empty_input_in_every_form() {
     BOOST_TEST(codecs::encode(formats::hex, nothing, tokens::append_to(kept)).has_value());
     BOOST_TEST(kept == "kept");
     BOOST_TEST_EQ(codecs::encoded_size(formats::hex, std::vector<std::uint8_t>{}), 0U);
+}
 
+/** Review Focus 3, the decodes: an empty text gives an empty result in every form. */
+void empty_text_in_every_decode() {
     auto const decoded = codecs::decode(formats::hex, std::string_view{});
     BOOST_TEST(decoded.has_value() && decoded.value().empty());
-    auto const fixed_decoded = codecs::decode(formats::hex, fixed.value());
+    auto const fixed_decoded = codecs::decode(formats::hex, codecs::text<0>{});
     BOOST_TEST(fixed_decoded.has_value() && fixed_decoded.value().view().empty());
     auto const literal_decoded = codecs::decode(formats::hex, "");
     BOOST_TEST(literal_decoded.has_value() && literal_decoded.value().empty());
@@ -532,7 +543,8 @@ int main() {
     every_byte_value_as_a_character();
     the_refusals();
     decoding_in_place();
-    empty_input_in_every_form();
+    empty_input_in_every_encode();
+    empty_text_in_every_decode();
     every_byte_round_trips();
     return boost::report_errors();
 }

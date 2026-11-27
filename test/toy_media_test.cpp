@@ -398,7 +398,7 @@ void packets_to_hex() {
     text.fill(0);
     auto bounded_pipeline = codecs::pipe(
         codecs::pipe(test::packets_to_frames{},
-                     codecs::each(test::frame_to_bytes_bounded{}, codecs::capacity<16>)),
+                     codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<16>)),
         codecs::encoder(codecs::formats::hex));
     static_assert(std::is_same_v<decltype(bounded_pipeline)::input_type, test::packet>);
     static_assert(std::is_same_v<decltype(bounded_pipeline)::output_type, char>);

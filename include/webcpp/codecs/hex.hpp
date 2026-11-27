@@ -132,8 +132,8 @@ struct codec<formats::hex_t> {
      @return The bytes, or @ref error::invalid_character for a character that is no hex digit,
      else @ref error::invalid_length for an odd length.
     */
-    static result<std::size_t> decoded_size(formats::hex_t const& format_value,
-                                            std::string_view text_characters) noexcept {
+    [[nodiscard]] static result<std::size_t> decoded_size(
+        formats::hex_t const& format_value, std::string_view text_characters) noexcept {
         static_cast<void>(format_value);
         if (auto const fault = detail::hex_verdict(detail::hex_invalid_mask(text_characters),
                                                    text_characters.size())) {
@@ -151,9 +151,9 @@ struct codec<formats::hex_t> {
      @return The characters written, or @ref error::output_too_small, with nothing written, when
      `output_characters` cannot hold them.
     */
-    static result<std::size_t> encode(formats::hex_t const& format_value,
-                                      std::span<std::uint8_t const> input_bytes,
-                                      std::span<char> output_characters) noexcept {
+    [[nodiscard]] static result<std::size_t> encode(formats::hex_t const& format_value,
+                                                    std::span<std::uint8_t const> input_bytes,
+                                                    std::span<char> output_characters) noexcept {
         std::size_t const written_size = encoded_size(format_value, input_bytes);
         if (output_characters.size() < written_size) {
             return error::output_too_small;
@@ -173,9 +173,9 @@ struct codec<formats::hex_t> {
      @return The bytes written, or the text's error as `decoded_size` gives it, else
      @ref error::output_too_small, with nothing written.
     */
-    static result<std::size_t> decode(formats::hex_t const& format_value,
-                                      std::string_view text_characters,
-                                      std::span<std::uint8_t> output_bytes) noexcept {
+    [[nodiscard]] static result<std::size_t> decode(formats::hex_t const& format_value,
+                                                    std::string_view text_characters,
+                                                    std::span<std::uint8_t> output_bytes) noexcept {
         result<std::size_t> const decoded_count = decoded_size(format_value, text_characters);
         if (!decoded_count) {
             return decoded_count;
@@ -287,7 +287,7 @@ struct stream_codec<formats::hex_t> {
          @param input The bytes to encode.
          @return The bytes accepted and the state after.
         */
-        result<step> send(std::span<std::uint8_t const> input) noexcept {
+        [[nodiscard]] result<step> send(std::span<std::uint8_t const> input) noexcept {
             if (state() != flow::needs_input) {
                 return step{.count = 0, .flow = state()};
             }
@@ -302,7 +302,7 @@ struct stream_codec<formats::hex_t> {
          @param output The span to write into.
          @return The digits written and the state after.
         */
-        result<step> receive(std::span<char> output) noexcept {
+        [[nodiscard]] result<step> receive(std::span<char> output) noexcept {
             std::size_t written = 0;
             if (has_pending_ && written < output.size()) {
                 output[written++] = pending_;
@@ -333,7 +333,7 @@ struct stream_codec<formats::hex_t> {
 
          @return `flow::output_pending` while digits remain, else `flow::finished`.
         */
-        result<flow> flush() noexcept {
+        [[nodiscard]] result<flow> flush() noexcept {
             flushed_ = true;
             return state();
         }
@@ -481,7 +481,7 @@ struct stream_codec<formats::hex_t> {
          @param input The digits to decode.
          @return The digits accepted and the state after, or the error found after `flush`.
         */
-        result<step> send(std::span<char const> input) noexcept {
+        [[nodiscard]] result<step> send(std::span<char const> input) noexcept {
             if (failed()) {
                 return error_;
             }
@@ -503,7 +503,7 @@ struct stream_codec<formats::hex_t> {
          @param output The span to write into.
          @return The bytes written and the state after, or the error.
         */
-        result<step> receive(std::span<std::uint8_t> output) noexcept {
+        [[nodiscard]] result<step> receive(std::span<std::uint8_t> output) noexcept {
             if (failed()) {
                 return error_;
             }
@@ -523,7 +523,8 @@ struct stream_codec<formats::hex_t> {
                 }
                 detail::hex_reading const low_digit = detail::hex_nibble(borrowed_[position_++]);
                 invalid_mask_ |= low_digit.invalid_mask;
-                output[written++] = static_cast<std::uint8_t>((held_ << 4U) | low_digit.value);
+                output[written++] = static_cast<std::uint8_t>((static_cast<unsigned>(held_) << 4U) |
+                                                              low_digit.value);
                 has_held_ = false;
             }
             hold_lone_digit();
@@ -539,7 +540,7 @@ struct stream_codec<formats::hex_t> {
 
          @return `flow::output_pending` while bytes remain, else `flow::finished`, or the error.
         */
-        result<flow> flush() noexcept {
+        [[nodiscard]] result<flow> flush() noexcept {
             if (failed()) {
                 return error_;
             }

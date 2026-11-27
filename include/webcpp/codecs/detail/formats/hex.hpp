@@ -37,10 +37,12 @@ namespace webcpp::codecs::detail {
  @return The character.
 */
 [[nodiscard]] constexpr char hex_character(std::uint8_t nibble, char letter_base) noexcept {
-    std::uint8_t const digit_mask = secure::constant_time::is_less_mask<std::uint8_t>(nibble, 10);
-    auto const digit = static_cast<std::uint8_t>('0' + nibble);
-    auto const letter =
-        static_cast<std::uint8_t>(static_cast<std::uint8_t>(letter_base) + nibble - 10);
+    // In unsigned, a mask word of secure's that no promotion turns signed.
+    auto const value = static_cast<unsigned>(nibble);
+    auto const digit_mask = secure::constant_time::is_less_mask(value, 10U);
+    unsigned const digit = '0' + value;
+    unsigned const letter =
+        static_cast<unsigned>(static_cast<std::uint8_t>(letter_base)) + value - 10U;
     return static_cast<char>(secure::constant_time::select(digit_mask, digit, letter));
 }
 
@@ -60,16 +62,17 @@ struct hex_reading {
  @return Its nibble and the mask of whether it is no hex digit.
 */
 [[nodiscard]] constexpr hex_reading hex_nibble(char character) noexcept {
-    auto const code = static_cast<std::uint8_t>(character);
-    std::uint8_t const digit_mask =
-        secure::constant_time::is_in_range_mask<std::uint8_t>(code, '0', '9');
-    std::uint8_t const lower_mask =
-        secure::constant_time::is_in_range_mask<std::uint8_t>(code, 'a', 'f');
-    std::uint8_t const upper_mask =
-        secure::constant_time::is_in_range_mask<std::uint8_t>(code, 'A', 'F');
-    auto const digit_value = static_cast<std::uint8_t>(code - '0');
-    auto const lower_value = static_cast<std::uint8_t>(code - ('a' - 10));
-    auto const upper_value = static_cast<std::uint8_t>(code - ('A' - 10));
+    // The byte value first, then the unsigned mask word of secure's.
+    auto const code = static_cast<unsigned>(static_cast<std::uint8_t>(character));
+    auto const digit_mask =
+        secure::constant_time::is_in_range_mask(code, unsigned{'0'}, unsigned{'9'});
+    auto const lower_mask =
+        secure::constant_time::is_in_range_mask(code, unsigned{'a'}, unsigned{'f'});
+    auto const upper_mask =
+        secure::constant_time::is_in_range_mask(code, unsigned{'A'}, unsigned{'F'});
+    unsigned const digit_value = code - unsigned{'0'};
+    unsigned const lower_value = code - (unsigned{'a'} - 10U);
+    unsigned const upper_value = code - (unsigned{'A'} - 10U);
     return hex_reading{
         .value = static_cast<std::uint8_t>((digit_mask & digit_value) | (lower_mask & lower_value) |
                                            (upper_mask & upper_value)),
@@ -123,8 +126,8 @@ constexpr void hex_encode_bytes(std::span<std::uint8_t const> input_bytes,
 constexpr void hex_decode_pairs(std::string_view text_characters,
                                 std::span<std::uint8_t> output_bytes) noexcept {
     for (std::size_t byte_index = 0; byte_index < output_bytes.size(); ++byte_index) {
-        std::uint8_t const high_nibble = hex_nibble(text_characters[2 * byte_index]).value;
-        std::uint8_t const low_nibble = hex_nibble(text_characters[(2 * byte_index) + 1]).value;
+        unsigned const high_nibble = hex_nibble(text_characters[2 * byte_index]).value;
+        unsigned const low_nibble = hex_nibble(text_characters[(2 * byte_index) + 1]).value;
         output_bytes[byte_index] = static_cast<std::uint8_t>((high_nibble << 4U) | low_nibble);
     }
 }
