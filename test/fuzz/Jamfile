@@ -1,0 +1,74 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+# Fuzzing (D15): the own lane fuzz, one target per decoder and one for over,
+# each <name>_fuzz.cpp a libFuzzer target whose checks are target.hpp's: no
+# crash, no heap in the buffer form, the stream split where the input chooses
+# equal to the one-shot form, and the round trip (pre-flight F8). Each format's
+# task adds its target, its corpus and its line below; hex's and over's first.
+project : requirements <library>/webcpp/codecs//codecs ;
+
+import webcpp regex ;
+
+webcpp.targets native wasip2 wasip3 emscripten ;
+
+webcpp.original node ;
+
+# libFuzzer is clang's, and the lane runs it on Linux: elsewhere, and with
+# GCC, the targets are not built. secure's test/constant_time/Jamfile rule,
+# copied.
+rule clang-on-linux ( properties * )
+{
+    if ! <target-os>linux in $(properties) || ! <toolset>clang in $(properties)
+    {
+        return <build>no ;
+    }
+}
+
+# libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer, which stops
+# at its first report (pre-flight F6: it would otherwise print and go on, and
+# libFuzzer exit 0). 240 s for the driver: 60 of fuzzing, the corpus's copy,
+# the start and a crash's report (pre-flight F5).
+FUZZ_FLAGS = -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all ;
+FUZZ = <cxxflags>$(FUZZ_FLAGS) <linkflags>$(FUZZ_FLAGS) <variant>release
+    <debug-symbols>on <conditional>@clang-on-linux <webcpp-drive-timeout>240 ;
+
+# The corpora, one directory a target, read by the replays at run time from
+# the directory WEBCPP_TEST_CODECS_FUZZ_CORPUS names, with forward slashes
+# and quoted whole as third_party/Jamfile's blake3_vectors is, so that a path
+# with a space or a backslash survives; webcpp.data gives WASI the directory.
+path-constant FUZZ_CORPUS : corpus ;
+.corpus = [ regex.replace $(FUZZ_CORPUS) "\\\\" "/" ] ;
+
+# Each target is replayed on every lane, with exceptions on and off, over its
+# corpus and 4096 inputs of a fixed xorshift stream: the assertions run
+# everywhere with no fuzzing engine (support/fuzz_replay_main.cpp, which
+# counts the heap through support/counting.hpp). libFuzzer runs it natively on
+# Linux for 60 s from a copy of its corpus (fuzz.mjs), with the heap counted
+# by the sanitizer's hooks (libfuzzer_hooks.cpp, pre-flight F7). requirements
+# go to the three programs: percent's names /webcpp/codecs//percent (F9).
+rule codecs-fuzz ( name : requirements * )
+{
+    local replay = $(name)_fuzz.cpp ../support/fuzz_replay_main.cpp ;
+    local inputs = [ glob corpus/$(name)/* ] ;
+    local data = <define>"\"WEBCPP_TEST_CODECS_FUZZ_CORPUS=\\\"$(.corpus)/$(name)\\\"\""
+        [ webcpp.data $(FUZZ_CORPUS)/$(name) ] <dependency>$(inputs) ;
+    webcpp.run $(name)_replay : $(replay) : $(data) $(requirements) ;
+    webcpp.run $(name)_replay_no_exceptions : $(replay)
+      : $(data) $(requirements) <exception-handling>off ;
+    webcpp.drive $(name)_fuzz : $(name)_fuzz.cpp libfuzzer_hooks.cpp
+      : $(FUZZ) $(requirements) : fuzz.mjs
+      : --corpus $(FUZZ_CORPUS)/$(name) --seconds 60 : native ;
+}
+
+# hex: RFC 4648's base16 texts, an odd one, one of each class of character
+# that is no hex digit, and one of both faults.
+codecs-fuzz hex ;
+# over{hex, hex}: the RFC's texts twice encoded, an inner text in upper case,
+# and each link's faults.
+codecs-fuzz over ;
+
+webcpp.lane fuzz : hex_fuzz over_fuzz : native ;

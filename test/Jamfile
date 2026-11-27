@@ -148,3 +148,7 @@ build-project messages ;
 # The own lane constant-time: memcheck, MemorySanitizer and dudect over every
 # constant-time format, with planted leaks that must fail.
 build-project constant_time ;
+
+# The own lane fuzz: libFuzzer on Linux over every decoder and over, and each
+# target replayed here on every lane, over its corpus and a fixed stream.
+build-project fuzz ;
