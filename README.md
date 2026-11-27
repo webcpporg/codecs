@@ -29,3 +29,7 @@ From the superproject's root:
 ## Licence
 
 Distributed under the Boost Software License, Version 1.0 (`LICENSE_1_0.txt`).
+
+base58's public conversion, in `include/webcpp/codecs/detail/formats/base58.hpp`, follows Bitcoin
+Core's `EncodeBase58` and `DecodeBase58` (`src/base58.cpp`), whose MIT notice is kept, unchanged, in
+`LICENSE-BITCOIN.txt`; it adds no licence to codecs' code, which is BSL-1.0 only.

@@ -43,4 +43,7 @@ build-project drain_of_one_shot ;
 build-project refused_pair_hex ;
 build-project bech32_maximum_length_too_small ;
 build-project bech32_capacity_above_maximum ;
+build-project drain_of_base58 ;
+build-project base58_alphabet_not_distinct ;
+build-project base58_with_checksum_unseen ;
 build-project pipe_char_to_packet ;

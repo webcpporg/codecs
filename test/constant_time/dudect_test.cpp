@@ -26,7 +26,13 @@
 // random bytes, both valid, encoded unmeasured), the same text through the secret stream decoder,
 // bech32's encode of a secure::secret<32> (class 0 zeros, class 1 random), and the decode of an
 // invalid text whose one character outside the alphabet lies where a class puts it (class 0 the
-// first of the data, class 1 anywhere in it), invalid_character in both. Each case is measured once
+// first of the data, class 1 anywhere in it), invalid_character in both; base58's secret decode of
+// the 44 characters of 32 bytes into a secure::secret<32> (class 0 the text of 0xc0 then zeros,
+// class 1 the text of random bytes whose two top bits are set, so that both texts are 44
+// characters and decode to 32 bytes: the lengths, which are public, are equal), its secret encode
+// of such a secure::secret<32>, and the secret decode of the 50 characters of such 32 bytes and the
+// tests' checksum (test::base58_with_checksum), its checksum compared inside the guard. Each case
+// is measured once
 // more as its A/A control (<case>_aa), both classes the class 0 input, prepared by the same
 // instructions. `--case <name>` measures one case alone. Each operation is secret, so that it holds
 // secure's timing guard, which sets DIT where the CPU has it, as a program's secret operation
@@ -37,8 +43,11 @@
 
 #include "dudect.hpp"
 
+#include "../support/base58_checksum.hpp"
+
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/base32.hpp>
+#include <webcpp/codecs/base58.hpp>
 #include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
@@ -279,6 +288,65 @@ void measure_base32_cases(test::case_results& results, test::case_selection cons
     static_cast<void>(character_sink);
 }
 
+/**
+ * base58's cases, its secret operations: 32 bytes, 0xc0 then zeros for class 0 and random for
+ * class 1, their two top bits set in both by the same instructions, so that every text is of one
+ * length (44 characters, 50 with the tests' checksum) and decodes to 32 bytes; each text encoded
+ * unmeasured, by the public conversion of public bytes.
+ */
+void measure_base58_cases(test::case_results& results, test::case_selection const& selection) {
+    std::uint8_t volatile byte_sink = 0;  // keeps an operation from being optimised away
+    char volatile character_sink = 0;
+    std::array<std::uint8_t, 32> fixed_bytes{};
+    fixed_bytes[0] = 0xc0;
+    std::array<std::uint8_t, 32> drawn_bytes{};
+    std::array<char, 44> text{};
+    std::array<char, 50> checksummed_text{};
+    auto const prepare = [&]<bool Control>(int which, auto& generator) {
+        test::choose<Control>(which, generator, fixed_bytes, drawn_bytes);
+        drawn_bytes[0] = static_cast<std::uint8_t>(drawn_bytes[0] | 0xc0U);
+        static_cast<void>(codecs::encode(formats::base58, drawn_bytes, std::span{text}));
+        static_cast<void>(
+            codecs::encode(test::base58_with_checksum, drawn_bytes, std::span{checksummed_text}));
+    };
+
+    // base58 decode: the text of 0xc0 and zeros, against the text of random bytes.
+    measure_with_control(results, selection, "base58_decode", prepare,
+                         [&] {
+                             auto const key = codecs::decode<secure::secret<32>>(
+                                 formats::base58, std::string_view{text.data(), text.size()});
+                             byte_sink = key ? key->bytes()[0] : std::uint8_t{0};
+                         },
+                         {{"text", text.data()}});
+
+    // base58 encode: 0xc0 and zeros, against random bytes, from a secure::secret<32>.
+    secure::secret<32> key;
+    measure_with_control(
+        results, selection, "base58_encode",
+        [&]<bool Control>(int which, auto& generator) {
+            prepare.template operator()<Control>(which, generator);
+            std::ranges::copy(drawn_bytes, key.writable().begin());
+        },
+        [&] {
+            auto const encoded = codecs::encode(formats::base58, key);
+            character_sink = encoded ? encoded->data()[0] : '\0';
+        },
+        {{"key", key.bytes().data()}});
+
+    // base58 decode with the tests' checksum: the same bytes and their checksum.
+    measure_with_control(
+        results, selection, "base58_checksum_decode", prepare,
+        [&] {
+            auto const decoded = codecs::decode<secure::secret<32>>(
+                test::base58_with_checksum,
+                std::string_view{checksummed_text.data(), checksummed_text.size()});
+            byte_sink = decoded ? decoded->bytes()[0] : std::uint8_t{0};
+        },
+        {{"text", checksummed_text.data()}});
+    static_cast<void>(byte_sink);
+    static_cast<void>(character_sink);
+}
+
 }  // namespace
 
 // NOLINTNEXTLINE(misc-const-correctness): main's arguments have the type the standard gives them
@@ -317,6 +385,12 @@ int main(int argc, char** argv) {
                                                  "bech32_encode_aa",
                                                  "bech32_character_layout",
                                                  "bech32_character_layout_aa",
+                                                 "base58_decode",
+                                                 "base58_decode_aa",
+                                                 "base58_encode",
+                                                 "base58_encode_aa",
+                                                 "base58_checksum_decode",
+                                                 "base58_checksum_decode_aa",
                                              });
     if (!selection) {
         return 2;
@@ -521,6 +595,8 @@ int main(int argc, char** argv) {
                 decoded ? decoded->bytes()[0] : static_cast<std::uint8_t>(decoded.error().value());
         },
         {{"text", bech32_text.data()}});
+
+    measure_base58_cases(results, *selection);
 
     static_cast<void>(byte_sink);
     static_cast<void>(character_sink);

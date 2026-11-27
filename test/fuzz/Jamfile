@@ -104,5 +104,16 @@ codecs-fuzz bech32 ;
 codecs-fuzz bech32m ;
 codecs-fuzz bech32_words ;
 
+# base58 and base58 with the tests' checksum, each streamed through buffered in
+# place (F8): Bitcoin Core's texts, a run of `1`s and of `z`s at the bound and
+# one past it, whose payload passes it, a text past the bound, one of each
+# class of character outside the alphabet (`0`, `O`, `I`, `l`, the characters
+# one past each range, NUL, a space, high bytes), and two faults; with the
+# checksum, valid texts and each with its last character changed, texts of
+# fewer bytes than the checksum. An input's first 100 bytes are made a valid
+# text (base58_target.hpp).
+codecs-fuzz base58 ;
+codecs-fuzz base58_with_checksum ;
+
 webcpp.lane fuzz : hex_fuzz over_fuzz base32_fuzz base32hex_fuzz base64_fuzz base64url_fuzz
-    bech32_fuzz bech32m_fuzz bech32_words_fuzz : native ;
+    bech32_fuzz bech32m_fuzz bech32_words_fuzz base58_fuzz base58_with_checksum_fuzz : native ;

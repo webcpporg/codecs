@@ -15,6 +15,7 @@
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/base32.hpp>
+#include <webcpp/codecs/base58.hpp>
 #include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
@@ -745,3 +746,57 @@ static_assert(noexcept(std::declval<bech32_decoder&>().flush()));
 static_assert(noexcept(std::declval<bech32_decoder&>().reset()));
 static_assert(noexcept(std::declval<bech32_decoder const&>().human_readable_part()));
 static_assert(noexcept(std::declval<secret_bech32_decoder&>().flush()));
+
+// base58 (Task 19, owner decisions 24 and 25): its codec's six functions and their secret overloads
+// are noexcept, as are its buffer forms, its fixed and secret fixed results and buffered over its
+// encoder in place, its scratch in place; a heap result, a heap token and buffered on the heap are
+// not.
+using base58_codec = codecs::codec<formats::base58_bitcoin_t>;
+namespace base58_detail = codecs::detail;
+static_assert(noexcept(base58_codec::max_encoded_size(0)));
+static_assert(noexcept(base58_codec::max_decoded_size(0)));
+static_assert(noexcept(base58_codec::encoded_size(formats::base58,
+                                                  std::span<std::uint8_t const>{})));
+static_assert(noexcept(base58_codec::decoded_size(formats::base58, std::string_view{})));
+static_assert(noexcept(base58_codec::encode(formats::base58, std::span<std::uint8_t const>{},
+                                            std::span<char>{})));
+static_assert(noexcept(base58_codec::decode(formats::base58, std::string_view{},
+                                            std::span<std::uint8_t>{})));
+static_assert(noexcept(base58_codec::encoded_size(base58_detail::secret_tag{}, formats::base58,
+                                                  std::span<std::uint8_t const>{})));
+static_assert(noexcept(base58_codec::decoded_size(base58_detail::secret_tag{}, formats::base58,
+                                                  std::string_view{})));
+static_assert(noexcept(base58_codec::encode(base58_detail::secret_tag{}, formats::base58,
+                                            std::span<std::uint8_t const>{}, std::span<char>{})));
+static_assert(noexcept(base58_codec::decode(base58_detail::secret_tag{}, formats::base58,
+                                            std::string_view{}, std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::encode(formats::base58, std::span<std::uint8_t const>{},
+                                      std::span<char>{})));
+static_assert(noexcept(codecs::decode(formats::base58, std::string_view{},
+                                      std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::encoded_size(formats::base58, std::array<std::uint8_t, 2>{})));
+static_assert(noexcept(codecs::encode(formats::base58, std::array<std::uint8_t, 32>{})));
+static_assert(noexcept(codecs::decode(formats::base58, codecs::text<44>{})));
+static_assert(noexcept(codecs::decode<std::array<std::uint8_t, 32>>(formats::base58, "2g")));
+static_assert(noexcept(codecs::encode(formats::base58, std::array<std::uint8_t, 2>{},
+                                      tokens::fixed<8>{})));
+static_assert(noexcept(codecs::encode(formats::base58,
+                                      std::declval<webcpp::secure::secret<32>>())));
+static_assert(noexcept(codecs::encoded_size(formats::base58,
+                                            std::declval<webcpp::secure::secret<32>>())));
+static_assert(noexcept(codecs::decode<webcpp::secure::secret<32>>(formats::base58, "2g")));
+static_assert(noexcept(codecs::decode<codecs::secret_bytes<32>>(formats::base58, "2g")));
+static_assert(!noexcept(codecs::encode(formats::base58, std::vector<std::uint8_t>{})));
+static_assert(!noexcept(codecs::decode(formats::base58, std::string_view{})));
+static_assert(!noexcept(codecs::decode(formats::base58, "2g", tokens::return_string)));
+static_assert(!noexcept(codecs::decode(formats::base58, "2g", tokens::secret)));
+using base58_in_place =
+    decltype(codecs::buffered(codecs::encoder(formats::base58), codecs::capacity<64>));
+using base58_on_the_heap = decltype(codecs::buffered(codecs::encoder(formats::base58)));
+static_assert(noexcept(codecs::encoder(formats::base58)));
+static_assert(noexcept(codecs::decoder(formats::base58, codecs::secret_operation)));
+static_assert(noexcept(std::declval<base58_in_place&>().send(std::span<std::uint8_t const>{})));
+static_assert(noexcept(std::declval<base58_in_place&>().flush()));
+static_assert(noexcept(std::declval<base58_in_place&>().receive(std::span<char>{})));
+static_assert(!noexcept(std::declval<base58_on_the_heap&>().send(std::span<std::uint8_t const>{})));
+static_assert(!noexcept(std::declval<base58_on_the_heap&>().flush()));

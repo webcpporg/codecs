@@ -14,13 +14,18 @@
 // every buffer of a secret operation through tokens::secret(allocator), and assign_to's scratch
 // of a secret operation. buffered and each with the allocator: a send that throws accepts nothing,
 // and the stream converts the same input after the exception; a receive that throws leaves its
-// item pending; a flush that throws leaves the stream resettable. Later tasks add their rows.
+// item pending; a flush that throws leaves the stream resettable. base58's decode into
+// tokens::secret(allocator) allocates the token's buffer alone, its scratch in place (owner
+// decision 25), and over's heap intermediate with base58 as its inner link throws through and, on a
+// secret chain, gives back every buffer wiped. Later tasks add their rows.
 
 #include "support/allocators.hpp"
 #include "support/letters.hpp"
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base58.hpp>
+#include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
 
 #include <boost/core/lightweight_test.hpp>
@@ -474,6 +479,78 @@ void an_over_throws_through_and_wipes_when_secret() {
     BOOST_TEST(thrown);
 }
 
+/**
+ base58's decode of a secret text into tokens::secret(allocator), for every failing allocation
+ (owner decision 25): its scratch is in place, so that the token's buffer is the one allocation;
+ when it throws, the exception reaches the caller, and every buffer given back reads zero.
+*/
+void a_base58_decode_throws_through() {
+    namespace formats = codecs::formats;
+    std::vector<std::uint8_t> const held_bytes(input_size, 0x5a);
+    std::string const text = codecs::encode(formats::base58, held_bytes).value();
+    std::size_t attempts = 0;
+    for (std::size_t fail_at = 1;; ++fail_at) {
+        test::throwing_allocator<std::uint8_t> const allocator{fail_at};
+        bool thrown = false;
+        try {
+            auto const decoded = codecs::decode(formats::base58, text, tokens::secret(allocator));
+            BOOST_TEST(holds(decoded.value(), held_bytes));
+        } catch (std::bad_alloc const&) {
+            thrown = true;
+        }
+        BOOST_TEST_EQ(allocator.state()->unwiped_deallocations, 0U);
+        BOOST_TEST_EQ(allocator.state()->deallocations, allocator.allocations() - (thrown ? 1 : 0));
+        if (!thrown) {
+            BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
+            break;
+        }
+        ++attempts;
+    }
+    BOOST_TEST_EQ(attempts, 1U);
+}
+
+/**
+ over{hex, base58} with an allocator that throws on its fail_at-th allocation, for every fail_at
+ until it does not: base58's text is the heap intermediate, of the exact size's run and of the
+ operation's, and the exception reaches the caller from each; every buffer is given back, and on a
+ secret chain each reads zero.
+*/
+void an_over_of_base58_throws_through() {
+    namespace formats = codecs::formats;
+    std::vector<std::uint8_t> const input(input_size, 0x5a);
+    std::string const inner_text = codecs::encode(formats::base58, input).value();
+    std::string const expected = codecs::encode(formats::hex, inner_text).value();
+    for (bool const secret : {false, true}) {
+        std::size_t attempts = 0;
+        for (std::size_t fail_at = 1;; ++fail_at) {
+            test::throwing_allocator<std::uint8_t> const allocator{fail_at};
+            auto const chain = codecs::over{formats::hex, formats::base58, allocator};
+            bool thrown = false;
+            try {
+                if (secret) {
+                    auto const decoded = codecs::decode(chain, expected, tokens::secret);
+                    BOOST_TEST(std::ranges::equal(decoded.value().view(), input));
+                } else {
+                    BOOST_TEST(codecs::encode(chain, input).value() == expected);
+                }
+            } catch (std::bad_alloc const&) {
+                thrown = true;
+            }
+            if (secret) {
+                BOOST_TEST_EQ(allocator.state()->unwiped_deallocations, 0U);
+            }
+            BOOST_TEST_EQ(allocator.state()->deallocations,
+                          allocator.allocations() - (thrown ? 1 : 0));
+            if (!thrown) {
+                BOOST_TEST_EQ(allocator.allocations(), fail_at - 1);
+                break;
+            }
+            ++attempts;
+        }
+        BOOST_TEST_EQ(attempts, 2U);
+    }
+}
+
 /** Frames 0 to 19, whose bytes frame_to_bytes writes 2 + index % 3 a frame. */
 std::array<test::frame, 20> twenty_frames() {
     std::array<test::frame, 20> frames{};
@@ -633,6 +710,8 @@ int main() {
     the_secret_token_throws_through();
     a_secret_assign_to_wipes_its_scratch_when_the_target_throws();
     an_over_throws_through_and_wipes_when_secret();
+    a_base58_decode_throws_through();
+    an_over_of_base58_throws_through();
     buffered_throws_through();
     each_throws_through();
     return boost::report_errors();

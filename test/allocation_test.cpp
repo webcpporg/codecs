@@ -22,6 +22,7 @@
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/base32.hpp>
+#include <webcpp/codecs/base58.hpp>
 #include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
@@ -1544,6 +1545,124 @@ void check_bech32_mebibyte() {
     BOOST_TEST(verdict);
 }
 
+/**
+ base58's buffer forms, fixed results, typed decodes into fixed types and secret fixed results
+ allocate nothing, public and secret, its scratch in place (owner decision 25), in the window of
+ each, as do its refusals past the bound.
+*/
+void check_base58_one_shot_forms() {
+    namespace formats = codecs::formats;
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
+    webcpp::secure::secret<32> key;
+    std::ranges::copy(digest, key.writable().begin());
+    std::array<std::uint8_t, 101> const past_bound{};
+    std::array<char, 137> text{};
+    std::array<std::uint8_t, 100> decoded{};
+    auto const fixed_text = codecs::encode(formats::base58, digest);  // built before the windows
+    std::string_view const fixed_view = fixed_text.value().view();
+    std::size_t volatile sink = 0;
+    bool volatile verdict = false;
+    test::expect_no_allocation("base58's buffer forms and sizes", [&] {
+        sink = codecs::encoded_size(formats::base58, digest);
+        sink = codecs::max_decoded_size(formats::base58, fixed_view);
+        auto const written = codecs::encode(formats::base58, digest, text);
+        auto const back = codecs::decode(formats::base58,
+                                         std::string_view{text.data(), written.value()}, decoded);
+        verdict = written.has_value() && written.value() == fixed_view.size() && back.has_value() &&
+                  back.value() == 32 && std::ranges::equal(std::span{decoded}.first(32), digest);
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("base58's refused buffer forms", [&] {
+        verdict =
+            codecs::encode(formats::base58, digest, std::span{text}.first(10)).has_value() ||
+            codecs::encode(formats::base58, past_bound, text).has_value() ||
+            codecs::decode(formats::base58, std::string_view{"2g0"}, decoded).has_value() ||
+            codecs::decode(formats::base58, fixed_view, std::span{decoded}.first(1)).has_value();
+    });
+    BOOST_TEST(!verdict);
+    test::expect_no_allocation("base58's fixed results and tokens", [&] {
+        auto const encoded = codecs::encode(formats::base58, digest);
+        auto const back = codecs::decode(formats::base58, encoded.value());
+        auto const into_array =
+            codecs::decode<std::array<std::uint8_t, 32>>(formats::base58, fixed_view);
+        auto const into_bytes = codecs::decode<codecs::bytes<44>>(formats::base58, fixed_view);
+        auto const into_key = codecs::decode<key_pair>(formats::base58, "2gb");
+        auto const through_fixed =
+            codecs::encode(formats::base58, digest, codecs::tokens::fixed<44>{});
+        auto const fixed_back =
+            codecs::decode(formats::base58, fixed_text.value(), codecs::tokens::fixed<44>{});
+        verdict = encoded.has_value() && back.has_value() && into_array.has_value() &&
+                  into_bytes.has_value() && into_key.has_value() && through_fixed.has_value() &&
+                  fixed_back.has_value() && back.value().size() == 32;
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("base58's secret fixed results", [&] {
+        auto const from_key = codecs::encode(formats::base58, key);
+        auto const through_token = codecs::encode(formats::base58, digest, codecs::tokens::secret);
+        auto const into_secret =
+            codecs::decode<webcpp::secure::secret<32>>(formats::base58, fixed_view);
+        auto const into_secret_bytes =
+            codecs::decode<codecs::secret_bytes<44>>(formats::base58, fixed_view);
+        auto const secret_back =
+            codecs::decode(formats::base58, fixed_text.value(), codecs::tokens::secret);
+        std::array<char, 44> secret_text{};
+        auto const secret_buffer = codecs::encode(formats::base58, key, std::span{secret_text});
+        verdict = from_key.has_value() && through_token.has_value() && into_secret.has_value() &&
+                  into_secret_bytes.has_value() && secret_back.has_value() &&
+                  secret_buffer.has_value() &&
+                  codecs::encoded_size(formats::base58, key) == fixed_view.size();
+    });
+    BOOST_TEST(verdict);
+    static_cast<void>(sink);
+}
+
+/**
+ base58 through buffered in place allocates nothing: 64 KiB of random bytes, cut into inputs of
+ 100 bytes, each sent in random chunks to buffered(encoder(base58), capacity<100>) and its text to
+ buffered(decoder(base58), capacity<137>), public and secret, the streams reset between inputs,
+ drained into fixed spans and compared as they go.
+*/
+void check_base58_buffered() {
+    namespace formats = codecs::formats;
+    constexpr std::size_t piece_bytes = 100;
+    std::vector<std::uint8_t> input(std::size_t{64} * 1024);
+    // A fixed seed, so that every lane and every run sees the same bytes.
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+    std::mt19937_64 generator{20261127};
+    std::ranges::generate(input, [&] { return static_cast<std::uint8_t>(generator()); });
+    std::vector<std::string> texts;  // made before the window
+    for (std::size_t offset = 0; offset < input.size(); offset += piece_bytes) {
+        std::size_t const size = std::min(piece_bytes, input.size() - offset);
+        texts.push_back(
+            codecs::encode(formats::base58, std::span{input}.subspan(offset, size)).value());
+    }
+    bool volatile verdict = false;
+    test::expect_no_allocation("64 KiB of base58 texts through buffered in place", [&] {
+        auto encoder = codecs::buffered(codecs::encoder(formats::base58), codecs::capacity<100>);
+        auto decoder = codecs::buffered(codecs::decoder(formats::base58), codecs::capacity<137>);
+        auto secret_encoder = codecs::buffered(
+            codecs::encoder(formats::base58, codecs::secret_operation), codecs::capacity<100>);
+        auto secret_decoder = codecs::buffered(
+            codecs::decoder(formats::base58, codecs::secret_operation), codecs::capacity<137>);
+        bool streamed = true;
+        for (std::size_t index = 0; index < texts.size() && streamed; ++index) {
+            std::span<std::uint8_t const> const bytes = std::span{input}.subspan(
+                index * piece_bytes, std::min(piece_bytes, input.size() - (index * piece_bytes)));
+            std::span<char const> const characters{texts[index].data(), texts[index].size()};
+            encoder.reset();
+            decoder.reset();
+            secret_encoder.reset();
+            secret_decoder.reset();
+            streamed = stream_in_random_chunks<17>(encoder, bytes, characters, generator) &&
+                       stream_in_random_chunks<13>(decoder, characters, bytes, generator) &&
+                       stream_in_random_chunks<11>(secret_encoder, bytes, characters, generator) &&
+                       stream_in_random_chunks<7>(secret_decoder, characters, bytes, generator);
+        }
+        verdict = streamed;
+    });
+    BOOST_TEST(verdict);
+}
+
 }  // namespace
 
 int main() {
@@ -1573,5 +1692,7 @@ int main() {
     check_base32_streams();
     check_bech32_one_shot_forms();
     check_bech32_mebibyte();
+    check_base58_one_shot_forms();
+    check_base58_buffered();
     return boost::report_errors();
 }

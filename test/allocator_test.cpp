@@ -12,8 +12,10 @@
 // allocator, is no allocation of an operation: the arena leaves it out (support/bookkeeping.hpp),
 // as document's and trystero's tests do, and it reaches the global operator new never. The secret
 // heap types over the arena, and tokens::secret with the arena's allocator, give it back every
-// buffer wiped. each and buffered with the arena's allocator take their storage from it. Later
-// tasks add their rows.
+// buffer wiped. each and buffered with the arena's allocator take their storage from it. base58
+// takes no allocator, its scratch in place (owner decision 25): buffered over its encoder takes its
+// storage from the arena, its decode into a pmr token allocates the token's buffer alone, and over
+// with base58 takes its intermediate from its allocator. Later tasks add their rows.
 
 #include "support/counting.hpp"
 
@@ -24,7 +26,9 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/base58.hpp>
 #include <webcpp/codecs/base64.hpp>
+#include <webcpp/codecs/hex.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 
@@ -520,6 +524,62 @@ void each_and_buffered_over_an_arena() {
     }
 }
 
+/**
+ base58 over an arena (owner decision 25, the spec's "An arena receives every allocation"):
+ buffered(encoder(base58)) with the arena's allocator takes its storage, the input and the text,
+ from it; a decode into a std::pmr::vector token allocates the token's own buffer alone, its scratch
+ in place, one block of the arena; over{hex, base58} with the arena's allocator takes base58's text,
+ its intermediate, from it; and the global operator new sees none of them.
+*/
+void base58_over_an_arena() {
+    namespace formats = webcpp::codecs::formats;
+    auto const input = bytes_32();
+    std::string const text_value =
+        codecs::encode(formats::base58, input, tokens::return_string).value();
+    test::recording_resource buffered_arena;
+    std::pmr::polymorphic_allocator<std::uint8_t> const buffered_allocator{&buffered_arena};
+    std::array<char, 64> streamed{};
+    std::size_t streamed_count = 0;
+    expect_no_global_allocation("buffered(encoder(base58)) over an arena", [&] {
+        auto adapter = codecs::buffered(codecs::encoder(formats::base58), buffered_allocator);
+        BOOST_TEST(adapter.send(std::span{input}).has_value());
+        BOOST_TEST(adapter.flush().has_value());
+        auto const received = adapter.receive(std::span{streamed});
+        BOOST_TEST(received.has_value() && received->flow == codecs::flow::finished);
+        streamed_count = received.has_value() ? received->count : 0;
+    });
+    BOOST_TEST(std::string_view(streamed.data(), streamed_count) == text_value);
+    // The input and the text, at least one block each.
+    BOOST_TEST_GE(buffered_arena.allocation_count(), 2U);
+
+    test::recording_resource token_arena;
+    std::pmr::vector<std::uint8_t> target{&token_arena};
+    expect_no_global_allocation("base58's decode into a pmr vector token", [&] {
+        auto const decoded = codecs::decode(formats::base58, text_value, tokens::append_to(target));
+        BOOST_TEST(decoded.has_value());
+    });
+    BOOST_TEST(std::ranges::equal(target, input));
+    BOOST_TEST(token_arena.owns(target.data()));
+    BOOST_TEST_EQ(token_arena.allocation_count(), 1U);
+    BOOST_TEST_EQ(token_arena.allocation(0).size, input.size());
+
+    test::recording_resource chain_arena;
+    auto const chain = codecs::over{formats::hex, formats::base58,
+                                    std::pmr::polymorphic_allocator<std::uint8_t>{&chain_arena}};
+    std::vector<std::uint8_t> const heap_input(input.begin(), input.end());
+    std::string const expected = codecs::encode(formats::hex, text_value).value();
+    std::pmr::polymorphic_allocator<char> const char_allocator{&chain_arena};
+    expect_no_global_allocation("over{hex, base58} over an arena", [&] {
+        auto const encoded =
+            codecs::encode(chain, heap_input, tokens::return_string(char_allocator));
+        BOOST_TEST(encoded.has_value() && std::string_view{encoded.value()} == expected);
+        auto const decoded = codecs::decode(chain, expected, tokens::return_string(char_allocator));
+        BOOST_TEST(decoded.has_value() && decoded.value().size() == input.size());
+    });
+    // The exact size's intermediate, the operation's and the string, in each direction.
+    BOOST_TEST_EQ(chain_arena.allocation_count(), 6U);
+}
+
 void the_allocators_of_the_tests_own() {
     // non_propagating_allocator: equal only to a copy.
     test::non_propagating_allocator<char> const first_allocator{1};
@@ -566,6 +626,7 @@ int main() {
     over_takes_its_intermediate_from_its_allocator();
     a_secret_over_gives_its_intermediates_back_wiped();
     each_and_buffered_over_an_arena();
+    base58_over_an_arena();
     the_allocators_of_the_tests_own();
     return boost::report_errors();
 }
