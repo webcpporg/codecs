@@ -177,6 +177,108 @@ void padding_layout_of(std::array<std::uint8_t, 64> const& draws, std::array<cha
     std::ranges::copy(std::string_view{"AA=A"}, text.begin() + last_group);
 }
 
+/**
+ * Measures base32's and base32hex's cases, each with its A/A control, when selected: the decode of
+ * 64 characters (40 bytes) of each alphabet, the encode of 40 bytes, and the decode of an invalid
+ * text whose `=` lie where a class puts them, one-shot and through the secret stream.
+ * @param results Where each case measured is recorded.
+ * @param selection The cases to measure.
+ */
+void measure_base32_cases(test::case_results& results, test::case_selection const& selection) {
+    std::uint8_t volatile byte_sink = 0;  // keeps an operation from being optimised away
+    char volatile character_sink = 0;
+    std::array<std::uint8_t, 64> const zero_symbols{};
+    std::array<std::uint8_t, 64> symbol_draws{};
+    std::array<std::uint8_t, 64> layout_draws{};
+    // base32 decode: 64 characters, every one 'A', against random symbols of the alphabet. The text
+    // has no padding: its 64 characters are 40 bytes, a whole number of groups.
+    std::array<char, 64> base32_symbols{};
+    measure_with_control(
+        results, selection, "base32_decode",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_symbols, symbol_draws);
+            std::ranges::transform(symbol_draws, base32_symbols.begin(), base32_symbol_of<false>);
+        },
+        [&] {
+            auto const key = codecs::decode<secure::secret<40>>(
+                formats::base32, std::string_view{base32_symbols.data(), base32_symbols.size()});
+            byte_sink = key ? key->bytes()[0] : std::uint8_t{0};
+        },
+        {{"symbols", base32_symbols.data()}});
+
+    // base32hex decode: the same text of the extended hex alphabet.
+    std::array<char, 64> hex_symbols{};
+    measure_with_control(
+        results, selection, "base32hex_decode",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_symbols, symbol_draws);
+            std::ranges::transform(symbol_draws, hex_symbols.begin(), base32_symbol_of<true>);
+        },
+        [&] {
+            auto const key = codecs::decode<secure::secret<40>>(
+                formats::base32hex, std::string_view{hex_symbols.data(), hex_symbols.size()});
+            byte_sink = key ? key->bytes()[0] : std::uint8_t{0};
+        },
+        {{"symbols", hex_symbols.data()}});
+
+    // base32 encode: 40 zero bytes, against random bytes.
+    std::array<std::uint8_t, 40> const zero_base32_bytes{};
+    std::array<std::uint8_t, 40> drawn_base32_bytes{};
+    secure::secret<40> base32_key;
+    measure_with_control(
+        results, selection, "base32_encode",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_base32_bytes, drawn_base32_bytes);
+            std::ranges::copy(drawn_base32_bytes, base32_key.writable().begin());
+        },
+        [&] {
+            auto const encoded = codecs::encode(formats::base32, base32_key);
+            character_sink = encoded ? encoded->data()[0] : '\0';
+        },
+        {{"key", base32_key.bytes().data()}});
+
+    // base32 decode of an invalid text, one-shot: the `=` of the last group alone, against `=` at
+    // the third to eighth places of the groups before it too, the verdict invalid_padding.
+    std::array<char, 64> base32_layout_text{};
+    measure_with_control(
+        results, selection, "base32_padding_layout",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_symbols, layout_draws);
+            base32_padding_layout_of(layout_draws, base32_layout_text);
+        },
+        [&] {
+            auto const key = codecs::decode<secure::secret<40>>(
+                formats::base32,
+                std::string_view{base32_layout_text.data(), base32_layout_text.size()});
+            byte_sink = key ? key->bytes()[0] : static_cast<std::uint8_t>(key.error().value());
+        },
+        {{"text", base32_layout_text.data()}});
+
+    // The same texts through the secret stream: sent whole, received into 40 bytes, flushed and
+    // received again, which reports the verdict.
+    std::array<std::uint8_t, 40> base32_streamed{};
+    measure_with_control(
+        results, selection, "base32_stream_padding_layout",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_symbols, layout_draws);
+            base32_padding_layout_of(layout_draws, base32_layout_text);
+        },
+        [&] {
+            auto decoder = codecs::decoder(formats::base32, codecs::secret_operation);
+            bool const sent = decoder.send(std::span<char const>{base32_layout_text}).has_value();
+            bool const received = decoder.receive(std::span{base32_streamed}).has_value();
+            auto const flushed = decoder.flush();
+            auto const verdict = decoder.receive(std::span{base32_streamed});
+            byte_sink = static_cast<std::uint8_t>(
+                static_cast<unsigned>(sent) + static_cast<unsigned>(received) +
+                static_cast<unsigned>(flushed.has_value()) + static_cast<unsigned>(!verdict));
+        },
+        {{"text", base32_layout_text.data()}});
+
+    static_cast<void>(byte_sink);
+    static_cast<void>(character_sink);
+}
+
 }  // namespace
 
 // NOLINTNEXTLINE(misc-const-correctness): main's arguments have the type the standard gives them
@@ -347,90 +449,7 @@ int main(int argc, char** argv) {
         },
         {{"text", layout_text.data()}});
 
-    // base32 decode: 64 characters, every one 'A', against random symbols of the alphabet. The text
-    // has no padding: its 64 characters are 40 bytes, a whole number of groups.
-    std::array<char, 64> base32_symbols{};
-    measure_with_control(
-        results, *selection, "base32_decode",
-        [&]<bool Control>(int which, auto& generator) {
-            test::choose<Control>(which, generator, zero_symbols, symbol_draws);
-            std::ranges::transform(symbol_draws, base32_symbols.begin(), base32_symbol_of<false>);
-        },
-        [&] {
-            auto const key = codecs::decode<secure::secret<40>>(
-                formats::base32, std::string_view{base32_symbols.data(), base32_symbols.size()});
-            byte_sink = key ? key->bytes()[0] : std::uint8_t{0};
-        },
-        {{"symbols", base32_symbols.data()}});
-
-    // base32hex decode: the same text of the extended hex alphabet.
-    std::array<char, 64> hex_symbols{};
-    measure_with_control(
-        results, *selection, "base32hex_decode",
-        [&]<bool Control>(int which, auto& generator) {
-            test::choose<Control>(which, generator, zero_symbols, symbol_draws);
-            std::ranges::transform(symbol_draws, hex_symbols.begin(), base32_symbol_of<true>);
-        },
-        [&] {
-            auto const key = codecs::decode<secure::secret<40>>(
-                formats::base32hex, std::string_view{hex_symbols.data(), hex_symbols.size()});
-            byte_sink = key ? key->bytes()[0] : std::uint8_t{0};
-        },
-        {{"symbols", hex_symbols.data()}});
-
-    // base32 encode: 40 zero bytes, against random bytes.
-    std::array<std::uint8_t, 40> const zero_base32_bytes{};
-    std::array<std::uint8_t, 40> drawn_base32_bytes{};
-    secure::secret<40> base32_key;
-    measure_with_control(
-        results, *selection, "base32_encode",
-        [&]<bool Control>(int which, auto& generator) {
-            test::choose<Control>(which, generator, zero_base32_bytes, drawn_base32_bytes);
-            std::ranges::copy(drawn_base32_bytes, base32_key.writable().begin());
-        },
-        [&] {
-            auto const encoded = codecs::encode(formats::base32, base32_key);
-            character_sink = encoded ? encoded->data()[0] : '\0';
-        },
-        {{"key", base32_key.bytes().data()}});
-
-    // base32 decode of an invalid text, one-shot: the `=` of the last group alone, against `=` at
-    // the third to eighth places of the groups before it too, the verdict invalid_padding.
-    std::array<char, 64> base32_layout_text{};
-    measure_with_control(
-        results, *selection, "base32_padding_layout",
-        [&]<bool Control>(int which, auto& generator) {
-            test::choose<Control>(which, generator, zero_symbols, layout_draws);
-            base32_padding_layout_of(layout_draws, base32_layout_text);
-        },
-        [&] {
-            auto const key = codecs::decode<secure::secret<40>>(
-                formats::base32,
-                std::string_view{base32_layout_text.data(), base32_layout_text.size()});
-            byte_sink = key ? key->bytes()[0] : static_cast<std::uint8_t>(key.error().value());
-        },
-        {{"text", base32_layout_text.data()}});
-
-    // The same texts through the secret stream: sent whole, received into 40 bytes, flushed and
-    // received again, which reports the verdict.
-    std::array<std::uint8_t, 40> base32_streamed{};
-    measure_with_control(
-        results, *selection, "base32_stream_padding_layout",
-        [&]<bool Control>(int which, auto& generator) {
-            test::choose<Control>(which, generator, zero_symbols, layout_draws);
-            base32_padding_layout_of(layout_draws, base32_layout_text);
-        },
-        [&] {
-            auto decoder = codecs::decoder(formats::base32, codecs::secret_operation);
-            bool const sent = decoder.send(std::span<char const>{base32_layout_text}).has_value();
-            bool const received = decoder.receive(std::span{base32_streamed}).has_value();
-            auto const flushed = decoder.flush();
-            auto const verdict = decoder.receive(std::span{base32_streamed});
-            byte_sink = static_cast<std::uint8_t>(
-                static_cast<unsigned>(sent) + static_cast<unsigned>(received) +
-                static_cast<unsigned>(flushed.has_value()) + static_cast<unsigned>(!verdict));
-        },
-        {{"text", base32_layout_text.data()}});
+    measure_base32_cases(results, *selection);
 
     // bech32 decode: the text of 32 zero bytes under "bc", against the text of random bytes, each
     // encoded unmeasured: the same length, both valid.

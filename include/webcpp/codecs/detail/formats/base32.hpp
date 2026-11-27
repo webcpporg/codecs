@@ -45,12 +45,12 @@ template <bool Hex>
 [[nodiscard]] constexpr std::uint8_t symbol_of(std::uint8_t five_bits) noexcept {
     // In unsigned, a mask word of secure's that no promotion turns signed.
     auto const value = static_cast<unsigned>(five_bits);
-    constexpr unsigned first_run = Hex ? 10U : 26U;
+    constexpr unsigned boundary = Hex ? 10U : 26U;
     // The symbol of a value is its value plus an offset, which wraps, for the run it is in.
     constexpr unsigned first_offset = Hex ? unsigned{'0'} : unsigned{'A'};
     constexpr unsigned second_offset = Hex ? unsigned{'A'} - 10U : unsigned{'2'} - 26U;
-    auto const first_mask = secure::constant_time::is_less_mask(value, first_run);
-    auto const second_mask = secure::constant_time::is_in_range_mask(value, first_run, 31U);
+    auto const first_mask = secure::constant_time::is_less_mask(value, boundary);
+    auto const second_mask = secure::constant_time::is_in_range_mask(value, boundary, 31U);
     // A run whose mask is clear contributes nothing, whatever the wrapped sum it was given.
     unsigned const symbol =
         (first_mask & (first_offset + value)) | (second_mask & (second_offset + value));

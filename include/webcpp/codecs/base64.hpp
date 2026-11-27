@@ -47,7 +47,7 @@ namespace webcpp::codecs::formats {
  comes from are read. Encode and decode, one-shot and streamed, index no table by a data byte and
  branch on none (D12); the text's length, the result's length and its success are public.
 */
-struct base64_t : detail::padding_options<base64_t, padding::written> {
+struct base64_t : detail::padding_options<base64_t, false> {
     /** The format's name. */
     static constexpr std::string_view name = "base64";
 };
@@ -59,7 +59,7 @@ struct base64_t : detail::padding_options<base64_t, padding::written> {
  It is base64's format in everything but the alphabet and the default padding: a text with `+` or
  `/` is @ref error::invalid_character.
 */
-struct base64url_t : detail::padding_options<base64url_t, padding::omitted> {
+struct base64url_t : detail::padding_options<base64url_t, true> {
     /** The format's name. */
     static constexpr std::string_view name = "base64url";
 };

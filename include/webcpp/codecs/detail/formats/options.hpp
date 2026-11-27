@@ -40,15 +40,16 @@ namespace webcpp::codecs::detail {
  that chooses it, in the type of the format that derives from it.
 
  @tparam Format The format's type, which derives from this one (the curiously recurring template).
- @tparam Default The padding the format has by default.
+ @tparam OmittedByDefault Whether the format omits its padding by default (base64url does).
 */
-template <class Format, formats::padding Default>
+template <class Format, bool OmittedByDefault>
 // A format is an aggregate a program value-initialises, `formats::base64_t{}`, so that the base's
 // constructor must be public.
 // NOLINTNEXTLINE(bugprone-crtp-constructor-accessibility): the formats are public aggregates
 struct padding_options {
     /** Whether the padding `=` is written; decode requires it exactly then. */
-    formats::padding padding_option = Default;
+    formats::padding padding_option =
+        OmittedByDefault ? formats::padding::omitted : formats::padding::written;
 
     /**
      The format with the padding `chosen`.

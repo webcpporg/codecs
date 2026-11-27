@@ -338,7 +338,7 @@ bool is_step(codecs::result<codecs::step> const& actual, std::size_t count, code
  the next 4 (a group is whole with the fifth byte of the held four), and `flush` completes the
  last group with its padding.
 */
-void send_while_output_is_pending() {
+void send_while_output_is_pending_to_the_encoder() {
     std::vector<std::uint8_t> const bytes = test::random_bytes(68);
     auto encoder = codecs::encoder(formats::base32);
     BOOST_TEST(is_step(encoder.send(std::span{bytes}.first(64)), 64, codecs::flow::output_pending));
@@ -357,6 +357,14 @@ void send_while_output_is_pending() {
     // A send of nothing is accepted whole and absorbed.
     encoder.reset();
     BOOST_TEST(is_step(encoder.send({}), 0, codecs::flow::needs_input));
+}
+
+/**
+ The decoder's half of "Send while output is pending": the first character of a group is absorbed
+ into its state and the held bytes are delivered by the next group's first character, or by the
+ flush, as a span of one byte takes them.
+*/
+void send_while_output_is_pending_to_the_decoder() {
     // The first character of a group is absorbed into the decoder's state, which frees the input
     // at once; the rest of the group is read by the receive. With the padding written, the bytes
     // of a group's fourth, fifth, seventh and eighth places are held until the group is known not
@@ -753,7 +761,8 @@ int main() {
     every_chunking_equals_the_one_shot_form();
     a_thousand_random_inputs();
     invalid_texts_give_the_one_shot_error_after_flush();
-    send_while_output_is_pending();
+    send_while_output_is_pending_to_the_encoder();
+    send_while_output_is_pending_to_the_decoder();
     exact_room_reads_the_padding();
     after_the_end();
     after_an_error();

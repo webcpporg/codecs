@@ -51,7 +51,7 @@ namespace webcpp::codecs::formats {
  a data byte and branch on none (D12); the text's length, the result's length and its success are
  public.
 */
-struct base32_t : detail::padding_options<base32_t, padding::written> {
+struct base32_t : detail::padding_options<base32_t, false> {
     /** The format's name. */
     static constexpr std::string_view name = "base32";
 };
@@ -63,7 +63,7 @@ struct base32_t : detail::padding_options<base32_t, padding::written> {
  `W` to `Z` is @ref error::invalid_character, as one with `0`, `1`, `8` or `9` is in base32. Its
  padding is written by default, as base32's.
 */
-struct base32hex_t : detail::padding_options<base32hex_t, padding::written> {
+struct base32hex_t : detail::padding_options<base32hex_t, false> {
     /** The format's name. */
     static constexpr std::string_view name = "base32hex";
 };
