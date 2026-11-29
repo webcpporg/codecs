@@ -450,6 +450,20 @@ void after_an_error() {
     std::array<std::uint8_t, 1> one_byte{0x5a};
     BOOST_TEST(test::failed_with(decoder.receive(one_byte), codecs::error::invalid_character));
     BOOST_TEST_EQ(one_byte[0], 0x5aU);
+
+    // Once the fault is known nothing more is delivered: "%g41" gives no byte before the error,
+    // whatever the output's room.
+    decoder.reset();
+    BOOST_TEST(decoder.send(test::characters_of("%g41")).has_value());
+    std::array<std::uint8_t, 4> room{0x5a, 0x5a, 0x5a, 0x5a};
+    BOOST_TEST(test::is_step(decoder.receive(room), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::failed_with(decoder.flush(), codecs::error::invalid_character));
+    BOOST_TEST(std::ranges::all_of(room, [](std::uint8_t byte) { return byte == 0x5a; }));
+    decoder.reset();
+    BOOST_TEST(decoder.send(test::characters_of("%g")).has_value());
+    BOOST_TEST(decoder.send(test::characters_of("41")).has_value());
+    BOOST_TEST(test::is_step(decoder.receive(room), 0, codecs::flow::needs_input));
+    BOOST_TEST(test::failed_with(decoder.flush(), codecs::error::invalid_character));
 }
 
 /**
@@ -571,6 +585,16 @@ void a_file_with_no_heap() {
     BOOST_TEST(decoded == file);
 }
 
+/** How many wipes of `size` bytes the seam recorded, every byte zero when reported. */
+std::size_t wipes_of_size(std::size_t size) {
+    std::size_t found = 0;
+    for (std::size_t index = 0; index < test::wipes.count && index < test::wipes.entries.size();
+         ++index) {
+        found += test::wipes.entries[index].size == size && test::wipes.entries[index].zero;
+    }
+    return found;
+}
+
 /**
  A secret stream wipes its pending state (D21): the encoder's waiting characters, two bytes, and
  the decoder's held escape and fault, three bytes, in the source after a move, at reset and at
@@ -603,6 +627,25 @@ void a_secret_streams_pending_state_is_wiped() {
     moved_decoder.reset();
     BOOST_TEST_EQ(test::wipes_in(moved_decoder, 3), 1U);
     BOOST_TEST_EQ(test::wipes_at_destruction(decoder, 3), 1U);
+
+    // The temporaries that held secret bytes are wiped too: for each byte the encoder wipes its
+    // character and its escape of three, the decoder's verdict its copy of the progress.
+    {
+        secret_stream_encoder fresh_encoder{formats::percent};
+        std::array<char, 16> room{};
+        test::clear_wipes();
+        BOOST_TEST(fresh_encoder.send(bytes).has_value());
+        BOOST_TEST(fresh_encoder.receive(room).has_value());
+        BOOST_TEST_EQ(wipes_of_size(1), 2U);
+        BOOST_TEST_EQ(wipes_of_size(3), 2U);
+        secret_stream_decoder fresh_decoder{formats::percent};
+        std::array<std::uint8_t, 4> room_bytes{};
+        BOOST_TEST(fresh_decoder.send(test::characters_of("a%4")).has_value());
+        BOOST_TEST(fresh_decoder.flush().has_value());
+        test::clear_wipes();
+        BOOST_TEST(!fresh_decoder.receive(room_bytes).has_value());
+        BOOST_TEST_EQ(wipes_of_size(3), 1U);
+    }
 
     // A public stream wipes nothing.
     test::clear_wipes();

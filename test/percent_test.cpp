@@ -690,9 +690,10 @@ void the_forms_of_the_core() {
     BOOST_TEST(appended == "kept a%20%FF%2F");
     // The text of an encode is what a decode reads, in a string or a view.
     std::string const text = "caf%C3%A9 au lait";
-    auto const raw = codecs::decode(formats::percent, "caf%C3%A9");
-    BOOST_TEST(raw.has_value() && test::text_of_bytes(raw.value()) == "caf\xc3\xa9");
-    static_cast<void>(text);
+    auto const raw = codecs::decode(formats::percent, text);
+    BOOST_TEST(raw.has_value() && test::text_of_bytes(raw.value()) == "caf\xc3\xa9 au lait");
+    auto const raw_view = codecs::decode(formats::percent, "caf%C3%A9");
+    BOOST_TEST(raw_view.has_value() && test::text_of_bytes(raw_view.value()) == "caf\xc3\xa9");
 }
 
 }  // namespace

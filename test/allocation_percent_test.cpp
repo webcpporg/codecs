@@ -66,12 +66,15 @@ void check_one_shot_forms() {
         sink = codecs::encoded_size(formats::percent, digest);
         sink = codecs::max_decoded_size(formats::percent, fixed_text.value().view());
         std::size_t const size = codecs::encoded_size(formats::percent, digest);
+        std::size_t const query_size = codecs::encoded_size(query, digest);
         verdict = codecs::encode(formats::percent, digest, text).has_value() &&
                   codecs::decode(formats::percent, std::string_view{text.data(), size}, decoded)
                       .has_value() &&
                   std::ranges::equal(std::span{decoded}.first(32), digest) &&
                   codecs::encode(query, digest, text).has_value() &&
-                  codecs::decode(query, std::string_view{text.data(), size}, decoded).has_value();
+                  codecs::decode(query, std::string_view{text.data(), query_size}, decoded)
+                      .has_value() &&
+                  std::ranges::equal(std::span{decoded}.first(32), digest);
     });
     BOOST_TEST(verdict);
     test::expect_no_allocation("percent's refused buffer forms", [&] {

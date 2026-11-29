@@ -179,7 +179,7 @@ inline constexpr std::size_t percent_invalid = 2;
 
 /**
  Whether reading `character` writes a byte: outside an escape any character but `%`, and the
- second digit of an escape when it is a hex digit.
+ second digit of an escape when it is a hex digit; never once a fault is known.
 
  @param progress The progress of the escape so far.
  @param character The next character.
@@ -187,6 +187,9 @@ inline constexpr std::size_t percent_invalid = 2;
 */
 [[nodiscard]] constexpr bool percent_writes(percent_progress const& progress,
                                             char character) noexcept {
+    if (progress[percent_invalid] != 0) {
+        return false;
+    }
     if (progress[percent_stage] == 0) {
         return character != '%';
     }
@@ -196,8 +199,8 @@ inline constexpr std::size_t percent_invalid = 2;
 /**
  Reads `character`, as `boost::urls::decode` does: a `%` begins an escape, two hex digits end it,
  `+` is a space when `space_as_plus`, any other character is its own byte. A `%` followed by a
- character that is no hex digit is a fault, kept in `progress` until the progress is rebuilt; the
- escape then ends there, since the text is refused whatever follows.
+ character that is no hex digit is a fault, kept in `progress` until the progress is rebuilt; once
+ it is known, no character gives a byte any more, since the text is refused whatever follows.
 
  @param progress The progress of the escape so far, which this updates.
  @param character The next character.
@@ -207,6 +210,9 @@ inline constexpr std::size_t percent_invalid = 2;
 [[nodiscard]] constexpr std::optional<std::uint8_t> percent_read(percent_progress& progress,
                                                                  char character,
                                                                  bool space_as_plus) noexcept {
+    if (progress[percent_invalid] != 0) {
+        return std::nullopt;
+    }
     if (progress[percent_stage] == 0) {
         if (character == '%') {
             progress[percent_stage] = 1;
@@ -263,14 +269,21 @@ inline constexpr std::size_t percent_invalid = 2;
  @param encoding_options The options.
  @param escape The place for up to three characters.
  @return How many characters were written, 1 to 3.
+ @tparam Secret Whether the byte is secret: the copy of it that is read as a character is wiped.
 */
+template <bool Secret>
 [[nodiscard]] inline std::size_t percent_encode_byte(std::uint8_t input_byte,
                                                      boost::urls::grammar::lut_chars const& allowed,
                                                      boost::urls::encoding_opts encoding_options,
                                                      std::array<char, 3>& escape) noexcept {
-    char const byte_character = static_cast<char>(input_byte);
-    return boost::urls::encode(escape.data(), escape.size(), std::string_view{&byte_character, 1},
-                               allowed, encoding_options);
+    char byte_character = static_cast<char>(input_byte);
+    std::size_t const count = boost::urls::encode(
+        escape.data(), escape.size(), std::string_view{&byte_character, 1}, allowed,
+        encoding_options);
+    if constexpr (Secret) {
+        secure::erase_secret(std::span<char, 1>{&byte_character, 1});
+    }
+    return count;
 }
 
 }  // namespace detail
@@ -517,14 +530,17 @@ struct stream_codec<formats::percent_t> {
             }
             while (position_ < borrowed_.size() && written < output.size()) {
                 std::array<char, 3> escape{};
-                std::size_t const count =
-                    detail::percent_encode_byte(borrowed_[position_++], allowed_, options_, escape);
+                std::size_t const count = detail::percent_encode_byte<Options.secret>(
+                    borrowed_[position_++], allowed_, options_, escape);
                 std::size_t const fitting = std::min(count, output.size() - written);
                 std::copy_n(escape.begin(), fitting,
                             output.begin() + static_cast<std::ptrdiff_t>(written));
                 written += fitting;
                 for (std::size_t index = fitting; index < count; ++index) {
                     pending_[pending_count_++] = escape[index];
+                }
+                if constexpr (Options.secret) {
+                    secure::erase_secret(escape);
                 }
             }
             if (position_ == borrowed_.size()) {
@@ -599,8 +615,9 @@ struct stream_codec<formats::percent_t> {
      reports it (B44): @ref error::invalid_character for a `%` followed by a character that is no
      hex digit, else @ref error::invalid_length for a text that ends inside an escape. The bytes
      delivered before `flush` may come from a text that later fails: a caller discards what was
-     delivered when the stream reports an error. For "a%g", one byte is delivered and `flush`
-     then reports @ref error::invalid_character. With `Options.secret` it is move-only and wipes the
+     delivered when the stream reports an error. Once a fault is known, nothing more is delivered:
+     what was delivered is always the bytes of a valid text's prefix. For "a%g", one byte is
+     delivered and `flush` then reports @ref error::invalid_character; for "%g41", none is. With `Options.secret` it is move-only and wipes the
      held escape and the fault by `secure::erase_secret` on `reset`, on destruction and in the
      moved-from decoder.
 
@@ -802,6 +819,9 @@ struct stream_codec<formats::percent_t> {
             }
             if (auto const fault = detail::percent_fault(unread_progress)) {
                 error_ = *fault;
+            }
+            if constexpr (Options.secret) {
+                secure::erase_secret(unread_progress);
             }
             verdict_passed_ = !error_;
             return verdict_passed_;
