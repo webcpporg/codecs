@@ -74,6 +74,9 @@ struct percent_t {
     /**
      The format leaving the characters of `chosen` as they are and using `chosen_options`.
 
+     @tparam CharSet The type of a Boost.URL `CharSet`: a type invocable with a `char` that gives
+     whether the character is in the set, as `boost::urls::pchars` and
+     `boost::urls::grammar::lut_chars` are.
      @param chosen Any Boost.URL `CharSet`, held as `boost::urls::grammar::lut_chars`.
      @param chosen_options The options of encode and decode.
      @return The configured format.
