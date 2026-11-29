@@ -185,32 +185,10 @@ void expect_random_chunkings_of(Format const& format, std::span<std::uint8_t con
     auto decoder = codecs::decoder(format);
     auto secret_encoder = codecs::encoder(format, codecs::secret_operation);
     auto secret_decoder = codecs::decoder(format, codecs::secret_operation);
-    auto const chunked = [&](auto& transformer, auto const& input, auto const& expected) {
-        using element = std::ranges::range_value_t<decltype(input)>;
-        std::vector<std::span<element const>> chunks;
-        std::size_t begin = 0;
-        for (std::size_t position = 1; position <= input.size(); ++position) {
-            if (position == input.size() || generator() % 3 == 0) {
-                chunks.push_back(std::span<element const>{input}.subspan(begin, position - begin));
-                begin = position;
-            }
-        }
-        for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
-            transformer.reset();
-            auto const streamed = test::stream_whole(
-                transformer, std::span<std::span<element const> const>{chunks}, span_size);
-            BOOST_TEST(streamed.has_value());
-            if (streamed) {
-                BOOST_TEST(std::ranges::equal(streamed.value(), expected));
-            }
-        }
-    };
-    for (int chunking = 0; chunking < chunkings; ++chunking) {
-        chunked(encoder, bytes, text);
-        chunked(secret_encoder, bytes, text);
-        chunked(decoder, characters, bytes);
-        chunked(secret_decoder, characters, bytes);
-    }
+    test::expect_random_chunkings(encoder, bytes, text, generator, chunkings);
+    test::expect_random_chunkings(secret_encoder, bytes, text, generator, chunkings);
+    test::expect_random_chunkings(decoder, characters, bytes, generator, chunkings);
+    test::expect_random_chunkings(secret_decoder, characters, bytes, generator, chunkings);
 }
 
 /**

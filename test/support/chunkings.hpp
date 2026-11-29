@@ -125,6 +125,24 @@ void for_each_chunking(std::span<T const> input, Callback callback) {
     }
 }
 
+/**
+ One random chunking of `input`: a cut after each position with the chance of one in three, drawn
+ from `generator`, the last chunk ending the input.
+*/
+template <class T>
+std::vector<std::span<T const>> random_chunking(std::span<T const> input,
+                                                std::mt19937_64& generator) {
+    std::vector<std::span<T const>> chunks;
+    std::size_t begin = 0;
+    for (std::size_t position = 1; position <= input.size(); ++position) {
+        if (position == input.size() || generator() % 3 == 0) {
+            chunks.push_back(input.subspan(begin, position - begin));
+            begin = position;
+        }
+    }
+    return chunks;
+}
+
 namespace chunkings_detail {
 
 /** The value a span is filled with before a receive, to see that a failing call wrote nothing. */
@@ -224,6 +242,28 @@ void expect_every_chunking(Transformer& transformer, std::span<Input const> inpu
         ++chunkings;
     });
     BOOST_TEST(chunkings > 0);
+}
+
+/**
+ Streams `chunkings` random chunkings of `input` (@ref random_chunking) through `transformer`, reset
+ before each, with output spans of one element and of 1024, and checks that each gives `expected`:
+ the check of `expect_every_chunking` over a sample, for inputs too many to go over every chunking.
+*/
+template <class Transformer, class Input, class Output>
+void expect_random_chunkings(Transformer& transformer, std::span<Input const> input,
+                             Output const& expected, std::mt19937_64& generator, int chunkings) {
+    for (int chunking = 0; chunking < chunkings; ++chunking) {
+        std::vector<std::span<Input const>> const chunks = random_chunking(input, generator);
+        for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
+            transformer.reset();
+            auto const streamed = stream_whole(
+                transformer, std::span<std::span<Input const> const>{chunks}, span_size);
+            BOOST_TEST(streamed.has_value());
+            if (streamed) {
+                BOOST_TEST(std::ranges::equal(streamed.value(), expected));
+            }
+        }
+    }
 }
 
 /**

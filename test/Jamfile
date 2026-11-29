@@ -30,6 +30,9 @@ webcpp.headers-alone codecs : ../include :
     codecs.hpp codecs/config.hpp codecs/detail/core/*.hpp
     codecs/hex.hpp codecs/base32.hpp codecs/base58.hpp codecs/base64.hpp codecs/bech32.hpp
     codecs/detail/formats/*.hpp ;
+# percent.hpp alone includes Boost.URL, whose decode is compiled: its target.
+webcpp.headers-alone codecs : ../include : codecs/percent.hpp
+  : <library>/webcpp/codecs//percent ;
 
 # config.hpp defines WEBCPP_CODECS_NO_EXCEPTIONS exactly when webcpp has no
 # exceptions, keeps it when a developer defines it, and defines it when
@@ -149,6 +152,19 @@ codecs-run bech32 : bech32_test.cpp ;
 # first call; a hold of a capacity; a moved-from stream restarts; a secret
 # stream's state and hold wiped, as secure's wipe seam records it.
 codecs-run bech32_stream : bech32_stream_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# percent (D13, the spec's "Format: percent over Boost.URL"): Boost.URL's own
+# functions as the oracle in 1000 random byte strings and over every CharSet its
+# headers name, its documentation's examples, every error and the lowest of two
+# (F26), every byte value as a character at each place of an escape against a
+# plain table, the bounds at SIZE_MAX, empty input in every form and a text
+# decoded into its own storage. Links Boost.URL's compiled library.
+codecs-run percent : percent_test.cpp : <library>/webcpp/codecs//percent ;
+# percent as a stream (D20): every chunking equals the one-shot form and
+# Boost.URL's functions, its errors included; the protocol's states; a file in
+# fixed chunks with no heap; a moved-from stream restarts; a secret stream's
+# pending state wiped, as secure's wipe seam records it.
+codecs-run percent_stream : percent_stream_test.cpp
+  : <define>WEBCPP_SECURE_TEST_WIPE_RECORD <library>/webcpp/codecs//percent ;
 # base58 (D13, owner decisions 25 and 26): Bitcoin Core's vectors, read at run
 # time from third_party/libs/bitcoin (ruling R8), through formats::base58 and a
 # larger instance, public and secret; the named alphabets and one of the
@@ -189,6 +205,10 @@ codecs-run allocator : allocator_test.cpp ;
 webcpp.run allocator_throw : allocator_throw_test.cpp : <exception-handling>on ;
 # The forms that allocate nothing leave a counting operator new where it was.
 codecs-run allocation : allocation_test.cpp ;
+# percent's forms that allocate nothing, in a program of its own: it links
+# Boost.URL, which allocation's program does not.
+codecs-run allocation_percent : allocation_percent_test.cpp
+  : <library>/webcpp/codecs//percent ;
 # Every form that allocates nothing is noexcept, and one that allocates is not.
 codecs-compile noexcept : noexcept_test.cpp ;
 

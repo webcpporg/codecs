@@ -41,6 +41,9 @@
                 "include/webcpp/codecs/detail/core/*.hpp",
                 "include/webcpp/codecs/detail/formats/*.hpp"
             ],
+            "except": [
+                "include/webcpp/codecs/percent.hpp"
+            ],
             "must-not-include": [
                 "boost/url"
             ],

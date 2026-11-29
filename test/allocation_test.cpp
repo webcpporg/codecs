@@ -8,10 +8,11 @@
 // under support/counting.hpp's replacement of every form of operator new (and the C library's
 // allocator where a program can count it). A control first calls each form of operator new once
 // and checks that each is counted, so a zero is not a replacement that never ran. Later tasks
-// add their rows.
+// add their rows, except percent's, whose program links Boost.URL: allocation_percent_test.cpp.
 
 #include "support/counting.hpp"
 
+#include "support/allocation_checks.hpp"
 #include "support/be16.hpp"
 #include "support/bookkeeping.hpp"
 #include "support/doubler.hpp"
@@ -73,81 +74,6 @@ struct fixed_byte_storage<::key_pair> {
 }  // namespace webcpp::codecs
 
 namespace {
-
-constexpr std::size_t big = 64;
-constexpr std::align_val_t aligned{big};
-
-/** Runs `body`, one allocation of operator new's form, and checks that the counter saw it. */
-template <class Body>
-void expect_counted(char const* form, Body body) {
-    std::size_t const before = test::counted_new.load();
-    body();
-    std::size_t const counted = test::counted_new.load() - before;
-    if (counted != 1) {
-        std::printf("not counted once: %s\n", form);
-    }
-    BOOST_TEST_EQ(counted, 1U);
-}
-
-/** Every form of operator new moves the counter: the control of the zeros below. */
-void control_counts_every_form() {
-    expect_counted("new", [] {
-        void* volatile block = ::operator new(24);
-        ::operator delete(block);
-    });
-    expect_counted("new[]", [] {
-        void* volatile block = ::operator new[](24);
-        ::operator delete[](block);
-    });
-    expect_counted("sized delete", [] {
-        void* volatile block = ::operator new(24);
-        ::operator delete(block, std::size_t{24});
-    });
-    expect_counted("sized delete[]", [] {
-        void* volatile block = ::operator new[](24);
-        ::operator delete[](block, std::size_t{24});
-    });
-    expect_counted("nothrow new", [] {
-        void* volatile block = ::operator new(24, std::nothrow);
-        BOOST_TEST(block != nullptr);
-        ::operator delete(block, std::nothrow);
-    });
-    expect_counted("nothrow new[]", [] {
-        void* volatile block = ::operator new[](24, std::nothrow);
-        BOOST_TEST(block != nullptr);
-        ::operator delete[](block, std::nothrow);
-    });
-    expect_counted("aligned new", [] {
-        void* volatile block = ::operator new(24, aligned);
-        ::operator delete(block, aligned);
-    });
-    expect_counted("aligned new[]", [] {
-        void* volatile block = ::operator new[](24, aligned);
-        ::operator delete[](block, aligned);
-    });
-    expect_counted("aligned nothrow new", [] {
-        void* volatile block = ::operator new(24, aligned, std::nothrow);
-        BOOST_TEST(block != nullptr);
-        ::operator delete(block, aligned, std::nothrow);
-    });
-    expect_counted("aligned nothrow new[]", [] {
-        void* volatile block = ::operator new[](24, aligned, std::nothrow);
-        BOOST_TEST(block != nullptr);
-        ::operator delete[](block, aligned, std::nothrow);
-    });
-    // The standard allocator's storage, which every container takes: not a container's own, since
-    // MSVC's debug library (_ITERATOR_DEBUG_LEVEL 1 or 2) also allocates a proxy per container.
-    expect_counted("std::allocator's storage", [] {
-        std::allocator<std::uint8_t> allocator;
-        std::uint8_t* volatile block = allocator.allocate(16);
-        BOOST_TEST(block != nullptr);
-        allocator.deallocate(block, 16);
-    });
-    expect_counted("new int[]", [] {
-        int const* volatile block = new int[4];
-        delete[] block;
-    });
-}
 
 /** The sizes and the buffer forms (Task 2): each call of sizes_test, on every path. */
 void check_buffer_forms() {
@@ -1131,39 +1057,6 @@ void check_base64_one_shot_forms() {
 }
 
 /**
- Streams `input`, in random chunks drawn from `generator`, through `transformer`, drained into a
- fixed span of `Span` elements, and checks that what comes out is `expected`.
-
- @return Whether every call succeeded and the output is `expected`.
-*/
-template <std::size_t Span, class Transformer, class Input, class Output>
-bool stream_in_random_chunks(Transformer& transformer, std::span<Input const> input,
-                             std::span<Output const> expected, std::mt19937_64& generator) {
-    std::size_t compared = 0;
-    bool same = true;
-    auto const sink = [&](std::span<Output const> piece) noexcept {
-        same = same && compared + piece.size() <= expected.size() &&
-               std::ranges::equal(piece, expected.subspan(compared, piece.size()));
-        compared += piece.size();
-    };
-    bool streamed = true;
-    std::array<Output, Span> fixed_span{};
-    for (std::size_t position = 0; position < input.size() && streamed;) {
-        // The engine's output modulo the sizes, through no distribution, whose output is each
-        // standard library's own.
-        auto const drawn = static_cast<std::size_t>(generator() % 3001U);
-        std::size_t const size = std::min(drawn, input.size() - position);
-        auto const sent = transformer.send(input.subspan(position, size));
-        streamed =
-            sent.has_value() && codecs::drain(transformer, sink, std::span{fixed_span}).has_value();
-        position += sent.has_value() ? sent->count : 0;
-    }
-    streamed = streamed && transformer.flush().has_value() &&
-               codecs::drain(transformer, sink, std::span{fixed_span}).has_value();
-    return streamed && same && compared == expected.size();
-}
-
-/**
  base64's streams of 1 MiB allocate nothing (the spec's "Streams allocate nothing", on base64):
  random bytes in random chunks through encoder(base64) piped into decoder(base64) and through
  base64url's, drained into a fixed span and compared as it goes; the text of the bytes decoded by
@@ -1181,21 +1074,23 @@ void check_base64_mebibyte() {
     test::expect_no_allocation("1 MiB through pipe(encoder(base64), decoder(base64))", [&] {
         auto piped =
             codecs::pipe(codecs::encoder(formats::base64), codecs::decoder(formats::base64));
-        verdict = stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
+        verdict =
+            test::stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
                                                std::span<std::uint8_t const>{input}, generator);
     });
     BOOST_TEST(verdict);
     test::expect_no_allocation("1 MiB through pipe(encoder(base64url), decoder(base64url))", [&] {
         auto piped =
             codecs::pipe(codecs::encoder(formats::base64url), codecs::decoder(formats::base64url));
-        verdict = stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
+        verdict =
+            test::stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
                                                std::span<std::uint8_t const>{input}, generator);
     });
     BOOST_TEST(verdict);
     test::expect_no_allocation("1 MiB of base64 text through decoder(base64)", [&] {
         auto decoder = codecs::decoder(formats::base64, codecs::secret_operation);
-        verdict = stream_in_random_chunks<555>(decoder, test::characters_of(text),
-                                               std::span<std::uint8_t const>{input}, generator);
+        verdict = test::stream_in_random_chunks<555>(
+            decoder, test::characters_of(text), std::span<std::uint8_t const>{input}, generator);
     });
     BOOST_TEST(verdict);
 }
@@ -1349,21 +1244,23 @@ void check_base32_mebibyte() {
     test::expect_no_allocation("1 MiB through pipe(encoder(base32), decoder(base32))", [&] {
         auto piped =
             codecs::pipe(codecs::encoder(formats::base32), codecs::decoder(formats::base32));
-        verdict = stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
+        verdict =
+            test::stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
                                                std::span<std::uint8_t const>{input}, generator);
     });
     BOOST_TEST(verdict);
     test::expect_no_allocation("1 MiB through pipe(encoder(base32hex), decoder(base32hex))", [&] {
         auto piped =
             codecs::pipe(codecs::encoder(formats::base32hex), codecs::decoder(formats::base32hex));
-        verdict = stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
+        verdict =
+            test::stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
                                                std::span<std::uint8_t const>{input}, generator);
     });
     BOOST_TEST(verdict);
     test::expect_no_allocation("1 MiB of base32 text through a secret decoder(base32)", [&] {
         auto decoder = codecs::decoder(formats::base32, codecs::secret_operation);
-        verdict = stream_in_random_chunks<555>(decoder, test::characters_of(text),
-                                               std::span<std::uint8_t const>{input}, generator);
+        verdict = test::stream_in_random_chunks<555>(
+            decoder, test::characters_of(text), std::span<std::uint8_t const>{input}, generator);
     });
     BOOST_TEST(verdict);
 }
@@ -1536,9 +1433,10 @@ void check_bech32_mebibyte() {
             encoder.reset();
             decoder.reset();
             secret_decoder.reset();
-            streamed = stream_in_random_chunks<17>(encoder, bytes, characters, generator) &&
-                       stream_in_random_chunks<13>(decoder, characters, bytes, generator) &&
-                       stream_in_random_chunks<7>(secret_decoder, characters, bytes, generator);
+            streamed =
+                test::stream_in_random_chunks<17>(encoder, bytes, characters, generator) &&
+                test::stream_in_random_chunks<13>(decoder, characters, bytes, generator) &&
+                test::stream_in_random_chunks<7>(secret_decoder, characters, bytes, generator);
         }
         verdict = streamed;
     });
@@ -1653,10 +1551,11 @@ void check_base58_buffered() {
             decoder.reset();
             secret_encoder.reset();
             secret_decoder.reset();
-            streamed = stream_in_random_chunks<17>(encoder, bytes, characters, generator) &&
-                       stream_in_random_chunks<13>(decoder, characters, bytes, generator) &&
-                       stream_in_random_chunks<11>(secret_encoder, bytes, characters, generator) &&
-                       stream_in_random_chunks<7>(secret_decoder, characters, bytes, generator);
+            streamed =
+                test::stream_in_random_chunks<17>(encoder, bytes, characters, generator) &&
+                test::stream_in_random_chunks<13>(decoder, characters, bytes, generator) &&
+                test::stream_in_random_chunks<11>(secret_encoder, bytes, characters, generator) &&
+                test::stream_in_random_chunks<7>(secret_decoder, characters, bytes, generator);
         }
         verdict = streamed;
     });
@@ -1667,7 +1566,7 @@ void check_base58_buffered() {
 
 int main() {
     std::printf("c_allocations_counted=%d\n", test::c_allocations_counted ? 1 : 0);
-    control_counts_every_form();
+    test::control_counts_every_form();
     check_buffer_forms();
     check_fixed_results();
     check_fixed_tokens();

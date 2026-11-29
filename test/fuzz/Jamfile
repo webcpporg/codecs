@@ -115,5 +115,15 @@ codecs-fuzz bech32_words ;
 codecs-fuzz base58 ;
 codecs-fuzz base58_with_checksum ;
 
+# percent, in three configurations: Boost.URL's documentation's texts, a plus
+# for a space and an escaped plus, escapes in either case and NUL, a UTF-8
+# text escaped and not, a truncated escape of each length, one of each class of
+# character that is no digit at each place of an escape (the characters one past
+# each range among them), "%g" and "ab%g", which hold both faults, and two
+# faults. The decode is Boost.URL's and a plain reading's, and decode is not
+# canonical (pre-flight F8), so the round trip is by bytes. Its requirement is
+# percent's target, which links Boost.URL (pre-flight F9).
+codecs-fuzz percent : <library>/webcpp/codecs//percent ;
+
 webcpp.lane fuzz : hex_fuzz over_fuzz base32_fuzz base32hex_fuzz base64_fuzz base64url_fuzz
-    bech32_fuzz bech32m_fuzz bech32_words_fuzz base58_fuzz base58_with_checksum_fuzz : native ;
+    bech32_fuzz bech32m_fuzz bech32_words_fuzz base58_fuzz base58_with_checksum_fuzz percent_fuzz : native ;
