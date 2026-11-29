@@ -239,17 +239,15 @@ std::vector<std::uint8_t> random_bytes_of(std::mt19937_64& generator) {
 }
 
 /**
- One text of 0 to 40 characters, which may or may not be an encoding: of pieces that are escapes,
- plain characters, a plus, a lone percent sign, a bad digit and a high byte, drawn by `generator`.
+ One text of 0 to 24 characters, which may or may not be an encoding: of percent signs, hex digits,
+ a digit's neighbours, a plus, a space, a tilde and a high byte, drawn by `generator`, so that
+ escapes, bad digits and truncated escapes all come up.
 */
 std::string random_text_of(std::mt19937_64& generator) {
-    constexpr std::array<std::string_view, 14> pieces{
-        "%41", "%2f", "%7E", "%00", "%ff", "a", "Z", "+", "%", "%g", "g", "4", "\xc1", "~",
-    };
-    std::string text;
-    std::size_t const count = generator() % 14;
-    for (std::size_t index = 0; index < count; ++index) {
-        text += pieces[generator() % pieces.size()];
+    constexpr std::string_view characters = "%%%%0123456789abcdefABCDEFgG/:@`+ ~\xc1";
+    std::string text(generator() % 25, ' ');
+    for (char& character : text) {
+        character = characters[generator() % characters.size()];
     }
     return text;
 }
@@ -481,62 +479,80 @@ void a_short_buffer() {
 }
 
 /**
+ Review Focus 1, plain: `character` between two letters is its own byte, a plus too and a space,
+ but for the percent sign, which begins an escape that "a%b" leaves truncated, its one digit a good
+ one.
+*/
+void expect_character_plain(unsigned value) {
+    auto const character = static_cast<char>(static_cast<unsigned char>(value));
+    std::array<char, 3> const plain_text{'a', character, 'b'};
+    std::string_view const plain_view{plain_text.data(), plain_text.size()};
+    auto const plain = codecs::decode(formats::percent, plain_view);
+    if (character == '%') {
+        BOOST_TEST(!plain.has_value() && plain.error() == codecs::error::invalid_length);
+    } else {
+        BOOST_TEST(plain.has_value() && plain.value().size() == 3 &&
+                   plain.value()[1] == static_cast<std::uint8_t>(value));
+    }
+    expect_oracle_decode(urls::unreserved_chars, urls::encoding_opts{}, plain_view);
+    expect_oracle_decode(urls::pchars, urls::encoding_opts(true), plain_view);
+}
+
+/**
+ Review Focus 1, in an escape: `character` as the first digit of `%c0` and as the second of `%0c`
+ is the digit's value when it is a hex digit, and invalid_character when it is not.
+*/
+void expect_character_as_a_digit(unsigned value) {
+    auto const character = static_cast<char>(static_cast<unsigned char>(value));
+    bool const digit = test::plain_hex_digit(static_cast<unsigned char>(value));
+    std::array<char, 3> const first{'%', character, '0'};
+    std::array<char, 3> const second{'%', '0', character};
+    for (std::size_t place = 0; place < 2; ++place) {
+        std::array<char, 3> const& escape = place == 0 ? first : second;
+        std::string_view const view{escape.data(), escape.size()};
+        auto const decoded = codecs::decode(formats::percent, view);
+        if (digit) {
+            unsigned const nibble = test::plain_hex_value(static_cast<unsigned char>(value));
+            unsigned const expected = place == 0 ? nibble << 4U : nibble;
+            BOOST_TEST(decoded.has_value() && decoded.value().size() == 1 &&
+                       decoded.value()[0] == expected);
+        } else {
+            BOOST_TEST(!decoded.has_value() && decoded.error() == codecs::error::invalid_character);
+        }
+        expect_oracle_decode(urls::unreserved_chars, urls::encoding_opts{}, view);
+    }
+}
+
+/**
+ Review Focus 1, as the last character of a text that ends inside an escape: "%" and the character
+ is invalid_character for a bad digit and invalid_length for a good one, wherever the escape starts
+ (F26).
+*/
+void expect_character_after_a_truncated_percent(unsigned value) {
+    auto const character = static_cast<char>(static_cast<unsigned char>(value));
+    bool const digit = test::plain_hex_digit(static_cast<unsigned char>(value));
+    std::array<char, 4> const truncated{'a', 'b', '%', character};
+    std::string_view const truncated_view{truncated.data(), truncated.size()};
+    auto const cut = codecs::decode(formats::percent, truncated_view);
+    codecs::error const expected =
+        digit ? codecs::error::invalid_length : codecs::error::invalid_character;
+    BOOST_TEST(!cut.has_value() && cut.error() == expected);
+    expect_oracle_decode(urls::unreserved_chars, urls::encoding_opts{}, truncated_view);
+}
+
+/**
  Review Focus 1: each of the 256 byte values as a character, `char` signed, in each place of a
  text: plain, as the first digit after a `%`, as the second digit after `%0`, and as the last
  character of a text that ends inside an escape; the verdict and the byte equal a plain table's.
  NUL, 0x80 to 0xff and the characters one past each range of the digits (the slash, the colon, the
- at sign, `G`, the backquote and `g`) are invalid_character as a digit, and their own byte plain.
+ at sign, `G`, the backquote and `g`) are invalid_character as a digit, and their own byte plain;
+ as an encoded byte, each comes back whatever the set.
 */
 void every_byte_value_as_a_character() {
     for (unsigned value = 0; value < 256; ++value) {
-        auto const character = static_cast<char>(static_cast<unsigned char>(value));
-        bool const digit = test::plain_hex_digit(static_cast<unsigned char>(value));
-
-        // Plain: a character that is no percent sign is its own byte; a plus is one too, unless it
-        // is a space.
-        std::array<char, 3> const plain_text{'a', character, 'b'};
-        std::string_view const plain_view{plain_text.data(), plain_text.size()};
-        auto const plain = codecs::decode(formats::percent, plain_view);
-        if (character == '%') {
-            // "a%b" ends inside an escape, whose one digit is a good one.
-            BOOST_TEST(!plain.has_value() && plain.error() == codecs::error::invalid_length);
-        } else {
-            BOOST_TEST(plain.has_value() && plain.value().size() == 3 &&
-                       plain.value()[1] == static_cast<std::uint8_t>(value));
-        }
-        expect_oracle_decode(urls::unreserved_chars, urls::encoding_opts{}, plain_view);
-        expect_oracle_decode(urls::pchars, urls::encoding_opts(true), plain_view);
-
-        // The first digit, and the second.
-        std::array<char, 3> const first{'%', character, '0'};
-        std::array<char, 3> const second{'%', '0', character};
-        for (std::size_t place = 0; place < 2; ++place) {
-            std::array<char, 3> const& escape = place == 0 ? first : second;
-            std::string_view const view{escape.data(), escape.size()};
-            auto const decoded = codecs::decode(formats::percent, view);
-            if (digit) {
-                unsigned const nibble = test::plain_hex_value(static_cast<unsigned char>(value));
-                unsigned const expected = place == 0 ? nibble << 4U : nibble;
-                BOOST_TEST(decoded.has_value() && decoded.value().size() == 1 &&
-                           decoded.value()[0] == expected);
-            } else {
-                BOOST_TEST(!decoded.has_value() &&
-                           decoded.error() == codecs::error::invalid_character);
-            }
-            expect_oracle_decode(urls::unreserved_chars, urls::encoding_opts{}, view);
-        }
-
-        // As the last character of a text that ends inside an escape: "%" and the character is
-        // invalid_character for a bad digit and invalid_length for a good one, wherever the escape
-        // starts (F26).
-        std::array<char, 4> const truncated{'a', 'b', '%', character};
-        std::string_view const truncated_view{truncated.data(), truncated.size()};
-        auto const cut = codecs::decode(formats::percent, truncated_view);
-        BOOST_TEST(!cut.has_value() && cut.error() == (digit ? codecs::error::invalid_length
-                                                             : codecs::error::invalid_character));
-        expect_oracle_decode(urls::unreserved_chars, urls::encoding_opts{}, truncated_view);
-
-        // As an encoded byte, in a text of its own: the byte comes back whatever the set.
+        expect_character_plain(value);
+        expect_character_as_a_digit(value);
+        expect_character_after_a_truncated_percent(value);
         std::vector<std::uint8_t> const one_byte{static_cast<std::uint8_t>(value)};
         auto const encoded = codecs::encode(formats::percent, one_byte);
         BOOST_TEST(encoded.has_value());
@@ -583,12 +599,11 @@ void decoding_in_place() {
     // The bytes are written over the characters, through an unsigned char, which may alias them.
     std::span<std::uint8_t> const bytes{reinterpret_cast<std::uint8_t*>(buffer.data()),
                                         buffer.size()};
-    std::array<std::uint8_t, 13> const expected{'a',  ' ',  'b',  '+', 'c', '+', 'd',
-                                                0xe9, 0x00, 0xff, 'z', '~', 0};
+    std::string_view const expected{"a b+c+d\xe9\x00\xffz~", 12};
     auto const written =
         codecs::decode(formats::percent, std::string_view{buffer.data(), buffer.size()}, bytes);
     BOOST_TEST(written.has_value() && written.value() == 12);
-    BOOST_TEST(std::ranges::equal(bytes.first(12), std::span{expected}.first(12)));
+    BOOST_TEST(std::ranges::equal(bytes.first(12), test::bytes_of(expected)));
 
     // With a plus a space, and through the codec's own decode.
     std::ranges::copy(text, buffer.begin());

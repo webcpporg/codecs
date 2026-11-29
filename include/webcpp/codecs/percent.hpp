@@ -82,8 +82,10 @@ struct percent_t {
         requires boost::urls::grammar::is_charset<CharSet>::value
     [[nodiscard]] constexpr percent_t operator()(
         CharSet const& chosen, boost::urls::encoding_opts chosen_options = {}) const noexcept {
-        return percent_t{.char_set = boost::urls::grammar::lut_chars(chosen),
-                         .options = chosen_options};
+        return percent_t{
+            .char_set = boost::urls::grammar::lut_chars(chosen),
+            .options = chosen_options,
+        };
     }
 };
 
@@ -226,7 +228,8 @@ inline constexpr std::size_t percent_invalid = 2;
         return std::nullopt;
     }
     progress[percent_stage] = 0;
-    return static_cast<std::uint8_t>((progress[percent_nibble] << 4U) | digit_value);
+    return static_cast<std::uint8_t>((static_cast<unsigned>(progress[percent_nibble]) << 4U) |
+                                     digit_value);
 }
 
 /**
@@ -324,7 +327,8 @@ struct codec<formats::percent_t> {
         if (!counted) {
             return detail::percent_error(counted.error(), text_characters);
         }
-        return counted.value();
+        // Read unchecked: the error was returned above.
+        return counted.unsafe_value();
     }
 
     /**
@@ -378,7 +382,8 @@ struct codec<formats::percent_t> {
         if (!written) {
             return detail::percent_error(written.error(), text_characters);
         }
-        return written.value();
+        // Read unchecked: the error was returned above.
+        return written.unsafe_value();
     }
 };
 
@@ -512,7 +517,8 @@ struct stream_codec<formats::percent_t> {
                 std::size_t const count =
                     detail::percent_encode_byte(borrowed_[position_++], allowed_, options_, escape);
                 std::size_t const fitting = std::min(count, output.size() - written);
-                std::copy_n(escape.begin(), fitting, output.begin() + written);
+                std::copy_n(escape.begin(), fitting,
+                            output.begin() + static_cast<std::ptrdiff_t>(written));
                 written += fitting;
                 for (std::size_t index = fitting; index < count; ++index) {
                     pending_[pending_count_++] = escape[index];
