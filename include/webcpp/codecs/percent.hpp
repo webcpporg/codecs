@@ -276,12 +276,12 @@ template <bool Secret>
                                                      boost::urls::grammar::lut_chars const& allowed,
                                                      boost::urls::encoding_opts encoding_options,
                                                      std::array<char, 3>& escape) noexcept {
-    char byte_character = static_cast<char>(input_byte);
-    std::size_t const count = boost::urls::encode(
-        escape.data(), escape.size(), std::string_view{&byte_character, 1}, allowed,
-        encoding_options);
+    std::array<char, 1> byte_character{static_cast<char>(input_byte)};
+    std::size_t const count =
+        boost::urls::encode(escape.data(), escape.size(),
+                            std::string_view{byte_character.data(), 1}, allowed, encoding_options);
     if constexpr (Secret) {
-        secure::erase_secret(std::span<char, 1>{&byte_character, 1});
+        secure::erase_secret(byte_character);
     }
     return count;
 }
@@ -617,9 +617,9 @@ struct stream_codec<formats::percent_t> {
      delivered before `flush` may come from a text that later fails: a caller discards what was
      delivered when the stream reports an error. Once a fault is known, nothing more is delivered:
      what was delivered is always the bytes of a valid text's prefix. For "a%g", one byte is
-     delivered and `flush` then reports @ref error::invalid_character; for "%g41", none is. With `Options.secret` it is move-only and wipes the
-     held escape and the fault by `secure::erase_secret` on `reset`, on destruction and in the
-     moved-from decoder.
+     delivered and `flush` then reports @ref error::invalid_character; for "%g41", none is. With
+     `Options.secret` it is move-only and wipes the held escape and the fault by
+     `secure::erase_secret` on `reset`, on destruction and in the moved-from decoder.
 
      @tparam Options The stream's options.
     */

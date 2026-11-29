@@ -450,10 +450,14 @@ void after_an_error() {
     std::array<std::uint8_t, 1> one_byte{0x5a};
     BOOST_TEST(test::failed_with(decoder.receive(one_byte), codecs::error::invalid_character));
     BOOST_TEST_EQ(one_byte[0], 0x5aU);
+}
 
-    // Once the fault is known nothing more is delivered: "%g41" gives no byte before the error,
-    // whatever the output's room.
-    decoder.reset();
+/**
+ Once the fault is known nothing more is delivered: "%g41" gives no byte before the error, whatever
+ the output's room, in one chunk or two.
+*/
+void no_byte_after_a_known_fault() {
+    auto decoder = codecs::decoder(formats::percent);
     BOOST_TEST(decoder.send(test::characters_of("%g41")).has_value());
     std::array<std::uint8_t, 4> room{0x5a, 0x5a, 0x5a, 0x5a};
     BOOST_TEST(test::is_step(decoder.receive(room), 0, codecs::flow::needs_input));
@@ -590,7 +594,9 @@ std::size_t wipes_of_size(std::size_t size) {
     std::size_t found = 0;
     for (std::size_t index = 0; index < test::wipes.count && index < test::wipes.entries.size();
          ++index) {
-        found += test::wipes.entries[index].size == size && test::wipes.entries[index].zero;
+        if (test::wipes.entries[index].size == size && test::wipes.entries[index].zero) {
+            ++found;
+        }
     }
     return found;
 }
@@ -670,6 +676,7 @@ int main() {
     send_while_output_is_pending();
     after_the_end();
     after_an_error();
+    no_byte_after_a_known_fault();
     empty_input();
     a_moved_from_stream_converts_from_the_start(codecs::encoder(formats::percent),
                                                 codecs::decoder(formats::percent));
