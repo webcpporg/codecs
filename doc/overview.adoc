@@ -150,7 +150,12 @@ the stream calls of the native formats among them. A token is untouched, and eve
 wiped, when an allocation throws (<<codecs-allocators>>).
 
 Without exceptions the allocator's failure follows the build's handler, and
-codecs adds no handling of its own.
+codecs adds no handling of its own. codecs' own headers read a result with
+`unsafe_value()` and never call `value()`; but Boost.System's `result` is
+checked on `value()`, on `+operator*+` and on `+operator->+`, so a program that
+reads a result of codecs that way, with exceptions off, links
+`/webcpp//throw_exception`, webcpp's handler for `boost::throw_exception`, or
+the link fails on that undefined symbol.
 
 [#codecs-not]
 === What codecs is not
