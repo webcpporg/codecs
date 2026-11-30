@@ -242,6 +242,56 @@ static_assert(!noexcept(
     codecs::value_codec<std::remove_cv_t<decltype(be16_over_letters)>,
                         test::hex_number>::encoded_size(over_detail::secret_tag{},
                                                         be16_over_letters, test::hex_number{})));
+// A chain's construction, copy and assignments allocate nothing: noexcept exactly when the links'
+// and the allocator's are (owner decision 24), the pmr allocator, which has no assignment, made
+// again.
+static_assert(std::is_nothrow_copy_constructible_v<letters_over_letters_t>);
+static_assert(std::is_nothrow_move_constructible_v<letters_over_letters_t>);
+static_assert(std::is_nothrow_copy_assignable_v<letters_over_letters_t>);
+static_assert(std::is_nothrow_move_assignable_v<letters_over_letters_t>);
+static_assert(
+    std::is_nothrow_constructible_v<letters_over_letters_t, test::letters_t, test::letters_t>);
+using pmr_over =
+    codecs::over<test::letters_t, test::letters_t, std::pmr::polymorphic_allocator<std::uint8_t>>;
+static_assert(std::is_nothrow_copy_constructible_v<pmr_over>);
+static_assert(std::is_nothrow_copy_assignable_v<pmr_over>);
+static_assert(std::is_nothrow_move_assignable_v<pmr_over>);
+static_assert(std::is_nothrow_constructible_v<pmr_over, test::letters_t, test::letters_t,
+                                              std::pmr::polymorphic_allocator<std::uint8_t>>);
+
+/** A format whose copy allocates: a chain of it copies with a possible throw, and moves without. */
+struct copied_name_format {
+    /** The format's name. */
+    static constexpr std::string_view name = "copied_name";
+    /** A configuration on the heap. */
+    std::string configuration;
+};
+
+using heavy_over = codecs::over<copied_name_format, test::letters_t>;
+static_assert(!std::is_nothrow_copy_constructible_v<heavy_over>);
+static_assert(std::is_nothrow_move_constructible_v<heavy_over>);
+static_assert(!std::is_nothrow_copy_assignable_v<heavy_over>);
+static_assert(std::is_nothrow_move_assignable_v<heavy_over>);
+static_assert(std::is_nothrow_constructible_v<heavy_over, copied_name_format, test::letters_t>);
+static_assert(
+    !std::is_nothrow_constructible_v<heavy_over, copied_name_format const&, test::letters_t>);
+// The tokens of append_to and assign_to only shrink after prepare, which cannot throw: shrink_to
+// and abandon are noexcept, wiping or not; prepare and result allocate and are not.
+using string_appending = codecs::detail::appending_token<std::string>;
+using bytes_appending = codecs::detail::appending_token<std::vector<std::uint8_t>, true>;
+using string_assigning = codecs::detail::assigning_token<std::string>;
+using bytes_assigning = codecs::detail::assigning_token<std::vector<std::uint8_t>, true>;
+static_assert(noexcept(std::declval<string_appending&>().shrink_to(0)));
+static_assert(noexcept(std::declval<string_appending&>().abandon()));
+static_assert(noexcept(std::declval<bytes_appending&>().shrink_to(0)));
+static_assert(noexcept(std::declval<bytes_appending&>().abandon()));
+static_assert(noexcept(std::declval<string_assigning&>().shrink_to(0)));
+static_assert(noexcept(std::declval<string_assigning&>().abandon()));
+static_assert(noexcept(std::declval<bytes_assigning&>().shrink_to(0)));
+static_assert(noexcept(std::declval<bytes_assigning&>().abandon()));
+static_assert(!noexcept(std::declval<string_appending&>().prepare(1)));
+static_assert(!noexcept(std::declval<string_assigning&>().prepare(1)));
+static_assert(!noexcept(std::declval<string_assigning&>().result()));
 // A chain of a chain is in place when every link is.
 constexpr codecs::over three_links{test::letters, letters_over_letters};
 static_assert(noexcept(codecs::encode(three_links, std::array<std::uint8_t, 8>{})));

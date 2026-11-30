@@ -137,15 +137,18 @@ struct over {
     // it: an allocator's copy cannot throw, and is cheap.
     // NOLINTBEGIN(modernize-pass-by-value)
     constexpr over(Outer outer_link, Inner inner_link,
-                   Allocator const& allocator_value = Allocator{})
+                   Allocator const& allocator_value =
+                       Allocator{}) noexcept(std::is_nothrow_move_constructible_v<Outer> &&
+                                             std::is_nothrow_move_constructible_v<Inner> &&
+                                             std::is_nothrow_copy_constructible_v<Allocator>)
         : outer(std::move(outer_link)), inner(std::move(inner_link)), allocator(allocator_value) {}
 
     // NOLINTEND(modernize-pass-by-value)
 
-    /** A copy of a chain: the links and the allocator. */
+    /** A copy of a chain: the links and the allocator, `noexcept` when their copies are. */
     constexpr over(over const&) = default;
 
-    /** A move of a chain: the links and the allocator. */
+    /** A move of a chain: the links and the allocator, `noexcept` when their moves are. */
     constexpr over(over&&) = default;
 
     /**
@@ -157,7 +160,9 @@ struct over {
      @param other The chain to copy.
      @return This chain.
     */
-    constexpr over& operator=(over const& other) {
+    constexpr over& operator=(over const& other) noexcept(
+        std::is_nothrow_copy_assignable_v<Outer> && std::is_nothrow_copy_assignable_v<Inner> &&
+        nothrow_take_allocator<Allocator const&>) {
         if (this != &other) {
             outer = other.outer;
             inner = other.inner;
@@ -173,7 +178,8 @@ struct over {
      @return This chain.
     */
     constexpr over& operator=(over&& other) noexcept(std::is_nothrow_move_assignable_v<Outer> &&
-                                                     std::is_nothrow_move_assignable_v<Inner>) {
+                                                     std::is_nothrow_move_assignable_v<Inner> &&
+                                                     nothrow_take_allocator<Allocator&&>) {
         if (this != &other) {
             outer = std::move(other.outer);
             inner = std::move(other.inner);
@@ -186,9 +192,19 @@ struct over {
     constexpr ~over() = default;
 
 private:
+    /**
+     Whether taking an allocator from a `Source` cannot throw: its assignment, or where it has
+     none, its construction.
+    */
+    template <class Source>
+    static constexpr bool nothrow_take_allocator =
+        std::is_assignable_v<Allocator&, Source>
+            ? std::is_nothrow_assignable_v<Allocator&, Source>
+            : std::is_nothrow_constructible_v<Allocator, Source>;
+
     /** Assigns `source` to the allocator, or makes it again where it has no assignment. */
     template <class Source>
-    constexpr void take_allocator(Source&& source) {
+    constexpr void take_allocator(Source&& source) noexcept(nothrow_take_allocator<Source&&>) {
         if constexpr (std::is_assignable_v<Allocator&, Source>) {
             allocator = std::forward<Source>(source);
         } else {

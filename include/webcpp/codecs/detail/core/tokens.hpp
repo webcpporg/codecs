@@ -206,21 +206,30 @@ public:
         return target_->data() + old_size_;
     }
 
-    /** Cuts the container to the `written` elements appended, the cut ones wiped when `Wiped`. */
-    void shrink_to(std::size_t written) { cut_to(old_size_ + written); }
+    /**
+     Cuts the container to the `written` elements appended, the cut ones wiped when `Wiped`; the
+     core passes at most the count it prepared, so that the container only shrinks.
+    */
+    void shrink_to(std::size_t written) noexcept { cut_to(old_size_ + written); }
 
     /**
      Puts the container back as it was before `prepare`, the elements appended wiped when
      `Wiped`.
     */
-    void abandon() { cut_to(old_size_); }
+    void abandon() noexcept { cut_to(old_size_); }
 
     /** The container. */
     [[nodiscard]] result_type result() noexcept { return *target_; }
 
 private:
-    /** Cuts the container to `kept` elements, wiping the others first when `Wiped`. */
-    void cut_to(std::size_t kept) {
+    /**
+     Cuts the container to `kept` elements, at most its size, wiping the others first when `Wiped`.
+     A string's or a vector's `resize` down to a smaller size erases the elements past it, bytes
+     or characters, and neither allocates nor throws.
+    */
+    // NOLINTNEXTLINE(bugprone-exception-escape): a resize down cannot throw
+    void cut_to(std::size_t kept) noexcept {
+        BOOST_ASSERT(kept <= target_->size());
         if constexpr (Wiped) {
             secure::erase_secret(std::span{*target_}.subspan(kept));
         }
@@ -319,8 +328,14 @@ public:
         return scratch_->data();
     }
 
-    /** Cuts the scratch to the `written` elements, the others wiped when `Wiped`. */
-    void shrink_to(std::size_t written) {
+    /**
+     Cuts the scratch to the `written` elements, the others wiped when `Wiped`; the core passes at
+     most the count it prepared, so that the scratch only shrinks, which neither allocates nor
+     throws.
+    */
+    // NOLINTNEXTLINE(bugprone-exception-escape): a resize down cannot throw
+    void shrink_to(std::size_t written) noexcept {
+        BOOST_ASSERT(written <= scratch().size());
         if constexpr (Wiped) {
             secure::erase_secret(std::span{scratch()}.subspan(written));
         }
