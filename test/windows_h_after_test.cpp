@@ -62,8 +62,8 @@ int main() {
     BOOST_TEST(stream.flush().has_value());
     BOOST_TEST_EQ(codecs::encoded_size(formats::bech32, bytes), 0U);
     BOOST_TEST_EQ((std::max)(1, 2), 2);
-    BOOST_TEST_EQ(
-        codecs::codec<formats::hex_t>::max_encoded_size((std::numeric_limits<std::size_t>::max)()),
-        (std::numeric_limits<std::size_t>::max)());
+    // NOLINTNEXTLINE(readability-redundant-parentheses): they keep the max macro from expanding
+    constexpr std::size_t size_maximum = (std::numeric_limits<std::size_t>::max)();
+    BOOST_TEST_EQ(codecs::codec<formats::hex_t>::max_encoded_size(size_maximum), size_maximum);
     return boost::report_errors();
 }

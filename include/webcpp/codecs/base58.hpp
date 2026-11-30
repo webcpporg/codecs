@@ -22,6 +22,7 @@
 #include <webcpp/codecs/config.hpp>
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/detail/core/size_maximum.hpp>
 #include <webcpp/codecs/detail/formats/base58.hpp>
 #include <webcpp/secure/constant_time_equal.hpp>
 #include <webcpp/secure/declassify.hpp>
@@ -236,7 +237,7 @@ struct codec<formats::basic_base58<MaximumBytes, Alphabet, Checksum>> {
     */
     static constexpr std::size_t max_encoded_size(std::size_t input_size) noexcept {
         if (input_size > MaximumBytes) {
-            return (std::numeric_limits<std::size_t>::max)();
+            return detail::size_maximum;
         }
         return detail::base58_encoded_length(input_size + format_type::checksum_size);
     }
@@ -251,7 +252,7 @@ struct codec<formats::basic_base58<MaximumBytes, Alphabet, Checksum>> {
     */
     static constexpr std::size_t max_decoded_size(std::size_t text_size) noexcept {
         if (text_size > format_type::maximum_characters) {
-            return (std::numeric_limits<std::size_t>::max)();
+            return detail::size_maximum;
         }
         std::size_t const payload_size =
             text_size > format_type::checksum_size ? text_size - format_type::checksum_size : 0;
@@ -269,7 +270,7 @@ struct codec<formats::basic_base58<MaximumBytes, Alphabet, Checksum>> {
                                               std::span<std::uint8_t const> input_bytes) noexcept {
         static_cast<void>(format_value);
         if (input_bytes.size() > MaximumBytes) {
-            return (std::numeric_limits<std::size_t>::max)();
+            return detail::size_maximum;
         }
         scratch_type scratch{};
         checksum_bytes checksum{};
@@ -290,7 +291,7 @@ struct codec<formats::basic_base58<MaximumBytes, Alphabet, Checksum>> {
         static_cast<void>(secret);
         static_cast<void>(format_value);
         if (input_bytes.size() > MaximumBytes) {
-            return (std::numeric_limits<std::size_t>::max)();
+            return detail::size_maximum;
         }
         scratch_type scratch{};
         checksum_bytes checksum{};

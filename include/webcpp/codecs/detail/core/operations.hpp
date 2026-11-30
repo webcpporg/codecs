@@ -21,6 +21,7 @@
 #include <webcpp/codecs/detail/core/results.hpp>
 #include <webcpp/codecs/detail/core/secrecy.hpp>
 #include <webcpp/codecs/detail/core/secret_types.hpp>
+#include <webcpp/codecs/detail/core/size_maximum.hpp>
 #include <webcpp/codecs/detail/core/sizes.hpp>
 #include <webcpp/codecs/detail/core/tokens.hpp>
 #include <webcpp/secure/timing_guard.hpp>
@@ -91,7 +92,7 @@ constexpr std::size_t static_encoded_bound() noexcept {
     } else if constexpr (byte_input<Input> && has_codec<F> &&
                          static_input_size_v<Input> != std::dynamic_extent) {
         constexpr std::size_t bound = codec<F>::max_encoded_size(static_input_size_v<Input>);
-        if constexpr (bound != (std::numeric_limits<std::size_t>::max)()) {
+        if constexpr (bound != detail::size_maximum) {
             return bound;
         } else {
             return std::dynamic_extent;
@@ -109,7 +110,7 @@ template <class F, class Text>
 constexpr std::size_t static_decoded_bound() noexcept {
     if constexpr (has_codec<F> && static_input_size_v<Text> != std::dynamic_extent) {
         constexpr std::size_t bound = codec<F>::max_decoded_size(static_input_size_v<Text>);
-        if constexpr (bound != (std::numeric_limits<std::size_t>::max)()) {
+        if constexpr (bound != detail::size_maximum) {
             return bound;
         } else {
             return std::dynamic_extent;

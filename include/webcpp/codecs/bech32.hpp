@@ -26,6 +26,7 @@
 #include <webcpp/codecs/config.hpp>
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/detail/core/size_maximum.hpp>
 #include <webcpp/codecs/detail/formats/bech32.hpp>
 #include <webcpp/codecs/detail/formats/bounded_label.hpp>
 #include <webcpp/secure/constant_time.hpp>
@@ -462,7 +463,7 @@ struct codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
         std::size_t const text_size =
             detail::bech32_text_size(part.size(), input_bytes.size(), words);
         if (text_size > MaximumLength) {
-            return (std::numeric_limits<std::size_t>::max)();
+            return detail::size_maximum;
         }
         return text_size;
     }

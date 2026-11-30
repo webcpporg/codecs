@@ -17,6 +17,7 @@
 
 #include <webcpp/codecs/detail/core/error.hpp>
 #include <webcpp/codecs/detail/core/secrecy.hpp>
+#include <webcpp/codecs/detail/core/size_maximum.hpp>
 #include <webcpp/codecs/detail/core/sizes.hpp>
 #include <webcpp/codecs/detail/core/transformer.hpp>
 #include <webcpp/secure/erase_secret.hpp>
@@ -75,8 +76,7 @@ concept item_fits_in_place = has_constant_max_output_size<T> && (T::max_output_s
 */
 template <class T, std::size_t N>
 concept output_bound_within_capacity =
-    !has_constant_max_output_size<T, N> ||
-    (T::max_output_size(N) != (std::numeric_limits<std::size_t>::max)());
+    !has_constant_max_output_size<T, N> || (T::max_output_size(N) != detail::size_maximum);
 
 /**
  The output elements `buffered<T, capacity_t<N>>` holds in place: `T::max_output_size(N)`, or none
@@ -87,7 +87,7 @@ template <class T, std::size_t N>
 constexpr std::size_t in_place_output_size() noexcept {
     if constexpr (has_constant_max_output_size<T, N>) {
         constexpr std::size_t bound = T::max_output_size(N);
-        return bound == (std::numeric_limits<std::size_t>::max)() ? 0 : bound;
+        return bound == detail::size_maximum ? 0 : bound;
     } else {
         return 0;
     }

@@ -22,6 +22,7 @@
 #include <webcpp/codecs/config.hpp>
 
 #include <webcpp/codecs/detail/core/error.hpp>
+#include <webcpp/codecs/detail/core/size_maximum.hpp>
 #include <webcpp/secure/constant_time.hpp>
 #include <webcpp/secure/declassify.hpp>
 #include <webcpp/secure/erase_secret.hpp>
@@ -196,7 +197,6 @@ constexpr void base64_encode_bytes(std::span<std::uint8_t const> input_bytes,
  @return The characters, `SIZE_MAX` when they do not fit in `std::size_t`.
 */
 [[nodiscard]] constexpr std::size_t base64_text_size(std::size_t byte_count, bool padded) noexcept {
-    constexpr std::size_t size_maximum = (std::numeric_limits<std::size_t>::max)();
     std::size_t const whole_groups = byte_count / 3;
     std::size_t const rest = byte_count % 3;
     std::size_t last_group = 0;

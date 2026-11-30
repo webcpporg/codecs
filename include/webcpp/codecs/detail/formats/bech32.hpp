@@ -25,6 +25,7 @@
 #include <webcpp/codecs/config.hpp>
 
 #include <webcpp/codecs/detail/core/error.hpp>
+#include <webcpp/codecs/detail/core/size_maximum.hpp>
 #include <webcpp/codecs/detail/core/sizes.hpp>
 #include <webcpp/secure/constant_time.hpp>
 #include <webcpp/secure/declassify.hpp>
@@ -215,8 +216,8 @@ struct bech32_reading {
     if (words) {
         return count;
     }
-    if (count > (std::numeric_limits<std::size_t>::max)() / 8) {
-        return (std::numeric_limits<std::size_t>::max)();
+    if (count > detail::size_maximum / 8) {
+        return detail::size_maximum;
     }
     return ((count * 8) + 4) / 5;
 }
@@ -265,7 +266,7 @@ struct bech32_reading {
 [[nodiscard]] constexpr std::size_t bech32_max_text_size(std::size_t count, bool words,
                                                          std::size_t maximum_length) noexcept {
     if (bech32_text_size(1, count, words) > maximum_length) {
-        return (std::numeric_limits<std::size_t>::max)();
+        return detail::size_maximum;
     }
     std::size_t const longest = bech32_text_size(bech32_longest_part, count, words);
     return longest < maximum_length ? longest : maximum_length;
@@ -284,7 +285,7 @@ struct bech32_reading {
 [[nodiscard]] constexpr std::size_t bech32_max_data_size(std::size_t text_size, bool words,
                                                          std::size_t maximum_length) noexcept {
     if (text_size > maximum_length) {
-        return (std::numeric_limits<std::size_t>::max)();
+        return detail::size_maximum;
     }
     if (text_size < bech32_shortest_text) {
         return 0;

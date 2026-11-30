@@ -152,8 +152,8 @@ struct base32_codec {
         result<std::size_t> const dropped_count = reader.verdict();
         // The reader's bits and masks may be secret. The arithmetic is the same in a secret
         // operation, so that the codec has no overloads that take secret_tag (R7): wiping these
-        // few bytes always, seven bytes, is cheaper than such an overload; a codec with a large scratch,
-        // base58's, wipes it through its secret overloads alone.
+        // few bytes always, seven bytes, is cheaper than such an overload; a codec with a large
+        // scratch, base58's, wipes it through its secret overloads alone.
         reader.wipe();
         if (!dropped_count) {
             return dropped_count.error();

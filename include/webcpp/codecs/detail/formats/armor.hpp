@@ -24,6 +24,7 @@
 #include <webcpp/codecs/config.hpp>
 
 #include <webcpp/codecs/detail/core/error.hpp>
+#include <webcpp/codecs/detail/core/size_maximum.hpp>
 #include <webcpp/codecs/detail/formats/base64.hpp>
 #include <webcpp/codecs/detail/formats/bounded_label.hpp>
 #include <webcpp/secure/constant_time.hpp>
@@ -120,7 +121,6 @@ inline constexpr std::size_t armor_line_bytes = 48;
 */
 [[nodiscard]] constexpr std::size_t armor_text_size(std::size_t label_size,
                                                     std::size_t byte_count) noexcept {
-    constexpr std::size_t size_maximum = (std::numeric_limits<std::size_t>::max)();
     std::size_t const symbols = base64_text_size(byte_count, true);
     if (symbols == size_maximum) {
         return size_maximum;
