@@ -52,10 +52,10 @@ using throwing_bytes = std::vector<std::uint8_t, test::throwing_allocator<std::u
 using throwing_secret = codecs::basic_secret_byte_vector<test::throwing_allocator<std::uint8_t>>;
 
 /** More than a small string holds: the allocation cannot be avoided. */
-constexpr std::size_t input_size = 24;
+constexpr std::size_t held_size = 24;
 
-std::array<std::uint8_t, input_size> input_bytes() {
-    std::array<std::uint8_t, input_size> held_bytes{};
+std::array<std::uint8_t, held_size> input_bytes() {
+    std::array<std::uint8_t, held_size> held_bytes{};
     for (std::size_t index = 0; index < held_bytes.size(); ++index) {
         held_bytes[index] = static_cast<std::uint8_t>((index * 11U) + 3U);
     }
@@ -100,7 +100,7 @@ void return_string_throws_through() {
             auto const decoded =
                 codecs::decode(test::letters, expected, tokens::return_string(allocator));
             BOOST_TEST(decoded.has_value());
-            BOOST_TEST_EQ(decoded.value().size(), input_size);
+            BOOST_TEST_EQ(decoded.value().size(), held_size);
         } catch (std::bad_alloc const&) {
             thrown = true;
         }
@@ -180,7 +180,7 @@ void decode_into_a_vector_keeps_it() {
         try {
             BOOST_TEST(
                 codecs::decode(test::letters, expected, tokens::append_to(target)).has_value());
-            BOOST_TEST_EQ(target.size(), 2 + input_size);
+            BOOST_TEST_EQ(target.size(), 2 + held_size);
         } catch (std::bad_alloc const&) {
             thrown = true;
             BOOST_TEST_EQ(target.size(), 2U);
@@ -232,7 +232,7 @@ void a_typed_decode_throws_through() {
         try {
             auto const decoded = codecs::decode<throwing_bytes>(test::letters, expected, allocator);
             BOOST_TEST(decoded.has_value());
-            BOOST_TEST_EQ(decoded.value().size(), input_size);
+            BOOST_TEST_EQ(decoded.value().size(), held_size);
             BOOST_TEST(std::equal(held_bytes.begin(), held_bytes.end(), decoded.value().begin()));
         } catch (std::bad_alloc const&) {
             thrown = true;
@@ -329,7 +329,7 @@ void the_secret_token_throws_through() {
     // allocations, so that the second fails after the first gave a buffer that held the secret
     // text. The allocator's exception reaches the caller, and every buffer allocated before it was
     // given back zero.
-    std::vector<std::uint8_t> const held_bytes(input_size, 0x5a);  // the heap: not a static size
+    std::vector<std::uint8_t> const held_bytes(held_size, 0x5a);  // the heap: not a static size
     std::string const expected =
         codecs::encode(test::letters, held_bytes, tokens::return_string).value();
     std::size_t attempts = 0;
@@ -458,7 +458,7 @@ void an_over_throws_through_and_wipes_when_secret() {
     // over's heap intermediate (Task 7): the exact size's intermediate is the first allocation and
     // the operation's the second; on a secret chain every buffer the allocator was given back
     // reads zero.
-    std::vector<std::uint8_t> const input(input_size, 0x5a);
+    std::vector<std::uint8_t> const input(held_size, 0x5a);
     std::string const inner_text =
         codecs::encode(test::letters, input, tokens::return_string).value();
     std::string const expected =
@@ -480,7 +480,7 @@ void an_over_throws_through_and_wipes_when_secret() {
     // The buffer form allocates, too (finding F17), and the exception reaches the caller.
     test::throwing_allocator<std::uint8_t> const allocator{1};
     auto const chain = codecs::over{test::letters, test::letters, allocator};
-    std::array<char, 4 * input_size> buffer{};
+    std::array<char, 4 * held_size> buffer{};
     bool thrown = false;
     try {
         BOOST_TEST(codecs::encode(chain, input, std::span<char>{buffer}).has_value());
@@ -497,7 +497,7 @@ void an_over_throws_through_and_wipes_when_secret() {
 */
 void a_base58_decode_throws_through() {
     namespace formats = codecs::formats;
-    std::vector<std::uint8_t> const held_bytes(input_size, 0x5a);
+    std::vector<std::uint8_t> const held_bytes(held_size, 0x5a);
     std::string const text = codecs::encode(formats::base58, held_bytes).value();
     std::size_t attempts = 0;
     for (std::size_t fail_at = 1;; ++fail_at) {
@@ -528,7 +528,7 @@ void a_base58_decode_throws_through() {
 */
 void an_over_of_base58_throws_through() {
     namespace formats = codecs::formats;
-    std::vector<std::uint8_t> const input(input_size, 0x5a);
+    std::vector<std::uint8_t> const input(held_size, 0x5a);
     std::string const inner_text = codecs::encode(formats::base58, input).value();
     std::string const expected = codecs::encode(formats::hex, inner_text).value();
     auto const make_chain = [](test::throwing_allocator<std::uint8_t> const& allocator) {
