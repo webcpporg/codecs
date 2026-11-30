@@ -52,7 +52,7 @@ int main() {
     BOOST_TEST(base32.value().view() == "AGV76===");
     auto const base58 = codecs::encode(formats::base58, bytes);
     auto const back = codecs::decode(formats::base58, base58.value());
-    BOOST_TEST(back.value().view().size() == 3);
+    BOOST_TEST(back.has_value() && back->size() == 3);
     BOOST_TEST(codecs::encode(formats::bech32("a"), bytes).has_value());
     BOOST_TEST(codecs::encode(formats::armor("X"), bytes).has_value());
     BOOST_TEST(codecs::encode(formats::percent, std::string_view{"a b"}).value() == "a%20b");

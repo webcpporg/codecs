@@ -255,8 +255,8 @@ void check_static_size(chain_type const& chain, arena_resource const& resource,
                "the static size's error differs from the dynamic size's");
     }
     // A char is read through an unsigned char, which may alias any object.
-    std::span<std::uint8_t const, N> const static_input{
-        reinterpret_cast<std::uint8_t const*>(characters.data()), N};
+    auto const* const first_byte = reinterpret_cast<std::uint8_t const*>(characters.data());
+    std::span<std::uint8_t const, N> const static_input{first_byte, N};
     std::array<char, (4 * N) + 1> static_characters{};
     std::array<char, (4 * N) + 1> dynamic_characters{};
     std::size_t const encode_blocks_before = resource.given_blocks();
