@@ -234,15 +234,15 @@ void check_static_size(chain_type const& chain, arena_resource const& resource,
                        std::string_view text) {
     namespace codecs = webcpp::codecs;
     std::size_t const allocations_before = codecs::test::fuzz_allocations();
-    std::span<char const, N> const static_text{text.data(), N};
+    std::span<char const> const characters{text};
+    std::span<char const, N> const static_text = characters.template first<N>();
     std::array<std::uint8_t, N + 1> static_bytes{};
     std::array<std::uint8_t, N + 1> dynamic_bytes{};
     std::size_t const blocks_before = resource.given_blocks();
     auto const static_decoded = codecs::decode(chain, static_text, std::span{static_bytes});
     expect(resource.given_blocks() == blocks_before,
            "a decode of a text of a static size took a block of the arena");
-    auto const dynamic_decoded =
-        codecs::decode(chain, std::string_view{text.data(), N}, std::span{dynamic_bytes});
+    auto const dynamic_decoded = codecs::decode(chain, text.substr(0, N), std::span{dynamic_bytes});
     expect(static_decoded.has_value() == dynamic_decoded.has_value(),
            "the static size's decode verdict differs from the dynamic size's");
     if (static_decoded.has_value() && dynamic_decoded.has_value()) {
@@ -256,7 +256,7 @@ void check_static_size(chain_type const& chain, arena_resource const& resource,
     }
     // A char is read through an unsigned char, which may alias any object.
     std::span<std::uint8_t const, N> const static_input{
-        reinterpret_cast<std::uint8_t const*>(text.data()), N};
+        reinterpret_cast<std::uint8_t const*>(characters.data()), N};
     std::array<char, (4 * N) + 1> static_characters{};
     std::array<char, (4 * N) + 1> dynamic_characters{};
     std::size_t const encode_blocks_before = resource.given_blocks();
@@ -282,8 +282,8 @@ void check_static_size(chain_type const& chain, arena_resource const& resource,
 */
 template <std::size_t... Sizes>
 constexpr auto static_size_checks(std::index_sequence<Sizes...> /*sizes*/) noexcept {
-    return std::array<void (*)(chain_type const&, arena_resource const&, std::string_view),
-                      sizeof...(Sizes)>{&check_static_size<Sizes>...};
+    using check = void (*)(chain_type const&, arena_resource const&, std::string_view);
+    return std::array<check, sizeof...(Sizes)>{&check_static_size<Sizes>...};
 }
 
 }  // namespace

@@ -483,8 +483,6 @@ void moved_from() {
                expected_items(std::span{frames}.first(3)));
 }
 
-}  // namespace
-
 /**
  A fault of the configuration of a format's transformer is reported by each's first call, whatever
  it is, and by every call after, also after reset and in a moved stream, before any item is read.
@@ -503,6 +501,8 @@ void configuration_fault_first() {
     BOOST_TEST_EQ(output[0], '-');
     auto moved = std::move(by_send);
     BOOST_TEST(test::failed_with(moved.send(items), codecs::error::invalid_prefix));
+    // The moved-from stream keeps the fault, as its transformer does (Review Focus 5).
+    // NOLINTNEXTLINE(bugprone-use-after-move,hicpp-invalid-access-moved): Review Focus 5
     BOOST_TEST(test::failed_with(by_send.send(items), codecs::error::invalid_prefix));
     auto by_flush =
         codecs::each(codecs::encoder(formats::bech32m("a\x7f"), codecs::secret_operation),
@@ -514,6 +514,8 @@ void configuration_fault_first() {
     BOOST_TEST(test::is_step(good.receive(output), 2, codecs::flow::needs_input));
     BOOST_TEST_EQ(std::string_view(output.data(), 2), "01");
 }
+
+}  // namespace
 
 int main() {
     types();

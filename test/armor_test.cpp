@@ -668,8 +668,6 @@ void over_the_armor() {
     BOOST_TEST(!unlabelled.has_value() && unlabelled.error() == codecs::error::invalid_prefix);
 }
 
-}  // namespace
-
 /**
  armor_parts is public: a PRIVATE KEY payload goes to a secret type with the label in the format,
  and the format gives its label back.
@@ -686,6 +684,8 @@ void a_private_key_into_a_secret_type() {
         codecs::decode<codecs::secret_byte_vector>(formats::armor("PUBLIC KEY"), text.value())
             .error() == codecs::error::invalid_prefix);
 }
+
+}  // namespace
 
 int main() {
     rfc7468_examples_and_openssl_files();

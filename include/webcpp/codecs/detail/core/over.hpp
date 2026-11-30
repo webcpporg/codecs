@@ -1058,6 +1058,25 @@ struct encode_probe<over<Outer, Inner, Allocator>> {
     using chain_type = over<Outer, Inner, Allocator>;
 
     /**
+     Whether the probe asks the outer link about the intermediate of an encode of `View`: the
+     intermediate is in place and the links' calls cannot throw (a constant, so that the probe's
+     body calls no function whose `noexcept` operand names an allocating one).
+    */
+    template <bool Secret, class View>
+    static constexpr bool probes_outer_link = over_encode_is_noexcept<Secret, Outer, Inner, View>();
+
+    /** Whether the probe asks the outer link about the intermediate of an encode of a `Value`. */
+    template <bool Secret, class Value>
+    static constexpr bool probes_outer_link_of_value = [] {
+        if constexpr (has_codec<Outer> && inner_value_codec<Inner, Value> &&
+                      value_encodable<Value, Inner>) {
+            return over_value_encode_is_noexcept<Secret, Outer, Inner, Value>();
+        } else {
+            return false;
+        }
+    }();
+
+    /**
      The fault an encode of the bytes `input_view` through `chain` has.
 
      @tparam Secret Whether the operation is secret: the links' secret arithmetic runs, and the
@@ -1074,7 +1093,7 @@ struct encode_probe<over<Outer, Inner, Allocator>> {
                 encode_probe<Inner>::template fault<Secret>(chain.inner, input_view)) {
             return inner_fault;
         }
-        if constexpr (over_encode_is_noexcept<Secret, Outer, Inner, View>()) {
+        if constexpr (probes_outer_link<Secret, View>) {
             constexpr std::size_t middle_bound = encoded_bound<Inner, view_bound_v<View>>();
             std::size_t const middle_size = codec_encoded_size<Secret>(chain.inner, input_view);
             if (past_bound<middle_bound>(middle_size)) {
@@ -1116,7 +1135,7 @@ struct encode_probe<over<Outer, Inner, Allocator>> {
                     encode_probe<Inner>::template value_fault<Secret>(chain.inner, held_value)) {
                 return inner_fault;
             }
-            if constexpr (over_value_encode_is_noexcept<Secret, Outer, Inner, Value>()) {
+            if constexpr (probes_outer_link_of_value<Secret, Value>) {
                 constexpr std::size_t middle_bound = inner_value_bound<Inner, Value>();
                 std::size_t const middle_size = value_encoded_size<Secret>(chain.inner, held_value);
                 if (past_bound<middle_bound>(middle_size)) {

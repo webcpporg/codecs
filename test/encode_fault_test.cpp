@@ -47,6 +47,8 @@ constexpr std::size_t size_maximum = std::numeric_limits<std::size_t>::max();
 
 }  // namespace
 
+namespace {
+
 /**
  The type of the format picky: letters, with an encode that refuses every input when `refuses`
  (invalid_prefix) and a byte 0xff (invalid_character), and a bound that saturates past four bytes,
@@ -58,6 +60,14 @@ struct picky_t {
     /** Whether the format refuses every encode, as bech32 with no human-readable part does. */
     bool refuses = false;
 };
+
+/** The format picky, which refuses a byte 0xff alone. */
+constexpr picky_t picky{};
+
+/** The format picky that refuses every encode. */
+constexpr picky_t refusing_picky{.refuses = true};
+
+}  // namespace
 
 namespace webcpp::codecs {
 
@@ -121,6 +131,7 @@ struct codec<picky_t> {
 }  // namespace webcpp::codecs
 
 static_assert(codecs::detail::has_encode_fault<picky_t>);
+static_assert(!codecs::codec<picky_t>::constant_time);
 static_assert(codecs::detail::has_encode_fault<formats::bech32_t>);
 static_assert(codecs::detail::has_encode_fault<formats::armor_t>);
 static_assert(!codecs::detail::has_encode_fault<formats::hex_t>);
@@ -141,8 +152,8 @@ static_assert(codecs::encoded_size(formats::bech32("bc"), std::array<std::uint8_
 static_assert(codecs::encoded_size(formats::bech32("bc").words(),
                                    std::array<std::uint8_t, 1>{32}) == 0);
 static_assert(codecs::encoded_size(formats::armor, std::array<std::uint8_t, 3>{}) == 0);
-static_assert(codecs::encoded_size(picky_t{.refuses = true}, std::array<std::uint8_t, 9>{}) == 0);
-static_assert(codecs::encoded_size(picky_t{}, std::array<std::uint8_t, 9>{}) == size_maximum);
+static_assert(codecs::encoded_size(refusing_picky, std::array<std::uint8_t, 9>{}) == 0);
+static_assert(codecs::encoded_size(picky, std::array<std::uint8_t, 9>{}) == size_maximum);
 static_assert(codecs::encoded_size(formats::base58, std::array<std::uint8_t, 101>{}) ==
               size_maximum);
 static_assert(codecs::codec<formats::bech32_t>::encoded_size(formats::bech32("bc"),
@@ -166,7 +177,7 @@ struct counting_token {
     }
 
     /** The text. */
-    result_type result() { return text; }
+    [[nodiscard]] result_type result() const { return text; }
 
     /** The calls of `prepare`. */
     int prepare_calls = 0;
@@ -176,7 +187,8 @@ struct counting_token {
 
 /** An input of `size` zero bytes. */
 std::vector<std::uint8_t> zeros(std::size_t size) {
-    return std::vector<std::uint8_t>(size, 0);
+    std::vector<std::uint8_t> bytes(size);
+    return bytes;
 }
 
 /**
@@ -236,7 +248,7 @@ void bech32_refusals_prepare_nothing() {
                               size_maximum);
     expect_refused_everywhere(formats::bech32("bc"), zeros(60), codecs::error::input_too_long,
                               size_maximum);
-    std::vector<std::uint8_t> long_words(90, 32);
+    std::vector<std::uint8_t> const long_words(90, 32);
     expect_refused_everywhere(formats::bech32("bc").words(), long_words,
                               codecs::error::input_too_long, size_maximum);
     // A word above 31, anywhere: invalid_character, and in a secret operation too.
@@ -260,14 +272,13 @@ void armor_refusals_prepare_nothing() {
 void the_core_order_is_the_formats() {
     // The encode's fault wins over the size's, whatever the input's size: picky refuses with
     // invalid_prefix both inside its bound and past it.
-    picky_t const refusing{.refuses = true};
-    expect_refused_everywhere(refusing, zeros(2), codecs::error::invalid_prefix, 0);
-    expect_refused_everywhere(refusing, zeros(5), codecs::error::invalid_prefix, 0);
+    expect_refused_everywhere(refusing_picky, zeros(2), codecs::error::invalid_prefix, 0);
+    expect_refused_everywhere(refusing_picky, zeros(5), codecs::error::invalid_prefix, 0);
     // A fault of the data the encode alone checks, before the size: invalid_character.
     std::array<std::uint8_t, 6> const high{0, 0, 0xff, 0, 0, 0};
-    expect_refused_everywhere(picky_t{}, high, codecs::error::invalid_character, 0);
+    expect_refused_everywhere(picky, high, codecs::error::invalid_character, 0);
     // Without one, the size's: input_too_long and SIZE_MAX.
-    expect_refused_everywhere(picky_t{}, zeros(5), codecs::error::input_too_long, size_maximum);
+    expect_refused_everywhere(picky, zeros(5), codecs::error::input_too_long, size_maximum);
     // A configuration's fault comes first: an overflowed bech32 part before the missing part's.
     std::string const overflowed_part(84, 'a');
     expect_refused_everywhere(formats::bech32(overflowed_part), zeros(100),
@@ -276,7 +287,7 @@ void the_core_order_is_the_formats() {
                               codecs::error::invalid_prefix, 0);
     // An accepted input still converts through every token.
     counting_token own;
-    BOOST_TEST(codecs::encode(picky_t{}, zeros(2), own).has_value());
+    BOOST_TEST(codecs::encode(picky, zeros(2), own).has_value());
     BOOST_TEST_EQ(own.prepare_calls, 1);
     BOOST_TEST_EQ(own.text, "aaaa");
 }
@@ -352,8 +363,8 @@ void transformers_keep_the_rule() {
     BOOST_TEST_EQ(codecs::encoder(formats::armor).output_size(few), 0U);
     BOOST_TEST_EQ(codecs::encoder(formats::armor("BAD\x01")).output_size(few), 0U);
     BOOST_TEST_EQ(codecs::encoder(formats::base58).output_size(many), size_maximum);
-    BOOST_TEST_EQ(codecs::encoder(picky_t{}).output_size(zeros(5)), size_maximum);
-    BOOST_TEST_EQ(codecs::encoder(picky_t{.refuses = true}).output_size(zeros(5)), 0U);
+    BOOST_TEST_EQ(codecs::encoder(picky).output_size(zeros(5)), size_maximum);
+    BOOST_TEST_EQ(codecs::encoder(refusing_picky).output_size(zeros(5)), 0U);
     BOOST_TEST_EQ(codecs::encoder(formats::hex).output_size(few), 6U);
     auto const secret_refusing = codecs::encoder(formats::bech32, codecs::secret_operation);
     BOOST_TEST_EQ(secret_refusing.output_size(few), 0U);

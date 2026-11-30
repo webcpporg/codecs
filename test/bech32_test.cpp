@@ -894,8 +894,6 @@ void another_maximum_length() {
     BOOST_TEST(codecs::decode(formats::bech32m, longer).has_value());
 }
 
-}  // namespace
-
 /**
  bech32_parts is public: a secret payload, a Nostr nsec, goes to a secret type with the
  human-readable part in the format, or through the secret stream decoder, which gives the part it
@@ -924,6 +922,8 @@ void a_secret_key_into_a_secret_type() {
     BOOST_TEST(received == key);
     BOOST_TEST(decoder.human_readable_part() == "nsec");
 }
+
+}  // namespace
 
 int main() {
     bip_lists();

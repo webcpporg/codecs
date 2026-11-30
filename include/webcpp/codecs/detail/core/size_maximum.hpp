@@ -23,8 +23,7 @@ namespace webcpp::codecs::detail {
  `(std::numeric_limits<std::size_t>::max)()`, so that `<windows.h>`'s macro `max`, defined before
  without `NOMINMAX`, does not expand it.
 */
-// NOLINTNEXTLINE(readability-redundant-parentheses): they keep <windows.h>'s max macro from
-// expanding
+// NOLINTNEXTLINE(readability-redundant-parentheses): they stop <windows.h>'s macro max
 inline constexpr std::size_t size_maximum = (std::numeric_limits<std::size_t>::max)();
 
 }  // namespace webcpp::codecs::detail

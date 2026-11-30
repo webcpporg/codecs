@@ -45,7 +45,6 @@ namespace {
 
 namespace codecs = webcpp::codecs;
 namespace test = webcpp::codecs::test;
-namespace tokens = webcpp::codecs::tokens;
 
 /** The bytes of the format letters' text, as a one-shot transformer: letters' codec, forwarded. */
 struct letters_one_shot {
@@ -361,6 +360,8 @@ void configuration_fault_first() {
     BOOST_TEST_EQ(output[0], '-');
     auto moved = std::move(by_receive);
     BOOST_TEST(test::failed_with(moved.send(input), codecs::error::invalid_prefix));
+    // The moved-from stream keeps the fault, as its transformer does (Review Focus 5).
+    // NOLINTNEXTLINE(bugprone-use-after-move,hicpp-invalid-access-moved): Review Focus 5
     BOOST_TEST(test::failed_with(by_receive.send(input), codecs::error::invalid_prefix));
     // By send, by flush, in place, secret, and a decoder.
     auto by_send = codecs::buffered(codecs::encoder(formats::armor(std::string(65, 'A'))),
