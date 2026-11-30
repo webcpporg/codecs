@@ -18,7 +18,7 @@ codecs allocates through it and through nothing else.
 | Form | Allocates
 
 | the buffer forms of `encode` and `decode`, the sizes
-| nothing (and `noexcept`)
+| nothing (and `noexcept`), except `over` with a heap intermediate, whose sizes and buffer forms allocate and are not `noexcept` (<<codecs-composition>>)
 
 | `text<N>`, `bytes<N>`, `tokens::fixed<N>`, and the secret results in place
 | nothing

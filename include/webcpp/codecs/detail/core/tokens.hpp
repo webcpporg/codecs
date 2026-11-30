@@ -19,6 +19,8 @@
 #include <webcpp/codecs/detail/core/sizes.hpp>
 #include <webcpp/secure/erase_secret.hpp>
 
+#include <boost/assert.hpp>
+
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -365,6 +367,7 @@ public:
 private:
     /** The scratch, which `prepare` made: the core calls `prepare` before every other member. */
     [[nodiscard]] Container& scratch() noexcept {
+        BOOST_ASSERT(scratch_.has_value());
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access): prepare ran first, by the contract
         return *scratch_;
     }

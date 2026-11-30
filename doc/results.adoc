@@ -97,7 +97,8 @@ input of 3.3 GB never wraps into a small bound.
 `codecs::decode(format, text, std::span<std::uint8_t> output)` write into the
 caller's buffer and return the number of elements written; an output shorter
 than the exact size is `output_too_small`, nothing is written on any error, and
-they allocate nothing and are `noexcept`.
+they allocate nothing and are `noexcept`, except for `over` with a heap
+intermediate (<<codecs-composition>>).
 
 === Pitfalls
 
@@ -105,8 +106,8 @@ they allocate nothing and are `noexcept`.
   value, and `result::value()` throws when it is read on an error, as it does in
   Boost.System. Check it, or take the error from `error()`.
 * A `text<N>` is as large as the format's bound for the input, not as the text:
-  the `base64` of four bytes is a `text<8>`, and a `bytes<8>` decoded from
-  four bytes' hex has the size 4 and the capacity 8. Use `size()`.
+  the `base64` of four bytes is a `text<8>`, and that text decodes to a
+  `bytes<6>` that holds 4 bytes: the size is 4 and the capacity 6. Use `size()`.
 * A view of a result is valid as long as the result is: take it from a named
   `text` and not from the call's temporary, which the compiler refuses.
 * The default result of a text that is a `std::string_view` is a

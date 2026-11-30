@@ -31,14 +31,17 @@ namespace {
 
 // Sends `input` in chunks of `chunk_size`, draining after each send and after flush, and gives
 // everything the transformer wrote, or its first error. What was delivered before an error is not
-// returned: a caller discards it.
+// returned: a caller discards it, and `delivered` says how much of it the sink had received.
 template <codecs::stream_transformer Transformer>
 codecs::result<std::vector<typename Transformer::output_type>> convert(
     Transformer& transformer, std::span<typename Transformer::input_type const> input,
-    std::size_t chunk_size) {
+    std::size_t chunk_size, std::size_t& delivered) {
     std::vector<typename Transformer::output_type> output;
-    auto const sink = [&output](std::span<typename Transformer::output_type const> piece) {
+    delivered = 0;
+    auto const sink = [&output,
+                       &delivered](std::span<typename Transformer::output_type const> piece) {
         output.insert(output.end(), piece.begin(), piece.end());
+        delivered = output.size();
     };
     for (std::size_t offset = 0; offset < input.size(); offset += chunk_size) {
         auto const sent =
@@ -89,9 +92,11 @@ int main() {
     std::vector<std::uint8_t> const content = read_all(file, 700, chunks);
     std::cout << "read " << content.size() << " bytes in " << chunks << " chunks of at most 700\n";
 
+    std::size_t delivered = 0;
+
     // base64 streams natively: the encoder holds at most two bytes between sends.
     auto encoder = codecs::encoder(formats::base64);
-    auto const text = convert(encoder, std::span<std::uint8_t const>{content}, 700);
+    auto const text = convert(encoder, std::span<std::uint8_t const>{content}, 700, delivered);
     if (!text) {
         return 1;
     }
@@ -99,7 +104,8 @@ int main() {
 
     // Chunks of 997 characters end inside a group of four: the decoder holds the rest.
     auto decoder = codecs::decoder(formats::base64);
-    auto const back = convert(decoder, std::span<char const>{text->data(), text->size()}, 997);
+    auto const back =
+        convert(decoder, std::span<char const>{text->data(), text->size()}, 997, delivered);
     if (!back) {
         return 1;
     }
@@ -110,15 +116,15 @@ int main() {
     decoder.reset();
     std::vector<char> corrupted(text->begin(), text->end());
     corrupted[1500] = '*';
-    auto const refused = convert(decoder, std::span<char const>{corrupted}, 997);
+    auto const refused = convert(decoder, std::span<char const>{corrupted}, 997, delivered);
     std::cout << "one character changed: "
               << (refused.error() == codecs::error::invalid_character ? "invalid_character" : "?")
-              << " after flush, " << (refused.has_value() ? refused->size() : 0) << " bytes kept\n";
+              << " after flush, " << delivered << " bytes had reached the sink, none kept\n";
 
     // A text cut inside a group has no encoding: the error is the one-shot form's.
     decoder.reset();
     corrupted.assign(text->begin(), text->end() - 1);
-    auto const cut = convert(decoder, std::span<char const>{corrupted}, 997);
+    auto const cut = convert(decoder, std::span<char const>{corrupted}, 997, delivered);
     std::cout << "a text cut inside a group: "
               << (cut.error() == codecs::error::invalid_length ? "invalid_length" : "?")
               << " after flush\n";

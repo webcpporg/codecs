@@ -58,7 +58,8 @@ int main() {
     // Any bytes format is an inner link; the outer reads the inner's text as bytes.
     auto const url_safe = codecs::over{formats::base64url, formats::hex};
     std::array<std::uint8_t, 4> const four{0, 1, 2, 3};
-    std::cout << "base64url over hex: " << codecs::encode(url_safe, four)->view() << '\n';
+    auto const url_text = codecs::encode(url_safe, four).value();
+    std::cout << "base64url over hex: " << url_text.view() << '\n';
 
     // A chain is secret when the input is: the intermediate is wiped, and so is the result.
     secure::secret<16> key;

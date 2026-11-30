@@ -29,7 +29,6 @@ namespace codecs = webcpp::codecs;
 namespace formats = webcpp::codecs::formats;
 namespace secure = webcpp::secure;
 
-// tag::policies[]
 namespace {
 
 // An alphabet is a type with its 58 characters, digit 0 first; basic_base58 checks that they are
@@ -61,8 +60,6 @@ using reversed_base58 = formats::basic_base58<100, reversed_alphabet>;
 using checked_base58 = formats::basic_base58<100, formats::bitcoin_alphabet, rotate_xor_checksum>;
 
 }  // namespace
-
-// end::policies[]
 
 int main() {
     // A P2PKH address's 25 bytes: the version, 20 bytes of a hash and 4 bytes of checksum.

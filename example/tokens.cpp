@@ -8,7 +8,7 @@
 // tokens that append to or replace a string or a vector, and a token of the program's own, which
 // follows Boost.URL's string-token contract.
 
-// tag::example[]
+// tag::main[]
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/hex.hpp>
 
@@ -29,6 +29,8 @@ namespace tokens = webcpp::codecs::tokens;
 
 namespace {
 
+// ... own_token: shown in its own section of the page
+// end::main[]
 // tag::own_token[]
 // A token of the program's own: result_type, prepare(size), which gives the room for exactly the
 // result and is called once, after every check has passed, and result(), called once. This is
@@ -49,6 +51,7 @@ private:
 };
 
 // end::own_token[]
+// tag::main[]
 
 }  // namespace
 
@@ -62,17 +65,18 @@ int main() {
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(*automatic)>, codecs::text<32>>);
     auto const dynamic = codecs::encode(formats::hex, runtime);
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(*dynamic)>, std::string>);
-    std::cout << "automatic: " << automatic->view() << '\n';
+    std::cout << "automatic: " << automatic.value().view() << '\n';
 
     // return_string asks for a std::string, whatever the input's size is known.
     auto const as_string = codecs::encode(formats::hex, identifier, tokens::return_string);
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(*as_string)>, std::string>);
-    std::cout << "return_string: " << as_string->size() << " characters\n";
+    std::cout << "return_string: " << as_string.value().size() << " characters\n";
 
     // append_to adds to a string and gives it back by reference; assign_to replaces its content.
     std::string line = "id=";
     auto const appended = codecs::encode(formats::hex, identifier, tokens::append_to(line));
-    std::cout << "append_to: " << line << (&*appended == &line ? " (the same string)" : "") << '\n';
+    std::cout << "append_to: " << line << (&appended.value() == &line ? " (the same string)" : "")
+              << '\n';
     std::string slot = "old";
     if (!codecs::encode(formats::hex, runtime, tokens::assign_to(slot))) {
         return 1;
@@ -82,7 +86,7 @@ int main() {
     // fixed<N> holds up to N characters in place; a result that does not fit is an error, and
     // nothing is written.
     auto const fixed = codecs::encode(formats::hex, runtime, tokens::fixed<40>{});
-    std::cout << "fixed<40>: " << fixed->size() << " of " << codecs::text<40>::capacity()
+    std::cout << "fixed<40>: " << fixed.value().size() << " of " << codecs::text<40>::capacity()
               << " characters\n";
     auto const too_small = codecs::encode(formats::hex, runtime, tokens::fixed<16>{});
     std::cout << "fixed<16>: " << too_small.error().message() << '\n';
@@ -101,7 +105,8 @@ int main() {
 
     // A token of the program's own.
     auto const characters = codecs::encode(formats::hex, identifier, vector_token{});
-    std::cout << "own token: " << std::string_view{characters->data(), characters->size()} << '\n';
+    std::cout << "own token: "
+              << std::string_view{characters.value().data(), characters.value().size()} << '\n';
 }
 
-// end::example[]
+// end::main[]

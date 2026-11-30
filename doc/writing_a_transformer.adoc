@@ -17,7 +17,7 @@ bytes become hex through the library's own encoder.
 
 [source,cpp]
 ----
-include::{examples}/toy_frames.cpp[tag=example,indent=0]
+include::{examples}/toy_frames.cpp[tag=main,indent=0]
 ----
 
 [listing]
@@ -73,9 +73,10 @@ include::{examples}/toy_frames.cpp[tag=one_shot,indent=0]
 A one-shot transformer may state `max_output_size(n)`, a bound on the output of
 `n` input elements, as a constant expression where it can, and `output_size(input)`,
 the exact size. `each(transformer, codecs::capacity<N>)` and
-`buffered(transformer, codecs::capacity<N>)` hold their storage in place when the
-bound is a constant expression, at one element for `each` and at `N` for
-`buffered`, and take an allocator otherwise; a bound of the object's own, a
+`buffered(transformer, codecs::capacity<N>)` hold their storage in place and need
+the bound as a constant expression (without it the build stops, and only the
+allocator form handles that case), where `N` counts the output elements of one
+item for `each` and the elements held for `buffered`; a bound of the object's own, a
 non-static `max_output_size`, is not read, and such a transformer is sized by
 doubling. It may state `static constexpr bool constant_time`, read by
 `codecs::is_constant_time_v`.

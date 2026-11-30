@@ -39,24 +39,26 @@ int main() {
     // An input of a size the type states: the result is in place, as large as the format's bound.
     auto const fixed_text = codecs::encode(formats::base64, four);
     static_assert(is_a<decltype(*fixed_text), codecs::text<8>>);
-    std::cout << "base64 of a std::array<4>: " << fixed_text->view() << ", capacity "
-              << codecs::text<8>::capacity() << ", size " << fixed_text->size() << '\n';
+    std::cout << "base64 of a std::array<4>: " << fixed_text.value().view() << ", capacity "
+              << codecs::text<8>::capacity() << ", size " << fixed_text.value().size() << '\n';
 
     // An input of a run-time size: a std::string.
     auto const heap_text = codecs::encode(formats::base64, many);
     static_assert(is_a<decltype(*heap_text), std::string>);
 
     // Texts of a static size decode to bytes<N>, with an actual size; the others to a vector.
-    auto const fixed_bytes = codecs::decode(formats::hex, *codecs::encode(formats::hex, four));
+    auto const fixed_bytes =
+        codecs::decode(formats::hex, codecs::encode(formats::hex, four).value());
     static_assert(is_a<decltype(*fixed_bytes), codecs::bytes<4>>);
-    std::cout << "bytes<4>: size " << fixed_bytes->size() << '\n';
+    std::cout << "bytes<4>: size " << fixed_bytes.value().size() << '\n';
     auto const heap_bytes = codecs::decode(formats::hex, std::string_view{"deadbeef"});
     static_assert(is_a<decltype(*heap_bytes), std::vector<std::uint8_t>>);
 
     // Both convert, on an lvalue, to what a function takes; they compare by content.
-    std::span<std::uint8_t const> const view = *fixed_bytes;
+    std::span<std::uint8_t const> const view = fixed_bytes.value();
     std::cout << "the view has " << view.size() << " bytes; equal to the vector: "
-              << (std::equal(view.begin(), view.end(), heap_bytes->begin()) ? "yes" : "no") << '\n';
+              << (std::equal(view.begin(), view.end(), heap_bytes.value().begin()) ? "yes" : "no")
+              << '\n';
 
     // The typed decode: exactly 4 bytes in a std::array, or invalid_length.
     auto const exact =
@@ -68,10 +70,10 @@ int main() {
 
     // bytes<N> takes up to N, and the vector and the string take any.
     auto const up_to = codecs::decode<codecs::bytes<8>>(formats::hex, std::string_view{"deadbeef"});
-    std::cout << "decode<bytes<8>>: " << up_to->size() << " of " << codecs::bytes<8>::capacity()
-              << " bytes\n";
+    std::cout << "decode<bytes<8>>: " << up_to.value().size() << " of "
+              << codecs::bytes<8>::capacity() << " bytes\n";
     auto const as_string = codecs::decode<std::string>(formats::hex, std::string_view{"6869"});
-    std::cout << "decode<std::string>: " << *as_string << '\n';
+    std::cout << "decode<std::string>: " << as_string.value() << '\n';
 }
 
 // end::example[]

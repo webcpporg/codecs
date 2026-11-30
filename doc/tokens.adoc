@@ -45,7 +45,7 @@ decode the bytes arrive as characters, or into a `std::vector<std::uint8_t>`.
 
 [source,cpp]
 ----
-include::{examples}/tokens.cpp[tag=example,indent=0]
+include::{examples}/tokens.cpp[tag=main,indent=0]
 ----
 
 [listing]

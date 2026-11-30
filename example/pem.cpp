@@ -82,7 +82,7 @@ int main() {
         crlf += character;
     }
     auto const from_windows = codecs::decode(pem_format, crlf);
-    std::cout << "CRLF line ends: " << from_windows->size() << " bytes\n";
+    std::cout << "CRLF line ends: " << from_windows.value().size() << " bytes\n";
 
     // The strict form refuses explanatory text, a second armor, and whitespace inside a line.
     auto const explained = codecs::decode(pem_format, "Subject: a key\n" + text);

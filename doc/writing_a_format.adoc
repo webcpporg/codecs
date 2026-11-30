@@ -18,7 +18,7 @@ program is built and run in every lane.
 
 [source,cpp]
 ----
-include::{examples}/own_format.cpp[tag=example,indent=0]
+include::{examples}/own_format.cpp[tag=main,indent=0]
 ----
 
 [listing]

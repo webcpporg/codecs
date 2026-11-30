@@ -49,14 +49,18 @@ int main() {
 
     // The two alphabets of base64 differ in two symbols.
     std::array<std::uint8_t, 2> const two{0xfb, 0xff};
-    std::cout << "base64 of fb ff: " << codecs::encode(formats::base64, two)->view() << '\n';
-    std::cout << "base64url of fb ff: " << codecs::encode(formats::base64url, two)->view() << '\n';
-    std::cout << "base64url of fb ff, padded: "
-              << codecs::encode(formats::base64url(formats::padding::written), two)->view() << '\n';
+    auto const standard = codecs::encode(formats::base64, two).value();
+    auto const url_safe = codecs::encode(formats::base64url, two).value();
+    auto const url_padded =
+        codecs::encode(formats::base64url(formats::padding::written), two).value();
+    std::cout << "base64 of fb ff: " << standard.view() << '\n';
+    std::cout << "base64url of fb ff: " << url_safe.view() << '\n';
+    std::cout << "base64url of fb ff, padded: " << url_padded.view() << '\n';
 
     // base32 decode takes either case; the bytes are the default result's, a vector.
     auto const lower = codecs::decode(formats::base32, std::string_view{"mzxw6yq="});
-    std::cout << "base32 lower case decodes: " << std::string{lower->begin(), lower->end()} << '\n';
+    std::cout << "base32 lower case decodes: "
+              << std::string{lower.value().begin(), lower.value().end()} << '\n';
 
     // Canonical means the last group's unused bits are zero, and the padding is as the option says.
     std::cout << "MZ======: "

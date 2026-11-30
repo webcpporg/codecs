@@ -41,9 +41,11 @@ int main() {
 
     // send accepts input only in needs_input, and borrows it until the stream says it is done.
     auto sent = encoder.send(first);
-    std::cout << "send 64: accepted " << sent->count << ", " << name_of(sent->flow) << '\n';
+    std::cout << "send 64: accepted " << sent.value().count << ", " << name_of(sent.value().flow)
+              << '\n';
     sent = encoder.send(second);
-    std::cout << "send 4 more: accepted " << sent->count << ", " << name_of(sent->flow) << '\n';
+    std::cout << "send 4 more: accepted " << sent.value().count << ", "
+              << name_of(sent.value().flow) << '\n';
 
     // receive writes at most the span it is given, here 50 characters of the 128 waiting.
     std::array<char, 50> output{};
@@ -55,32 +57,33 @@ int main() {
     } while (got.flow == codecs::flow::output_pending);
     std::cout << "receives of 50 characters until needs_input: " << receives << '\n';
     sent = encoder.send(second);
-    std::cout << "send 4 again: accepted " << sent->count << ", " << name_of(sent->flow) << '\n';
+    std::cout << "send 4 again: accepted " << sent.value().count << ", "
+              << name_of(sent.value().flow) << '\n';
 
     // flush ends the input; after the last receive the stream is finished.
     auto flushed = encoder.flush();
-    std::cout << "flush: " << name_of(*flushed) << '\n';
+    std::cout << "flush: " << name_of(flushed.value()) << '\n';
     got = encoder.receive(output).value();
     std::cout << "receive: wrote " << got.count << ", " << name_of(got.flow) << '\n';
     sent = encoder.send(second);
-    std::cout << "send after flush: accepted " << sent->count << ", " << name_of(sent->flow)
-              << '\n';
+    std::cout << "send after flush: accepted " << sent.value().count << ", "
+              << name_of(sent.value().flow) << '\n';
 
     // reset starts again.
     encoder.reset();
     sent = encoder.send(second);
-    std::cout << "send after reset: accepted " << sent->count << ", " << name_of(sent->flow)
-              << '\n';
+    std::cout << "send after reset: accepted " << sent.value().count << ", "
+              << name_of(sent.value().flow) << '\n';
 
     // A decoder's fault comes after flush; every call after it returns the same error.
     auto decoder = codecs::decoder(formats::hex);
     std::string_view const text = "0g12";
     std::array<std::uint8_t, 4> bytes{};
     auto const decoder_sent = decoder.send(std::span{text.data(), text.size()});
-    std::cout << "decoder send: " << name_of(decoder_sent->flow) << '\n';
+    std::cout << "decoder send: " << name_of(decoder_sent.value().flow) << '\n';
     auto const first_receive = decoder.receive(std::span{bytes}.first(1));
-    std::cout << "receive before flush: wrote " << first_receive->count << " byte, "
-              << name_of(first_receive->flow) << '\n';
+    std::cout << "receive before flush: wrote " << first_receive.value().count << " byte, "
+              << name_of(first_receive.value().flow) << '\n';
     std::cout << "flush: " << name_of(decoder.flush().value()) << '\n';
     auto const refused = decoder.receive(bytes);
     std::cout << "receive after flush: " << refused.error().message() << '\n';

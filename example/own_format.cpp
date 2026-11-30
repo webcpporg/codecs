@@ -9,7 +9,7 @@
 // transformers, the value codec converts a typed value, and is_secret and fixed_byte_storage
 // mark a secret type of the program's own.
 
-// tag::example[]
+// tag::main[]
 #include <webcpp/codecs.hpp>
 #include <webcpp/secure/erase_secret.hpp>
 
@@ -28,6 +28,8 @@
 namespace codecs = webcpp::codecs;
 namespace secure = webcpp::secure;
 
+// ... format: shown in its own section of the page
+// end::main[]
 // tag::format[]
 namespace {
 
@@ -54,14 +56,18 @@ struct temperature {
 }  // namespace
 
 // end::format[]
+// tag::main[]
 
 namespace webcpp::codecs {
 
+// ... codec: shown in its own section of the page
+// end::main[]
 // tag::codec[]
 // The codec: one constant, two bounds, and four functions, each noexcept, over the span types the
 // contract names. It declares its constant_time truthfully: nibbles branches on its data.
 template <>
 struct codec<nibbles_t> {
+    // Unused by this program (no secret operation reads it), so the compiler's warning is silenced.
     [[maybe_unused]] static constexpr bool constant_time = false;
 
     // A bound that holds for every option of the format; SIZE_MAX says "does not fit".
@@ -133,7 +139,9 @@ struct codec<nibbles_t> {
 };
 
 // end::codec[]
-
+// tag::main[]
+// ... stream_codec: shown in its own section of the page
+// end::main[]
 // tag::stream_codec[]
 // The stream codec: an encoder and a decoder, each a class template over the stream's options.
 // Each keeps the protocol (it borrows what send accepts, writes into the caller's span, ends at
@@ -381,7 +389,9 @@ struct stream_codec<nibbles_t> {
 };
 
 // end::stream_codec[]
-
+// tag::main[]
+// ... value_codec: shown in its own section of the page
+// end::main[]
 // tag::value_codec[]
 // The value codec: a library that owns a type converts it to the bytes or the text of a format.
 // Its output is bytes, its encoding is two bytes at most (so that the default result is a
@@ -416,9 +426,12 @@ struct value_codec<big_endian_t, temperature> {
 };
 
 // end::value_codec[]
+// tag::main[]
 
 }  // namespace webcpp::codecs
 
+// ... secret_type: shown in its own section of the page
+// end::main[]
 // tag::secret_type[]
 namespace {
 
@@ -477,6 +490,7 @@ struct fixed_byte_storage<session_key> {
 }  // namespace webcpp::codecs
 
 // end::secret_type[]
+// tag::main[]
 
 static_assert(codecs::format<nibbles_t>);
 static_assert(codecs::stream_transformer<decltype(codecs::encoder(nibbles))>);
@@ -499,8 +513,11 @@ int main() {
 
     // The value codec: a temperature as two bytes, in place; and over chains it with the format.
     auto const raw = codecs::encode(big_endian, temperature{215});
+    if (!raw) {
+        return 1;
+    }
     auto const value = codecs::decode<temperature>(big_endian, *raw);
-    if (!raw || !value) {
+    if (!value) {
         return 1;
     }
     std::cout << "a temperature: " << raw->size() << " bytes -> " << value->tenths << " tenths\n";
@@ -558,4 +575,4 @@ int main() {
               << ", receive: " << refused.error().message() << '\n';
 }
 
-// end::example[]
+// end::main[]

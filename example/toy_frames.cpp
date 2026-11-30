@@ -9,7 +9,7 @@
 // any data. packets_to_frames is a stream transformer that holds each frame back until the next
 // packet, as a decoder that reorders does; frame_to_bytes is a one-shot transformer.
 
-// tag::example[]
+// tag::main[]
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/hex.hpp>
 
@@ -36,6 +36,8 @@ struct frame {
     std::array<std::uint16_t, 2> pixels;
 };
 
+// ... stream: shown in its own section of the page
+// end::main[]
 // tag::stream[]
 // A stream transformer of packets to frames. Each send accepts one packet, copies what it needs
 // and holds its frame back: the frame of the previous packet is released, and the last one at
@@ -116,7 +118,9 @@ private:
 };
 
 // end::stream[]
-
+// tag::main[]
+// ... one_shot: shown in its own section of the page
+// end::main[]
 // tag::one_shot[]
 // A one-shot transformer of frames to bytes: six bytes a frame, the index's low 16 bits and the two
 // pixels, big endian. It writes all its output or nothing.
@@ -146,6 +150,7 @@ struct frame_to_bytes {
 };
 
 // end::one_shot[]
+// tag::main[]
 
 }  // namespace
 
@@ -196,4 +201,4 @@ int main() {
     std::cout << "hex of the frames: " << hex_text << '\n';
 }
 
-// end::example[]
+// end::main[]
