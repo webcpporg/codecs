@@ -27,5 +27,6 @@ webcpp.example tokens.cpp ;
 webcpp.example results.cpp ;
 webcpp.example over_chain.cpp ;
 webcpp.example stream_flow.cpp ;
-# The allocator that cannot give the memory throws std::bad_alloc, which the program catches.
+# The allocator that cannot give the memory throws std::bad_alloc, which the
+# program catches.
 webcpp.example pmr_arena.cpp : <exception-handling>on ;
