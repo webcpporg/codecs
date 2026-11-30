@@ -77,12 +77,13 @@ namespace webcpp::codecs::formats {
  branch on none (D12): the text's length, its structure, its label, the result's length and its
  success are public.
 */
-struct armor_t {
+class armor_t {
+public:
     /** The format's name. */
     static constexpr std::string_view name = "armor";
 
-    /** The label, held in place: empty for none, which decodes any. */
-    detail::bounded_label<detail::armor_longest_label> label;
+    /** No label: it decodes any, and encodes nothing. */
+    constexpr armor_t() noexcept = default;
 
     /**
      The format with the label `chosen_label`, held in the value: 1 to 64 characters of RFC
@@ -94,15 +95,38 @@ struct armor_t {
     */
     [[nodiscard]] constexpr armor_t operator()(std::string_view chosen_label) const noexcept {
         armor_t configured;
-        configured.label = detail::bounded_label<detail::armor_longest_label>{chosen_label};
+        configured.label_ = detail::bounded_label<detail::armor_longest_label>{chosen_label};
         return configured;
     }
+
+    /**
+     The label the format holds, as it was given.
+
+     @return The label, valid while the format is; empty when it has none, or when the one given
+     was longer than 64 characters.
+    */
+    [[nodiscard]] constexpr std::string_view label() const noexcept { return label_.view(); }
+
+private:
+    friend struct codecs::codec<armor_t>;
+    friend struct codecs::stream_codec<armor_t>;
+
+    /** The label, held in place: empty for none, which decodes any. */
+    detail::bounded_label<detail::armor_longest_label> label_;
 };
 
 /** The format armor with no label: `codecs::encode(codecs::formats::armor("PUBLIC KEY"), der)`. */
 inline constexpr armor_t armor{};
 
-/** What a typed decode of the armor gives: the label, in place, and the bytes. */
+/**
+ What a typed decode of the armor gives: the label, in place, and the bytes.
+
+ Its bytes are a public `std::vector`, never wiped, and it is no secret type: a secret payload (a
+ `PRIVATE KEY` armor) is decoded into a secret type with the label in the format,
+ `codecs::decode<codecs::secret_byte_vector>(formats::armor("PRIVATE KEY"), text)`, or through the
+ secret stream decoder, `codecs::decoder(formats::armor, codecs::secret_operation)`, whose
+ `label()` gives the label it read after a successful `flush`.
+*/
 struct armor_parts {
     /** The label of the BEGIN line, 1 to 64 characters. */
     text<detail::armor_longest_label> label;
@@ -144,9 +168,8 @@ struct codec<formats::armor_t> {
     */
     [[nodiscard]] static constexpr std::optional<error> configuration_fault(
         formats::armor_t const& format_value) noexcept {
-        if (format_value.label.overflowed() ||
-            (!format_value.label.empty() &&
-             !detail::armor_label_is_valid(format_value.label.view()))) {
+        if (format_value.label_.overflowed() ||
+            (!format_value.label_.empty() && !detail::armor_label_is_valid(format_value.label()))) {
             return error::invalid_prefix;
         }
         return std::nullopt;
@@ -184,7 +207,7 @@ struct codec<formats::armor_t> {
     [[nodiscard]] static constexpr std::optional<error> encode_fault(
         formats::armor_t const& format_value,
         std::span<std::uint8_t const> /*input_bytes*/) noexcept {
-        if (format_value.label.empty()) {
+        if (format_value.label_.empty()) {
             return error::invalid_prefix;
         }
         return std::nullopt;
@@ -200,10 +223,10 @@ struct codec<formats::armor_t> {
     */
     static constexpr std::size_t encoded_size(formats::armor_t const& format_value,
                                               std::span<std::uint8_t const> input_bytes) noexcept {
-        if (format_value.label.empty()) {
+        if (format_value.label_.empty()) {
             return 0;
         }
-        return detail::armor_text_size(format_value.label.view().size(), input_bytes.size());
+        return detail::armor_text_size(format_value.label().size(), input_bytes.size());
     }
 
     /**
@@ -215,7 +238,7 @@ struct codec<formats::armor_t> {
     */
     [[nodiscard]] static result<std::size_t> decoded_size(
         formats::armor_t const& format_value, std::string_view text_characters) noexcept {
-        detail::armor_reader reader{format_value.label.view()};
+        detail::armor_reader reader{format_value.label()};
         auto ignore = [](std::uint8_t /*byte*/, unsigned /*group_column*/) noexcept {};
         detail::armor_read_text(reader, text_characters, ignore);
         result<std::size_t> const byte_count = reader.verdict();
@@ -245,7 +268,7 @@ struct codec<formats::armor_t> {
         if (output_characters.size() < written_size) {
             return error::output_too_small;
         }
-        detail::armor_encode_text(format_value.label.view(), input_bytes,
+        detail::armor_encode_text(format_value.label(), input_bytes,
                                   output_characters.first(written_size));
         return written_size;
     }
@@ -292,7 +315,7 @@ private:
     static void write_bytes(formats::armor_t const& format_value, std::string_view text_characters,
                             std::span<std::uint8_t> output_bytes,
                             text<detail::armor_longest_label>* label = nullptr) noexcept {
-        detail::armor_reader reader{format_value.label.view()};
+        detail::armor_reader reader{format_value.label()};
         std::size_t byte_index = 0;
         auto write = [&](std::uint8_t byte, unsigned group_column) noexcept {
             if (group_column != 0) {
@@ -383,7 +406,7 @@ struct stream_codec<formats::armor_t> {
          @param format_value The format.
         */
         explicit encoder(formats::armor_t const& format_value) noexcept
-            : label_(format_value.label) {}
+            : label_(format_value.label_) {}
 
         /** A copy of the state, borrowing what the other borrows; a secret stream has none. */
         encoder(encoder const&) noexcept
@@ -682,7 +705,7 @@ struct stream_codec<formats::armor_t> {
          @param format_value The format.
         */
         explicit decoder(formats::armor_t const& format_value) noexcept
-            : reader_(format_value.label.view()) {}
+            : reader_(format_value.label()) {}
 
         /** A copy of the state, borrowing what the other borrows; a secret stream has none. */
         decoder(decoder const&) noexcept

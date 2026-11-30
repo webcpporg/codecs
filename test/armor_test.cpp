@@ -64,8 +64,8 @@ constexpr std::size_t size_maximum = std::numeric_limits<std::size_t>::max();
 static_assert(codecs::format<formats::armor_t>);
 static_assert(formats::armor_t::name == "armor");
 static_assert(std::is_trivially_copyable_v<formats::armor_t>);
-static_assert(formats::armor.label.empty());
-static_assert(formats::armor("PUBLIC KEY").label.view() == "PUBLIC KEY");
+static_assert(formats::armor.label().empty());
+static_assert(formats::armor("PUBLIC KEY").label() == "PUBLIC KEY");
 static_assert(std::is_same_v<decltype(formats::armor("X")), formats::armor_t>);
 
 // Its codec: constant time, with a configuration to check (B23): a label over 64 characters or
@@ -84,7 +84,8 @@ constexpr std::string_view label_65{label_65_characters.data(), label_65_charact
 static_assert(!codecs::detail::configuration_fault_of(formats::armor(label_65.substr(1))));
 static_assert(codecs::detail::configuration_fault_of(formats::armor(label_65)) ==
               codecs::error::invalid_prefix);
-static_assert(formats::armor(label_65).label.overflowed());
+// An overflowed label holds nothing: its accessor is empty, and the fault is the configuration's.
+static_assert(formats::armor(label_65).label().empty());
 static_assert(codecs::detail::configuration_fault_of(formats::armor("A--B")) ==
               codecs::error::invalid_prefix);
 static_assert(codecs::detail::configuration_fault_of(formats::armor("A  B")) ==
@@ -215,7 +216,7 @@ void expect_refusal(formats::armor_t const& format, std::string_view text, codec
     auto const parts = codecs::decode<formats::armor_parts>(format, text);
     BOOST_TEST(!parts.has_value() && parts.error() == expected);
     if (!configured_fault) {
-        auto const reference = test::reference_armor_decode(text, format.label.view());
+        auto const reference = test::reference_armor_decode(text, format.label());
         if (!BOOST_TEST(reference.fault == std::optional{expected})) {
             std::printf("refused text: [%.*s]\n", static_cast<int>(text.size()), text.data());
         }
@@ -255,7 +256,7 @@ void expect_decodes(formats::armor_t const& format, std::string_view text,
     auto const parts = codecs::decode<formats::armor_parts>(format, text);
     BOOST_TEST(parts.has_value() && parts->label.view() == label &&
                std::ranges::equal(parts->data, expected));
-    auto const reference = test::reference_armor_decode(text, format.label.view());
+    auto const reference = test::reference_armor_decode(text, format.label());
     BOOST_TEST(!reference.fault.has_value() && reference.label == label &&
                std::ranges::equal(reference.bytes, expected));
 }
@@ -515,7 +516,7 @@ void encode_with_no_label() {
 */
 void expect_the_reference_reading(formats::armor_t const& format, std::string_view text) {
     test::armor_reference_reading const reference =
-        test::reference_armor_decode(text, format.label.view());
+        test::reference_armor_decode(text, format.label());
     auto const size = armor_codec::decoded_size(format, text);
     std::vector<std::uint8_t> buffer(codecs::max_decoded_size(format, text));
     auto const written = codecs::decode(format, text, std::span{buffer});
@@ -681,8 +682,26 @@ void over_the_armor() {
 
 }  // namespace
 
+/**
+ armor_parts is public: a PRIVATE KEY payload goes to a secret type with the label in the format,
+ and the format gives its label back.
+*/
+void a_private_key_into_a_secret_type() {
+    std::vector<std::uint8_t> const key{0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03};
+    auto const format = formats::armor("PRIVATE KEY");
+    BOOST_TEST(format.label() == "PRIVATE KEY");
+    auto const text = codecs::encode(format, key);
+    BOOST_TEST(text.has_value());
+    auto const secret = codecs::decode<codecs::secret_byte_vector>(format, text.value());
+    BOOST_TEST(secret.has_value() && std::ranges::equal(secret->view(), key));
+    BOOST_TEST(
+        codecs::decode<codecs::secret_byte_vector>(formats::armor("PUBLIC KEY"), text.value())
+            .error() == codecs::error::invalid_prefix);
+}
+
 int main() {
     rfc7468_examples_and_openssl_files();
+    a_private_key_into_a_secret_type();
     the_line_endings();
     every_error_and_the_order();
     encode_with_no_label();

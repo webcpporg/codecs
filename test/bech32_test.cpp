@@ -896,8 +896,38 @@ void another_maximum_length() {
 
 }  // namespace
 
+/**
+ bech32_parts is public: a secret payload, a Nostr nsec, goes to a secret type with the
+ human-readable part in the format, or through the secret stream decoder, which gives the part it
+ read.
+*/
+void a_secret_key_into_a_secret_type() {
+    std::array<std::uint8_t, 32> key{};
+    for (std::size_t index = 0; index < key.size(); ++index) {
+        key[index] = static_cast<std::uint8_t>((index * 37U) + 5U);
+    }
+    auto const nsec = codecs::encode(formats::bech32("nsec"), key);
+    BOOST_TEST(nsec.has_value());
+    auto const secret =
+        codecs::decode<codecs::secret_bytes<32>>(formats::bech32("nsec"), nsec->view());
+    BOOST_TEST(secret.has_value() && std::ranges::equal(secret->view(), key));
+    BOOST_TEST(
+        codecs::decode<codecs::secret_bytes<32>>(formats::bech32("npub"), nsec->view()).error() ==
+        codecs::error::invalid_prefix);
+    auto decoder = codecs::decoder(formats::bech32, codecs::secret_operation);
+    auto const characters = nsec->view();
+    BOOST_TEST(decoder.send(std::span{characters.data(), characters.size()}).has_value());
+    BOOST_TEST(decoder.flush().has_value());
+    std::array<std::uint8_t, 32> received{};
+    auto const step = decoder.receive(received);
+    BOOST_TEST(step.has_value() && step->count == 32);
+    BOOST_TEST(received == key);
+    BOOST_TEST(decoder.human_readable_part() == "nsec");
+}
+
 int main() {
     bip_lists();
+    a_secret_key_into_a_secret_type();
     a_nostr_public_key();
     the_parts_with_no_allocation();
     segwit_addresses_in_words_mode();

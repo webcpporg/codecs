@@ -334,8 +334,8 @@ The armor is RFC 7468's strict textual encoding, which OpenSSL writes as PEM:
 `-----BEGIN <label>-----`, the padded base64 of the bytes in lines of 64
 characters, the last shorter, and `-----END <label>-----`, each line ended by a
 line feed. The label, of up to 64 characters, is configured by a call and held
-in the format value, `formats::armor("PUBLIC KEY")`. A format with no label
-encodes nothing (`invalid_prefix`) and decodes any:
+in the format value, `formats::armor("PUBLIC KEY")`, whose `label()` gives it
+back. A format with no label encodes nothing (`invalid_prefix`) and decodes any:
 `codecs::decode<formats::armor_parts>(formats::armor, text)` gives the label and the
 bytes. The payload is base64's, in constant time; the structure (line endings,
 the boundary lines and their positions, the label) is public, and the decoder

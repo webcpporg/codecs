@@ -135,6 +135,14 @@ namespace webcpp::codecs::formats {
  What a typed decode of bech32 gives: the human-readable part, in small letters, and the data, each
  in place.
 
+ Its data are a public `bytes<N>`, never wiped, and it is no secret type: a secret payload (a Nostr
+ `nsec`) is decoded into a secret type with the human-readable part in the format,
+ `codecs::decode<codecs::secret_bytes<32>>(formats::bech32("nsec"), text)`, or through the secret
+ stream decoder, `codecs::decoder(formats::bech32, codecs::secret_operation)`, whose
+ `human_readable_part()` gives the part it read after a successful `flush`; a program that must
+ learn the part first reads it from the format's `human_readable_part()` it chose, or from that
+ decoder.
+
  @tparam Data The data mode: bytes, or words.
  @tparam MaximumLength The instance's longest text, which sizes the data.
 */
