@@ -9,8 +9,9 @@
 // of 1, 48 and 1000 bytes, encoded with formats::armor and each label equal, byte for
 // byte, what PEM_write_bio writes for the same bytes and label, and decode back to them, as
 // PEM_read_bio reads ours; through the stream encoder and decoder too. OpenSSL, the superproject's
-// source-built library, is linked in this test alone, natively. PEM_write_bio refuses no bytes at
-// all, of which the armor writes the two boundary lines (armor_test's empty input).
+// source-built library, is linked in this test alone, natively. PEM_write_bio of no bytes writes
+// the two boundary lines and returns 0, the count of base64 characters, so it is not a failure: the
+// armor of no bytes equals that text too.
 
 #include "support/samples.hpp"
 
@@ -56,11 +57,14 @@ struct openssl_free {
     void operator()(void* block) const noexcept { OPENSSL_free(block); }
 };
 
-/** What PEM_write_bio writes for `der` under `label`, or nothing when it fails. */
+/**
+ What PEM_write_bio writes for `der` under `label`, or nothing when it fails. It returns the count
+ of base64 characters written, which is 0 for no bytes, so only a negative value is a failure.
+*/
 std::string openssl_pem(std::string const& label, std::span<std::uint8_t const> der) {
     std::unique_ptr<BIO, bio_free> const bio{BIO_new(BIO_s_mem())};
     if (bio == nullptr || PEM_write_bio(bio.get(), label.c_str(), "", der.data(),
-                                        static_cast<long>(der.size())) <= 0) {
+                                        static_cast<long>(der.size())) < 0) {
         return {};
     }
     char* data = nullptr;
@@ -163,8 +167,11 @@ void expect_openssls_pem(std::string const& label, std::span<std::uint8_t const>
     BOOST_TEST(decoded.has_value() && decoded.value() == der_bytes);
     auto const parts = codecs::decode<formats::armor_parts>(formats::armor, expected);
     BOOST_TEST(parts.has_value() && parts->label.view() == label && parts->data == der_bytes);
-    auto const read = openssl_read(encoded.has_value() ? encoded.value() : std::string{});
-    BOOST_TEST(read.first == label && read.second == der_bytes);
+    // PEM_read_bio reads no PEM of no bytes (it writes one, which is the oracle's text above).
+    if (!der_bytes.empty()) {
+        auto const read = openssl_read(encoded.has_value() ? encoded.value() : std::string{});
+        BOOST_TEST(read.first == label && read.second == der_bytes);
+    }
     expect_the_streams(label, der_bytes, expected);
 }
 
@@ -180,6 +187,7 @@ int main() {
             expect_openssls_pem(label, der);
         }
     }
-    BOOST_TEST(openssl_pem("PUBLIC KEY", {}).empty());
+    // No bytes: the two boundary lines, as OpenSSL writes them.
+    expect_openssls_pem("PUBLIC KEY", {});
     return boost::report_errors();
 }

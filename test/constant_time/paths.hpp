@@ -1467,6 +1467,11 @@ int armor_invalid_paths() {
     text = armor_plain_text();
     text[second_line + 2] = '=';
     expect_the_error(text, error::invalid_padding);
+    // A short line before the last: a line feed where a symbol of the first line is, which the
+    // decoder reads by mask (the line fault), with the symbols secret.
+    text = armor_plain_text();
+    text[27 + 10] = '\n';
+    expect_the_error(text, error::invalid_length);
     return failures;
 }
 

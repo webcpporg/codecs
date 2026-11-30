@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <random>
@@ -287,6 +288,21 @@ void expect_encodes(std::string_view label, std::span<std::uint8_t const> bytes,
 }
 
 /**
+ The vector of the file called `name`; the process stops with a failure when there is none, so a
+ renamed file is not a silent pass.
+*/
+test::armor_vector const& named_vector(std::vector<test::armor_vector> const& vectors,
+                                       std::string_view name) {
+    auto const found = std::ranges::find_if(
+        vectors, [&](test::armor_vector const& vector) { return vector.file.name == name; });
+    if (found == vectors.end()) {
+        std::printf("no armor vector named %.*s\n", static_cast<int>(name.size()), name.data());
+        std::abort();
+    }
+    return *found;
+}
+
+/**
  The spec's "RFC 7468's examples and the wrong label", and "OpenSSL's PEM" on OpenSSL's files:
  every file of test/data/armor/ decodes, with the format of its label and with none, to its DER in
  every form and encodes back to its text, byte for byte; the certificate with armor("PUBLIC KEY")
@@ -310,14 +326,18 @@ void rfc7468_examples_and_openssl_files() {
     }
     // OpenSSL's x509 writes Figure 6 again, byte for byte, and its P-256 key is 91 bytes, 178
     // characters.
-    BOOST_TEST(vectors[0].text == vectors[10].text);
-    BOOST_TEST_EQ(vectors[9].der.size(), 91U);
-    BOOST_TEST_EQ(vectors[9].text.size(), 178U);
+    test::armor_vector const& certificate = named_vector(vectors, "rfc7468-figure-06-certificate");
+    test::armor_vector const& openssl_certificate =
+        named_vector(vectors, "openssl-x509-certificate");
+    test::armor_vector const& openssl_key = named_vector(vectors, "openssl-p256-spki");
+    BOOST_TEST(certificate.text == openssl_certificate.text);
+    BOOST_TEST_EQ(openssl_key.der.size(), 91U);
+    BOOST_TEST_EQ(openssl_key.text.size(), 178U);
     auto const key =
-        codecs::decode<webcpp::secure::secret<91>>(formats::armor("PUBLIC KEY"), vectors[9].text);
-    BOOST_TEST(key.has_value() && std::ranges::equal(key->bytes(), vectors[9].der));
+        codecs::decode<webcpp::secure::secret<91>>(formats::armor("PUBLIC KEY"), openssl_key.text);
+    BOOST_TEST(key.has_value() && std::ranges::equal(key->bytes(), openssl_key.der));
     // The spec's scenario: the certificate example with armor("PUBLIC KEY").
-    expect_refusal(formats::armor("PUBLIC KEY"), vectors[0].text, codecs::error::invalid_prefix);
+    expect_refusal(formats::armor("PUBLIC KEY"), certificate.text, codecs::error::invalid_prefix);
     auto const explanatory =
         test::read_armor_data(std::string{test::armor_explanatory_file} + ".pem");
     BOOST_TEST(explanatory.has_value());

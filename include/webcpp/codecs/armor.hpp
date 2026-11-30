@@ -27,6 +27,7 @@
 #include <webcpp/codecs/detail/formats/bounded_label.hpp>
 #include <webcpp/secure/erase_secret.hpp>
 
+#include <boost/assert.hpp>
 #include <boost/system/error_code.hpp>
 
 #include <algorithm>
@@ -64,6 +65,12 @@ namespace webcpp::codecs::formats {
  longer than 64 characters, or outside the grammar, given to the call is a fault of the
  configuration, @ref error::invalid_prefix before anything is read. Input and output must not
  overlap.
+
+ Exactly one armor is decoded: two back to back are one text whose last line is the second
+ END boundary, and the first END and the second BEGIN are lines of its payload, short or not
+ symbols, @ref error::invalid_length. The last line is taken as the END boundary, a structure,
+ and branched on as such even when the last line of a malformed text holds payload (it is then
+ @ref error::invalid_prefix); the verdict that line gives is public.
 
  Encode and decode, one-shot and streamed, index no table by a symbol's or a byte's value and
  branch on none (D12): the text's length, its structure, its label, the result's length and its
@@ -821,6 +828,12 @@ struct stream_codec<formats::armor_t> {
                     reader_.locate_end();
                     end_located_ = true;
                     if (reader_.window_payload() == 0) {
+                        // The verdict passed, so the payload's symbols are a whole number of
+                        // groups and the last one read was a group's fourth, which delivers
+                        // nothing; a character is read only when no byte waits. So no byte waits,
+                        // and the held bytes `finish` releases into this empty span (two at most)
+                        // fit the waiting bytes.
+                        BOOST_ASSERT(waiting_count_ == 0);
                         std::size_t none_written = 0;
                         delivery sink{.owner = this, .output = {}, .written = &none_written};
                         finish(sink);
