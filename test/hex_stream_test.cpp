@@ -7,8 +7,10 @@
 // hex as a stream (D20): encoder(hex) and decoder(hex) are its one-shot transformers always and its
 // stream transformers through stream_codec<formats::hex_t>, whose encoder holds one character of a
 // pair the output had no room for and whose decoder one digit of a pair and the error mask (D20's
-// table). RFC 4648's vectors and 1000 random bytes, in either case, equal the one-shot forms for
-// every chunking (support/chunkings.hpp), and every invalid text gives the one-shot form's error
+// table). RFC 4648's vectors and random bytes of 0 to 1000, in either case, equal the one-shot
+// forms for every chunking (support/chunkings.hpp), and so do 1000 random inputs, the first 40 over
+// every chunking and the rest over random chunkings, through public and secret streams; every
+// invalid text gives the one-shot form's error
 // after flush, every byte value as a character at each place of a pair among them (Review Focus
 // 1); the spec's "Send while output is pending", "After the end and after an error" and "A file
 // ... with no heap" (on hex); empty input (Review Focus 3); a moved-from stream converts from the
@@ -34,6 +36,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -127,6 +130,40 @@ void every_chunking_equals_the_one_shot_form() {
     auto upper_encoder = codecs::encoder(formats::hex(formats::letter_case::upper));
     test::expect_every_chunking(upper_encoder, test::bytes_of("foobar"),
                                 std::string_view{"666F6F626172"});
+}
+
+/**
+ 1000 random inputs of 0 to 24 bytes, in lower and in upper case alternately: the first 40 over
+ every chunking, through the public and the secret streams of both directions, and the rest over 8
+ random chunkings each, through the same four streams; each equals the one-shot form and decodes
+ back.
+*/
+void a_thousand_random_inputs() {
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): a fixed seed
+    std::mt19937_64 generator{20261130};
+    for (int iteration = 0; iteration < 1000; ++iteration) {
+        std::vector<std::uint8_t> bytes(generator() % 25);
+        for (std::uint8_t& byte : bytes) {
+            byte = static_cast<std::uint8_t>(generator());
+        }
+        if (iteration < 40) {
+            expect_every_chunking_of(bytes);
+            continue;
+        }
+        auto const format =
+            iteration % 2 == 0 ? formats::hex : formats::hex(formats::letter_case::upper);
+        std::string const text = codecs::encode(format, bytes).value();
+        auto encoder = codecs::encoder(format);
+        auto secret_encoder = codecs::encoder(format, codecs::secret_operation);
+        auto decoder = codecs::decoder(format);
+        auto secret_decoder = codecs::decoder(format, codecs::secret_operation);
+        std::span<std::uint8_t const> const input{bytes};
+        test::expect_random_chunkings(encoder, input, text, generator, 8);
+        test::expect_random_chunkings(secret_encoder, input, text, generator, 8);
+        test::expect_random_chunkings(decoder, test::characters_of(text), bytes, generator, 8);
+        test::expect_random_chunkings(secret_decoder, test::characters_of(text), bytes, generator,
+                                      8);
+    }
 }
 
 /**
@@ -403,6 +440,7 @@ void a_secret_streams_carries_are_wiped() {
 
 int main() {
     every_chunking_equals_the_one_shot_form();
+    a_thousand_random_inputs();
     invalid_texts_give_the_one_shot_error_after_flush();
     send_while_output_is_pending();
     after_the_end();
