@@ -410,12 +410,12 @@ struct value_codec<big_endian_t, temperature> {
     }
 
     static result<std::size_t> encode(big_endian_t const& /*format*/, temperature const& value,
-                                      std::span<std::uint8_t> output) noexcept {
-        if (output.size() < 2) {
+                                      std::span<std::uint8_t> destination) noexcept {
+        if (destination.size() < 2) {
             return error::output_too_small;
         }
-        output[0] = static_cast<std::uint8_t>(value.tenths >> 8U);
-        output[1] = static_cast<std::uint8_t>(value.tenths & 0xffU);
+        destination[0] = static_cast<std::uint8_t>(value.tenths >> 8U);
+        destination[1] = static_cast<std::uint8_t>(value.tenths & 0xffU);
         return std::size_t{2};
     }
 
