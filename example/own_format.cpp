@@ -67,7 +67,9 @@ namespace webcpp::codecs {
 // contract names. It declares its constant_time truthfully: nibbles branches on its data.
 template <>
 struct codec<nibbles_t> {
-    // Unused by this program (no secret operation reads it), so the compiler's warning is silenced.
+    // Whether encode and decode run in a time that does not depend on the data. Secret operations,
+    // encoder() and decoder() read it; this program runs none of them, so the compiler's warning of
+    // an unused constant is silenced.
     [[maybe_unused]] static constexpr bool constant_time = false;
 
     // A bound that holds for every option of the format; SIZE_MAX says "does not fit".

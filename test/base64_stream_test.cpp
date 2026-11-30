@@ -475,12 +475,28 @@ void the_call_that_fails_writes_nothing() {
     auto const received = decoder.receive(span);
     BOOST_TEST(test::failed_with(received, codecs::error::invalid_character));
     BOOST_TEST(std::ranges::all_of(span, [](std::uint8_t byte) { return byte == 0x5a; }));
-    // The same with a secret decoder, and with every other byte at fault.
+    // The same with a secret decoder, and with every other character of the tail at fault.
     auto secret_decoder = codecs::decoder(formats::base64, codecs::secret_operation);
     BOOST_TEST(secret_decoder.send(test::characters_of(tail)).has_value());
     BOOST_TEST(secret_decoder.flush().has_value());
     span.fill(0x5a);
     BOOST_TEST(test::failed_with(secret_decoder.receive(span), codecs::error::invalid_character));
+    BOOST_TEST(std::ranges::all_of(span, [](std::uint8_t byte) { return byte == 0x5a; }));
+    std::string alternating = tail;
+    for (std::size_t index = 0; index < alternating.size(); index += 2) {
+        alternating[index] = '*';
+    }
+    secret_decoder.reset();
+    BOOST_TEST(secret_decoder.send(test::characters_of(alternating)).has_value());
+    auto const alternating_flushed = secret_decoder.flush();
+    span.fill(0x5a);
+    // The verdict comes at flush, or with the receive after it; either way nothing is written.
+    if (alternating_flushed.has_value()) {
+        BOOST_TEST(
+            test::failed_with(secret_decoder.receive(span), codecs::error::invalid_character));
+    } else {
+        BOOST_TEST(test::failed_with(alternating_flushed, codecs::error::invalid_character));
+    }
     BOOST_TEST(std::ranges::all_of(span, [](std::uint8_t byte) { return byte == 0x5a; }));
 }
 

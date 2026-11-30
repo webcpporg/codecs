@@ -11,10 +11,10 @@
 // installed with the lane's packages), named in MSAN_SYMBOLIZER_PATH; without symbols the frames
 // are bare addresses, so the driver refuses to judge and says what is missing. Secure's driver
 // (test/constant_time/msan_report.mjs at 951401a, itself crypto's), copied (pre-flight F27, the
-// design's O5), with two differences: without --in, the report must be in msan_test.cpp's main (this
-// comment's last sentence), and the success line says "the planted leak" where theirs says "the
-// planted branch", since codecs' planted leak is an index (planted_hex's table lookup), not a
-// branch.
+// design's O5), with two differences: without --in, the report must be in msan_test.cpp's main,
+// where secure's driver requires a planted function by name, and the success line says "the
+// planted leak" where theirs says "the planted branch", since codecs' planted leak is an index
+// (planted_hex's table lookup), not a branch.
 import {spawnSync} from 'node:child_process'
 
 const program = process.argv[process.argv.length - 1]
