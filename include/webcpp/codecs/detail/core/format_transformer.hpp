@@ -277,8 +277,11 @@ constexpr void refuse_hold() noexcept {
  `send`, `receive` and `flush` return it from the first call, whatever it is, and from every call
  after, also after `reset`, giving the stream encoder nothing (B23). A move copies the format and
  moves the stream state, whose own move leaves the moved-from state as `reset` does, so that the
- moved-from encoder converts a new input from the start (Review Focus 5). It is copyable when the
- stream state is and the encoder is public.
+ moved-from encoder converts a new input from the start (Review Focus 5). A format whose stream is
+ a pipe, `over`, adds a precondition: the encoder is not moved between a `receive` that reports
+ `flow::output_pending` and the next call that reports `flow::needs_input` or `flow::finished`,
+ unless it has reported an error, since its second link then borrows the pipe's intermediate
+ (@ref piped). It is copyable when the stream state is and the encoder is public.
 
  With `Options.secret`, made by `codecs::encoder(format, codecs::secret_operation)`, it is secret
  (`codecs::is_secret_v`, D21): it is move-only, each of its calls, `transform`, `output_size` and
@@ -533,8 +536,11 @@ private:
  `transform` returns it, `output_size` is 0, and the stream calls return it from the first, whatever
  it is, and from every call after, also after `reset`, giving the stream decoder nothing (B23). A
  move copies the format and moves the stream state, so that the moved-from decoder converts a new
- input from the start (Review Focus 5). It is copyable when the stream state is and the decoder is
- public.
+ input from the start (Review Focus 5). A format whose stream is a pipe, `over`, adds a
+ precondition: the decoder is not moved between a `receive` that reports `flow::output_pending` and
+ the next call that reports `flow::needs_input` or `flow::finished`, unless it has reported an
+ error, since its second link then borrows the pipe's intermediate (@ref piped). It is copyable
+ when the stream state is and the decoder is public.
 
  With `Options.secret`, made by `codecs::decoder(format, codecs::secret_operation)`, it is secret
  (`codecs::is_secret_v`, D21): it is move-only, each of its calls, `transform`, `output_size` and
