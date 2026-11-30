@@ -56,9 +56,12 @@ include::{examples}/tokens.expected[]
 === The order of the checks
 
 A call checks in a fixed order, which every token shares: a fault of the
-format's configuration first, then every check of the input (an input whose
-result does not fit in `std::size_t` is `input_too_long`, a text is checked
-whole), then the token's `capacity` against the exact size (`output_too_small`),
+format's configuration first, then a fault the format's encode has (bech32 with
+no human-readable part, a text past its longest or a word above 31, the armor
+with no label), whatever the input's size, then every other check of the input
+(an input whose result does not fit in `std::size_t` is `input_too_long`, a
+text is checked whole), then the token's `capacity` against the exact size
+(`output_too_small`),
 then one `prepare` with the exact size, the conversion, and one `result`. A
 token is untouched when a check fails. A token of codecs' is untouched, too, when
 the conversion fails after `prepare`, which a value codec's own error does:

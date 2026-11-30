@@ -122,6 +122,29 @@ template <class F, class Text, bool Secret>
 }
 
 /**
+ The exact size of what `encode` writes for `input_value`, a format whose configuration has no
+ fault: the size of every size for an input the encode refuses (`SIZE_MAX` for its size, 0 for a
+ fault of the encode), else the format's own, its secret arithmetic when `Secret` (R7).
+*/
+template <bool Secret, format F, class Input>
+[[nodiscard]] constexpr std::size_t checked_encoded_size(
+    F const& format_value,
+    Input const& input_value) noexcept(encode_calls_are_noexcept<F, Input, Secret>()) {
+    if (auto const encode_error = encode_fault_of<Secret>(format_value, input_value)) {
+        return refused_size(*encode_error);
+    }
+    if constexpr (value_encodable<Input, F>) {
+        return value_encoded_size<Secret>(format_value, input_value);
+    } else {
+        auto const input_view = bounded_input_bytes(input_value);
+        if (input_size_fault(format_value, input_view.size())) {
+            return std::numeric_limits<std::size_t>::max();
+        }
+        return codec_encoded_size<Secret>(format_value, input_view);
+    }
+}
+
+/**
  The exact size of what `encode` writes for the secret `input_value`: the format's secret
  arithmetic (R7), under secure's timing guard, which a constant expression cannot hold.
 */
@@ -130,17 +153,13 @@ template <format F, class Input>
     F const& format_value,
     Input const& input_value) noexcept(encode_calls_are_noexcept<F, Input, true>()) {
     secure::timing_guard const timing_scope{true};
-    if constexpr (value_encodable<Input, F>) {
-        return value_encoded_size<true>(format_value, input_value);
-    } else {
-        return codec_encoded_size<true>(format_value, bounded_input_bytes(input_value));
-    }
+    return checked_encoded_size<true>(format_value, input_value);
 }
 
 /**
  Encodes the bytes of `input_value` into `output_buffer`, with the format's secret arithmetic
  where `Secret` and the format has one (R7): the buffer form's checks, the configuration's first,
- then the conversion.
+ then the encode's, the size's and the buffer's, then the conversion.
 */
 template <bool Secret, format F, byte_input Input>
 [[nodiscard]] result<std::size_t> encode_into_buffer(
@@ -148,6 +167,9 @@ template <bool Secret, format F, byte_input Input>
     std::span<char> output_buffer) noexcept(encode_calls_are_noexcept<F, Input, Secret>()) {
     if (auto const configuration_error = configuration_fault_of(format_value)) {
         return *configuration_error;
+    }
+    if (auto const encode_error = encode_fault_of<Secret>(format_value, input_value)) {
+        return *encode_error;
     }
     auto const input_view = bounded_input_bytes(input_value);
     if (auto const size_fault = input_size_fault(format_value, input_view.size())) {
@@ -200,8 +222,11 @@ template <bool Secret, format F, text_input Text>
  is `constexpr`), and the input is not secret. A value codec of `F` and `Input` is used when it
  encodes, else `codec<F>`. Of a secret input (`is_secret_v`, or a value codec's `secret`) it holds
  secure's timing guard and runs the format's secret arithmetic where it has one (D10). It has no
- error channel: for a format whose configuration is at fault, which every `encode` refuses, it is
- 0, as a transformer's `output_size` is, and the format's functions are not called (B23).
+ error channel, and keeps the one rule of every size for an input that every `encode` refuses, as
+ a transformer's `output_size` does: `SIZE_MAX` when it is refused for its size (its encoding does
+ not fit, or bech32's text is past the instance's longest), 0 when it is refused for a fault of the
+ format's configuration or of the encode (bech32's missing human-readable part or a word above 31,
+ the armor's missing label); the format's other functions are then not called (B23).
 
  A pair that is not @ref encodable stops the build with a message that the format does not
  convert this type.
@@ -210,8 +235,8 @@ template <bool Secret, format F, text_input Text>
  @tparam Input The input's type: a byte input, or a value of a value codec.
  @param format_value The format.
  @param input_value The bytes, or the value, to encode.
- @return The size, `SIZE_MAX` when it does not fit in `std::size_t`, 0 for a format whose
- configuration is at fault.
+ @return The size; `SIZE_MAX` for an input refused for its size, 0 for one refused for a fault of
+ the configuration or of the encode.
 */
 template <format F, class Input>
 [[nodiscard]] constexpr std::size_t
@@ -227,10 +252,8 @@ encoded_size(F const& format_value, Input const& input_value) noexcept(
         }
         if constexpr (detail::secret_operation_v<F, Input, void>) {
             return detail::secret_encoded_size(format_value, input_value);
-        } else if constexpr (detail::value_encodable<Input, F>) {
-            return detail::value_encoded_size<false>(format_value, input_value);
         } else {
-            return codec<F>::encoded_size(format_value, detail::bounded_input_bytes(input_value));
+            return detail::checked_encoded_size<false>(format_value, input_value);
         }
     }
 }
@@ -265,10 +288,12 @@ template <format F, detail::text_input Text>
  Encodes `input_value` in `format_value` into the caller's buffer, allocating nothing.
 
  The checks come first, and on every error nothing is written: a fault of the format's
- configuration is returned first, as its codec's `configuration_fault` gives it; an input whose
- encoding does not fit in `std::size_t` is @ref error::input_too_long, before it is read; an
- `output_buffer` shorter than the exact size is @ref error::output_too_small. The text is then
- written at the start of `output_buffer`, whose other characters are unchanged.
+ configuration is returned first, as its codec's `configuration_fault` gives it; then a fault of
+ the encode, as its codec's `encode_fault` gives it (bech32's missing human-readable part, the
+ armor's missing label), whatever the input's size; an input whose encoding does not fit in
+ `std::size_t` is @ref error::input_too_long, before it is read; an `output_buffer` shorter than
+ the exact size is @ref error::output_too_small. The text is then written at the start of
+ `output_buffer`, whose other characters are unchanged.
 
  A secret input (`is_secret_v`, as `secure::secret<N>`) makes the operation secret: it holds
  secure's timing guard and runs the format's secret arithmetic where it has one (D10). A format

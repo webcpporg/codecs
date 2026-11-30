@@ -555,14 +555,16 @@ void the_links_secret_overloads_run_in_a_secret_chain() {
     test::tagged_calls.reset();
     BOOST_TEST(codecs::decode(chain, public_text.value()).has_value());
     BOOST_TEST_EQ(test::tagged_calls.total(), 0U);
-    // The encode: the exact size runs the inner link's size and encode and the outer link's size;
-    // the encode runs the inner link's size and encode and the outer link's encode.
+    // The encode: the probe of the encode's faults runs the inner link's size and encode into the
+    // intermediate in place, to ask the outer link about its bytes; the exact size runs the inner
+    // link's size and encode and the outer link's size; the encode runs the inner link's size and
+    // encode and the outer link's encode.
     auto const key = make_key();
     test::tagged_calls.reset();
     auto const secret_text = codecs::encode(chain, key);
     BOOST_TEST(secret_text.has_value());
-    BOOST_TEST_EQ(test::tagged_calls.encoded_size, 3U);
-    BOOST_TEST_EQ(test::tagged_calls.encode, 3U);
+    BOOST_TEST_EQ(test::tagged_calls.encoded_size, 4U);
+    BOOST_TEST_EQ(test::tagged_calls.encode, 4U);
     BOOST_TEST_EQ(test::tagged_calls.decoded_size, 0U);
     BOOST_TEST_EQ(test::tagged_calls.decode, 0U);
     BOOST_TEST(secret_text.value().view() == letters_of_letters(key.bytes()));
@@ -581,16 +583,16 @@ void the_links_secret_overloads_run_in_a_secret_chain() {
     constexpr auto mixed = codecs::over{test::letters, test::tagged_letters};
     test::tagged_calls.reset();
     BOOST_TEST(codecs::encode(mixed, key).has_value());
-    BOOST_TEST_EQ(test::tagged_calls.encoded_size, 2U);
-    BOOST_TEST_EQ(test::tagged_calls.encode, 2U);
+    BOOST_TEST_EQ(test::tagged_calls.encoded_size, 3U);
+    BOOST_TEST_EQ(test::tagged_calls.encode, 3U);
     // The buffer forms and the tokens are secret as the default form is.
     std::array<char, 128> buffer{};
     test::tagged_calls.reset();
     BOOST_TEST(codecs::encode(chain, key, std::span<char>{buffer}).has_value());
-    BOOST_TEST_EQ(test::tagged_calls.total(), 6U);
+    BOOST_TEST_EQ(test::tagged_calls.total(), 8U);
     test::tagged_calls.reset();
     BOOST_TEST(codecs::encode(chain, public_input, tokens::secret).has_value());
-    BOOST_TEST_EQ(test::tagged_calls.total(), 6U);
+    BOOST_TEST_EQ(test::tagged_calls.total(), 8U);
 }
 
 void a_secret_token_makes_a_value_chain_secret() {

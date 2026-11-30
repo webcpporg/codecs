@@ -227,6 +227,13 @@ codecs-run tokens : tokens_test.cpp ;
 # percent's target brings.
 codecs-run tokens_boost_url : tokens_boost_url_test.cpp
   : <library>/webcpp/codecs//percent ;
+# A codec's encode_fault (D3): an encode the format refuses (bech32's missing
+# part, a text past its longest, a word above 31; the armor's missing label) is
+# refused before any token is prepared, in every form and through over, the
+# error not depending on the input's size; the one rule of every size (SIZE_MAX
+# refused for size, 0 for a fault). Boost.URL's tokens among them: the program
+# links Boost.URL, which percent's target brings.
+codecs-run encode_fault : encode_fault_test.cpp : <library>/webcpp/codecs//percent ;
 # Allocators: every allocation of a form that takes one goes through it, and the
 # global operator new sees none.
 codecs-run allocator : allocator_test.cpp ;

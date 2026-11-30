@@ -38,6 +38,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -159,12 +160,14 @@ struct bech32_parts {
  The type of the bech32 formats: a variant's checksum, a longest text of `MaximumLength`
  characters, a data mode, and a human-readable part held in the value.
 
- Encode writes small letters: the human-readable part, `1`, the data and the checksum; it refuses a
- format with no human-readable part with @ref error::invalid_prefix, a text past `MaximumLength`
- with @ref error::input_too_long and, in words mode, a word above 31 with
- @ref error::invalid_character. Decode takes either case, not both, and refuses, the lowest value
- of @ref error winning when a text has several faults (B23): a character of the data outside the
- alphabet (@ref error::invalid_character), a data part shorter than the checksum
+ Encode writes small letters: the human-readable part, `1`, the data and the checksum; it refuses,
+ in this order and in every form before any token is prepared, a format with no human-readable
+ part with @ref error::invalid_prefix whatever the input's size, a text past `MaximumLength` with
+ @ref error::input_too_long and, in words mode, a word above 31 with
+ @ref error::invalid_character (the codec's `encode_fault`). Decode takes either case, not both, and
+ refuses, the lowest value of @ref error winning when a text has several faults (B23): a character
+ of the data outside the alphabet (@ref error::invalid_character), a data part shorter than the
+ checksum
  (@ref error::invalid_length), over bytes more than 4 padding bits or a non-zero one
  (@ref error::invalid_padding), a bad checksum (@ref error::checksum_mismatch), a human-readable
  part other than the format's, empty, longer than 83 characters, or holding a character outside 33
@@ -401,20 +404,57 @@ struct codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
     }
 
     /**
-     The exact size of the text of `input_bytes`: 0 when encode refuses it for its size or for a
-     format with no human-readable part, since it then writes nothing.
+     The fault an encode of `input_bytes` has, which the core asks before its size check and before
+     any token is prepared: a format with no human-readable part (@ref error::invalid_prefix,
+     whatever the input's size), else a text past `MaximumLength` (@ref error::input_too_long,
+     before a word is read), else, in words mode, a word above 31 (@ref error::invalid_character),
+     found by masks over every word and declassified once, in constant time.
+
+     @param format_value The format.
+     @param input_bytes The bytes, or the words, which may be secret.
+     @return The fault, or `std::nullopt`.
+    */
+    [[nodiscard]] static constexpr std::optional<error> encode_fault(
+        format_type const& format_value, std::span<std::uint8_t const> input_bytes) noexcept {
+        std::string_view const part = format_value.human_readable_part();
+        if (part.empty()) {
+            return error::invalid_prefix;
+        }
+        if (detail::bech32_text_size(part.size(), input_bytes.size(), words) > MaximumLength) {
+            return error::input_too_long;
+        }
+        if constexpr (words) {
+            detail::bech32_word fault = detail::bech32_words_fault_mask(input_bytes);
+            // The verdict is public; a constant expression has no timing to protect.
+            if (!std::is_constant_evaluated()) {
+                secure::declassify(fault);
+            }
+            if (fault != 0) {
+                return error::invalid_character;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /**
+     The exact size of the text of `input_bytes`, with the one rule of every size for an input
+     encode refuses, since it then writes nothing: `SIZE_MAX` for a text past `MaximumLength`, 0
+     for a format with no human-readable part.
 
      @param format_value The format.
      @param input_bytes The bytes, or the words.
-     @return The characters.
+     @return The characters, `SIZE_MAX` or 0 for a refused input.
     */
     static constexpr std::size_t encoded_size(format_type const& format_value,
                                               std::span<std::uint8_t const> input_bytes) noexcept {
         std::string_view const part = format_value.human_readable_part();
+        if (part.empty()) {
+            return 0;
+        }
         std::size_t const text_size =
             detail::bech32_text_size(part.size(), input_bytes.size(), words);
-        if (part.empty() || text_size > MaximumLength) {
-            return 0;
+        if (text_size > MaximumLength) {
+            return std::numeric_limits<std::size_t>::max();
         }
         return text_size;
     }
@@ -455,26 +495,17 @@ struct codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
     [[nodiscard]] static result<std::size_t> encode(format_type const& format_value,
                                                     std::span<std::uint8_t const> input_bytes,
                                                     std::span<char> output_characters) noexcept {
-        std::string_view const part = format_value.human_readable_part();
-        if (part.empty()) {
-            return error::invalid_prefix;
+        // The core asked encode_fault already; a direct call is checked the same.
+        if (std::optional<error> const fault = encode_fault(format_value, input_bytes)) {
+            return *fault;
         }
-        std::size_t const text_size =
-            detail::bech32_text_size(part.size(), input_bytes.size(), words);
-        if (text_size > MaximumLength) {
-            return error::input_too_long;
-        }
-        if constexpr (words) {
-            detail::bech32_word fault = detail::bech32_words_fault_mask(input_bytes);
-            secure::declassify(fault);
-            if (fault != 0) {
-                return error::invalid_character;
-            }
-        }
+        std::size_t const text_size = detail::bech32_text_size(
+            format_value.human_readable_part().size(), input_bytes.size(), words);
         if (output_characters.size() < text_size) {
             return error::output_too_small;
         }
-        detail::bech32_encode_text(part, input_bytes, words, detail::bech32_final_constant(Variant),
+        detail::bech32_encode_text(format_value.human_readable_part(), input_bytes, words,
+                                   detail::bech32_final_constant(Variant),
                                    output_characters.first(text_size));
         return text_size;
     }

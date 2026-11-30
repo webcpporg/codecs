@@ -84,6 +84,22 @@ made and reports the error from its first call, whatever it is, and from every
 call after, giving the stream codec nothing. The other functions of the codec are
 called only for a configuration with no fault and check nothing of it.
 
+*An encode that refuses.* A format whose encode refuses an input that its decode
+has nothing to say of, as bech32 with no human-readable part, a text past its
+longest or a word above 31, and the armor with no label, adds
+`static constexpr std::optional<error> encode_fault(Format const&, std::span<std::uint8_t const>) noexcept`
+to its codec. The core calls it in every encode form after `configuration_fault`
+and before its own size check, so that the fault wins over the size's whatever
+the input's size, and before any token is prepared or any result made. It may
+read the input: one that does checks the input's size first, and reads secret
+bytes in constant time, the verdict declassified once. A function of another
+signature stops the build.
+
+*The sizes of a refused input.* A size without an error channel, the codec's
+`encoded_size`, `codecs::encoded_size` and a transformer's `output_size`, keeps
+one rule for an input the encode refuses: `SIZE_MAX` when it is refused for its
+size, 0 when it is refused for a fault of the configuration or of the encode.
+
 *A secret arithmetic that differs.* A format whose secret operation must do the
 work another way, as base58's constant-time conversion does, also has overloads
 of `encoded_size`, `decoded_size`, `encode` or `decode` whose first parameter is

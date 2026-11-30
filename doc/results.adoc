@@ -91,7 +91,11 @@ from the text's size alone; both are constant expressions where the format and t
 input are. A bound that does not fit in `std::size_t` saturates at its maximum,
 and every form refuses an input whose bound saturates with `input_too_long`
 before it reads it: on a 32-bit target, where `std::size_t` is 32 bits, an
-input of 3.3 GB never wraps into a small bound.
+input of 3.3 GB never wraps into a small bound. `encoded_size` has no error
+channel, and gives `SIZE_MAX` for an input every `encode` refuses for its size
+and 0 for one refused for a fault of the format's configuration or of the
+encode (bech32 with no human-readable part, the armor with no label), the rule a
+transformer's `output_size` keeps too.
 
 `codecs::encode(format, input, std::span<char> output)` and
 `codecs::decode(format, text, std::span<std::uint8_t> output)` write into the

@@ -48,7 +48,8 @@ namespace webcpp::codecs::formats {
  Encode writes `-----BEGIN <label>-----`, the padded base64 of the bytes in lines of 64 characters,
  the last shorter, and `-----END <label>-----`, each line ended by a line feed; the armor of no
  bytes is the two boundary lines. A format with no label encodes nothing: @ref
- error::invalid_prefix.
+ error::invalid_prefix in every form, whatever the input's size, before any token is prepared (the
+ codec's `encode_fault`).
 
  Decode takes lines ended by a line feed or by a carriage return and a line feed, the last line
  ending optional, and refuses, in this order: a fault of a boundary, @ref error::invalid_prefix (a
@@ -174,8 +175,24 @@ struct codec<formats::armor_t> {
     }
 
     /**
+     The fault an encode has, which the core asks before its size check and before any token is
+     prepared: a format with no label, @ref error::invalid_prefix, whatever the input's size.
+
+     @param format_value The format.
+     @return The fault, or `std::nullopt`.
+    */
+    [[nodiscard]] static constexpr std::optional<error> encode_fault(
+        formats::armor_t const& format_value,
+        std::span<std::uint8_t const> /*input_bytes*/) noexcept {
+        if (format_value.label.empty()) {
+            return error::invalid_prefix;
+        }
+        return std::nullopt;
+    }
+
+    /**
      The exact size of the armor of `input_bytes`: 0 for a format with no label, which encode
-     refuses.
+     refuses for a fault of the encode.
 
      @param format_value The format.
      @param input_bytes The bytes.
@@ -220,8 +237,9 @@ struct codec<formats::armor_t> {
     [[nodiscard]] static result<std::size_t> encode(formats::armor_t const& format_value,
                                                     std::span<std::uint8_t const> input_bytes,
                                                     std::span<char> output_characters) noexcept {
-        if (format_value.label.empty()) {
-            return error::invalid_prefix;
+        // The core asked encode_fault already; a direct call is checked the same.
+        if (std::optional<error> const fault = encode_fault(format_value, input_bytes)) {
+            return *fault;
         }
         std::size_t const written_size = encoded_size(format_value, input_bytes);
         if (output_characters.size() < written_size) {

@@ -94,8 +94,12 @@ struct over_name {
  reaches the caller, the buffer forms of the core among them (the one allocating buffer form),
  and with a bound known at compile time they are `noexcept` and allocate nothing. A fault of a
  link's configuration is the chain's, the outer link's first: every form reports it before it
- reads any data, in either link. Its transformers, `encoder(chain)` and `decoder(chain)`, stream
- through a pipe of the links' streams when both links stream natively (format_transformer.hpp).
+ reads any data, in either link. A fault of a link's encode (its codec's `encode_fault`) is the
+ chain's too, before the core's size check and any token's `prepare`: the inner link's always, and
+ the outer link's on the intermediate when that is in place; with a heap intermediate the outer
+ link's is found by its `encode`, after `prepare` (detail::encode_probe). Its transformers,
+ `encoder(chain)` and `decoder(chain)`, stream through a pipe of the links' streams when both links
+ stream natively (format_transformer.hpp).
 
  An intermediate in place is held for every bound known at compile time, with no cap, so that
  `over` with a static bound allocates nothing, as the spec's Allocation requirement says. Its cost
@@ -446,10 +450,19 @@ template <bool Secret, class Outer, class Inner, class View>
 }
 
 /**
+ The size a chain gives for an input its inner link refuses, as every size does: `SIZE_MAX` for a
+ refusal for its size, 0 for any other.
+*/
+[[nodiscard]] inline std::size_t refused_link_size(
+    boost::system::error_code const& refusal) noexcept {
+    return refusal == error::input_too_long ? std::numeric_limits<std::size_t>::max() : 0;
+}
+
+/**
  The exact size of the text `chain` encodes `input_view` to: the inner link runs into the
- intermediate (ruling R3), then the outer link sizes what it holds. When the inner link fails, the
- outer link's bound on the intermediate's size is returned, so that `encode` finds the error. A
- chain whose configuration is at fault is 0, as the core's `encoded_size` is, and no link runs.
+ intermediate (ruling R3), then the outer link sizes what it holds, with the one rule of every size
+ for an input a link refuses (`SIZE_MAX` for its size, 0 for any other fault). A chain whose
+ configuration is at fault is 0, as the core's `encoded_size` is, and no link runs.
 */
 template <bool Secret, class Outer, class Inner, class Allocator, byte_view View>
 [[nodiscard]] std::size_t over_encoded_size(
@@ -469,7 +482,7 @@ template <bool Secret, class Outer, class Inner, class Allocator, byte_view View
     result<std::size_t> const written =
         codec_encode<Secret>(chain.inner, input_view, intermediate_characters(middle));
     if (!written) {
-        return codec<Outer>::max_encoded_size(middle_size);
+        return refused_link_size(written.error());
     }
     // Read unchecked: the error was returned above.
     return codec_encoded_size<Secret>(chain.outer,
@@ -620,13 +633,27 @@ struct codec<over<Outer, Inner, Allocator>> {
     }
 
     /**
+     The fault an encode of `input_bytes` has, which the core asks before its size check: the
+     inner link's, else the outer link's on the intermediate when that is in place (over.hpp's
+     `encode_probe`); a `std::span` states no bound, so only the inner link's here.
+
+     @param chain The chain.
+     @param input_bytes The bytes.
+     @return The fault, or `std::nullopt`.
+    */
+    [[nodiscard]] static std::optional<error> encode_fault(
+        format_type const& chain, std::span<std::uint8_t const> input_bytes) noexcept {
+        return detail::encode_probe<format_type>::template fault<false>(chain, input_bytes);
+    }
+
+    /**
      The exact size of the text of `input_view`, the inner link run into the intermediate.
 
      @tparam View A `std::span` of the bytes, or a `detail::bounded_bytes` of them.
      @param chain The chain.
      @param input_view The bytes.
-     @return The size, a bound when the inner link fails, so that `encode` finds the error, 0 for a
-     chain whose configuration is at fault, which no link then sees.
+     @return The size; for an input a link refuses `SIZE_MAX` when it is refused for its size, else
+     0, as for a chain whose configuration is at fault, which no link then sees.
     */
     template <detail::byte_view View>
     [[nodiscard]] static std::size_t encoded_size(
@@ -843,7 +870,7 @@ template <bool Secret, class Outer, class Inner, class Allocator, class Value>
     over_intermediate<middle_bound, Secret, Allocator> middle{middle_size, chain.allocator};
     result<std::size_t> const written = encode_value_into<Secret>(chain.inner, held_value, middle);
     if (!written) {
-        return codec<Outer>::max_encoded_size(middle_size);
+        return refused_link_size(written.error());
     }
     // Read unchecked: the error was returned above.
     return codec_encoded_size<Secret>(chain.outer,
@@ -993,6 +1020,109 @@ struct over_value_decoding<Outer, Inner, Allocator, Value> {
         View text_characters) noexcept(over_value_decode_is_noexcept<true, Outer, Inner, Value,
                                                                      View>()) {
         return over_value_decode<true, Outer, Inner, Allocator, Value>(chain, text_characters);
+    }
+};
+
+/**
+ The fault an encode through a chain has, which the core asks before its size check and before any
+ token is prepared: the inner link's (a chain asked in turn), else the outer link's on the
+ intermediate, found by running the inner link into it, when the intermediate is in place and the
+ links' calls cannot throw. With a heap intermediate the probe allocates nothing, so the outer
+ link's fault of the intermediate's bytes (an outer bech32 with no human-readable part or past its
+ longest, an outer armor with no label) is found by the outer link's `encode`, after the core's
+ `prepare`: a token of codecs' is then put back or untouched, a token of a program's own is left
+ as `prepare` made it, as for a value codec's own error.
+
+ @tparam Outer The outer link's type.
+ @tparam Inner The inner link's type.
+ @tparam Allocator The allocator's type.
+*/
+template <class Outer, class Inner, class Allocator>
+struct encode_probe<over<Outer, Inner, Allocator>> {
+    /** The chain's type. */
+    using chain_type = over<Outer, Inner, Allocator>;
+
+    /**
+     The fault an encode of the bytes `input_view` through `chain` has.
+
+     @tparam Secret Whether the operation is secret: the links' secret arithmetic runs, and the
+     intermediate is wiped (R7).
+     @tparam View A `std::span` of the bytes, or a `bounded_bytes` of them.
+     @param chain The chain, whose configuration has no fault.
+     @param input_view The bytes.
+     @return The inner link's fault, else the outer link's, or `std::nullopt`.
+    */
+    template <bool Secret, class View>
+    [[nodiscard]] static std::optional<error> fault(chain_type const& chain,
+                                                    View input_view) noexcept {
+        if (std::optional<error> const inner_fault =
+                encode_probe<Inner>::template fault<Secret>(chain.inner, input_view)) {
+            return inner_fault;
+        }
+        if constexpr (over_encode_is_noexcept<Secret, Outer, Inner, View>()) {
+            constexpr std::size_t middle_bound = encoded_bound<Inner, view_bound_v<View>>();
+            std::size_t const middle_size = codec_encoded_size<Secret>(chain.inner, input_view);
+            if (past_bound<middle_bound>(middle_size)) {
+                // The core's size check reports it.
+                return std::nullopt;
+            }
+            over_intermediate<middle_bound, Secret, Allocator> middle{middle_size, chain.allocator};
+            result<std::size_t> const written =
+                codec_encode<Secret>(chain.inner, input_view, intermediate_characters(middle));
+            if (!written) {
+                // The inner link's encode reports its own error.
+                return std::nullopt;
+            }
+            // Read unchecked: the error was returned above.
+            return encode_probe<Outer>::template fault<Secret>(
+                chain.outer, next_bytes<middle_bound>(middle, written.unsafe_value()));
+        } else {
+            return std::nullopt;
+        }
+    }
+
+    /**
+     The fault an encode of the value `held_value` through `chain` has: the inner chain's, when the
+     inner link is a chain, else the outer link's on the intermediate when that is in place.
+
+     @tparam Secret Whether the operation is secret.
+     @tparam Value The value's type.
+     @param chain The chain, whose configuration has no fault.
+     @param held_value The value.
+     @return The fault, or `std::nullopt`.
+    */
+    template <bool Secret, class Value>
+    [[nodiscard]] static std::optional<error> value_fault(
+        [[maybe_unused]] chain_type const& chain,
+        [[maybe_unused]] Value const& held_value) noexcept {
+        if constexpr (has_codec<Outer> && inner_value_codec<Inner, Value> &&
+                      value_encodable<Value, Inner>) {
+            if (std::optional<error> const inner_fault =
+                    encode_probe<Inner>::template value_fault<Secret>(chain.inner, held_value)) {
+                return inner_fault;
+            }
+            if constexpr (over_value_encode_is_noexcept<Secret, Outer, Inner, Value>()) {
+                constexpr std::size_t middle_bound = inner_value_bound<Inner, Value>();
+                std::size_t const middle_size = value_encoded_size<Secret>(chain.inner, held_value);
+                if (past_bound<middle_bound>(middle_size)) {
+                    return std::nullopt;
+                }
+                over_intermediate<middle_bound, Secret, Allocator> middle{middle_size,
+                                                                          chain.allocator};
+                result<std::size_t> const written =
+                    encode_value_into<Secret>(chain.inner, held_value, middle);
+                if (!written) {
+                    return std::nullopt;
+                }
+                // Read unchecked: the error was returned above.
+                return encode_probe<Outer>::template fault<Secret>(
+                    chain.outer, next_bytes<middle_bound>(middle, written.unsafe_value()));
+            } else {
+                return std::nullopt;
+            }
+        } else {
+            return std::nullopt;
+        }
     }
 };
 

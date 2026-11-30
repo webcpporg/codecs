@@ -266,6 +266,9 @@ template <class Result, bool Secret, class F, class Input, class... Allocators>
     if (auto const configuration_error = configuration_fault_of(format_value)) {
         return *configuration_error;
     }
+    if (auto const encode_error = encode_fault_of<Secret>(format_value, input_value)) {
+        return *encode_error;
+    }
     auto const input_view = [&] {
         if constexpr (value_encodable<Input, F>) {
             return std::span<std::uint8_t const>{};
@@ -461,14 +464,14 @@ template <class Pointer>
 }
 
 /**
- Encodes into `token_object`, a concrete token (B6): the checks of the input, then the token's
- `capacity` against the exact size, then one `prepare` with that size, the format's `encode` into
- what it returned (its secret arithmetic when `Secret` and it has one, R7), and one `result`. A
- token is untouched when a check fails. When the conversion itself fails after `prepare` (a value
- codec's own error), a token of codecs' that appends is put back as it was and one that assigns
- has written into its scratch alone; a token of a program's own is left as `prepare` made it. A
- token of codecs' is cut to the count the format wrote, and in a secret operation wipes what it
- takes back.
+ Encodes into `token_object`, a concrete token (B6): the checks of the input (the
+ configuration's, the encode's, the size's), then the token's `capacity` against the exact size,
+ then one `prepare` with that size, the format's `encode` into what it returned (its secret
+ arithmetic when `Secret` and it has one, R7), and one `result`. A token is untouched when a check
+ fails. When the conversion itself fails after `prepare` (a value codec's own error), a token of
+ codecs' that appends is put back as it was and one that assigns has written into its scratch alone;
+ a token of a program's own is left as `prepare` made it. A token of codecs' is cut to the count the
+ format wrote, and in a secret operation wipes what it takes back.
 */
 template <bool Secret, class Token, class F, class Input>
 [[nodiscard]] result<typename Token::result_type> encode_to(
@@ -477,6 +480,9 @@ template <bool Secret, class Token, class F, class Input>
                                   encode_calls_are_noexcept<F, Input, Secret>()) {
     if (auto const configuration_error = configuration_fault_of(format_value)) {
         return *configuration_error;
+    }
+    if (auto const encode_error = encode_fault_of<Secret>(format_value, input_value)) {
+        return *encode_error;
     }
     constexpr bool from_value = value_encodable<Input, F>;
     auto const input_view = [&] {
@@ -648,6 +654,9 @@ template <bool Secret, class F, class Input, class Element>
     if (auto const configuration_error = configuration_fault_of(format_value)) {
         return *configuration_error;
     }
+    if (auto const encode_error = encode_fault_of<Secret>(format_value, input_value)) {
+        return *encode_error;
+    }
     std::size_t const output_size = value_encoded_size<Secret>(format_value, input_value);
     if (output_buffer.size() < output_size) {
         return error::output_too_small;
@@ -703,8 +712,10 @@ constexpr bool decode_token_is_noexcept() {
  arithmetic where it has one.
 
  It is `noexcept` exactly when the result is held in place, which allocates nothing. A fault of
- the format's configuration is returned first (its codec's `configuration_fault`); an input whose
- encoding does not fit in `std::size_t` is @ref error::input_too_long, before it is read. A value
+ the format's configuration is returned first (its codec's `configuration_fault`), then a fault of
+ the encode (its codec's `encode_fault`: bech32's missing human-readable part, the armor's missing
+ label), whatever the input's size, before any result is made; an input whose encoding does not
+ fit in `std::size_t` is @ref error::input_too_long, before it is read. A value
  codec of `F` and `Input` is used when it encodes, else `codec<F>`. A pair that is not
  @ref encodable stops the build with a message that the format does not convert this type.
 
@@ -842,9 +853,11 @@ template <format F, detail::text_input Text>
  place when the bound is known at compile time and on the heap of the allocator otherwise) or an
  object of the token contract of Boost.URL's string tokens, used as given. The result is
  `result<typename Token::result_type>`. The order is that of the buffer form's: a fault of the
- format's configuration first, every check of the input (an input whose encoding does not fit in
- `std::size_t` is @ref error::input_too_long), then
- the token's `capacity` against the exact size
+ format's configuration first, then a fault of the encode (its codec's `encode_fault`: bech32's
+ missing human-readable part, a text past its longest, a word above 31; the armor's missing label),
+ whatever the input's size, then every other check of the input (an input whose encoding does not
+ fit in `std::size_t` is @ref error::input_too_long), then the token's `capacity` against the
+ exact size
  (@ref error::output_too_small), then one `prepare` with the exact size, the conversion, one
  `result`. A token is untouched when a check fails, and a token of codecs' also when the
  conversion fails after `prepare` (an error of a value codec's own): `append_to` is put back as it

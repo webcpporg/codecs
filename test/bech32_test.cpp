@@ -709,7 +709,9 @@ void a_configuration_fault_wins() {
     // not too small, the text too long.
     BOOST_TEST(codecs::encode(formats::bech32("ab"), fits_short_part).error() ==
                codecs::error::input_too_long);
-    BOOST_TEST_EQ(codecs::encoded_size(formats::bech32("ab"), fits_short_part), 0U);
+    // Refused for its size: SIZE_MAX, the one rule of every size.
+    BOOST_TEST_EQ(codecs::encoded_size(formats::bech32("ab"), fits_short_part),
+                  std::numeric_limits<std::size_t>::max());
     std::array<char, 100> wide{};
     wide.fill('~');
     BOOST_TEST(codecs::encode(formats::bech32("ab"), fits_short_part, std::span{wide}).error() ==

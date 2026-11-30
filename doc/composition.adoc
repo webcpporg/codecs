@@ -71,6 +71,15 @@ every form reports it before it reads any data, in either link: a chain with
 refuses every form with `invalid_prefix`. A data error of either link is the chain's:
 the decode of `414` in the program is the outer link's, hex, odd length.
 
+A fault a link's encode has (bech32 with no human-readable part, the armor with
+no label, the format's `encode_fault`) is the chain's too, before any token is
+prepared: the inner link's in every form, and the outer link's on the
+intermediate when the intermediate is in place, which the chain finds by running
+the inner link into it. With a heap intermediate the outer link's is found by
+its encode, after `prepare`: codecs' tokens are put back or untouched, and a
+token of the program's own is left as `prepare` made it, as for a value codec's
+own error.
+
 === Pitfalls
 
 * The intermediate on the stack grows with the input's static size, and a chain

@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -65,9 +66,12 @@ namespace webcpp::codecs {
 
  The bounds saturate at `SIZE_MAX`, which means "does not fit": an input whose bound saturates is
  refused with @ref error::input_too_long before it is read. When a data error is found, the one
- with the lowest value of @ref error is reported.
+ with the lowest value of @ref error is reported. A size without an error channel (`encoded_size`
+ here, the core's `codecs::encoded_size`, a transformer's `output_size`) keeps one rule for an
+ input the encode refuses: `SIZE_MAX` when it is refused for its size, 0 when it is refused for a
+ fault of the configuration or of the encode.
 
- Two kinds of function are optional. A format whose arithmetic differs when the operation is
+ Three kinds of function are optional. A format whose arithmetic differs when the operation is
  secret (base58's) also has overloads of `encoded_size`, `decoded_size`, `encode` or `decode` that
  take `detail::secret_tag` first, which the core calls in a secret operation (ruling R7). A format
  that has a configuration (a human-readable part, a label, an option) also has the function that
@@ -86,6 +90,25 @@ namespace webcpp::codecs {
  configuration has no fault, and check nothing of it. A codec without the function is of a format
  that has no configuration. One of another signature (another parameter, another result, not
  `noexcept`, not `static`) stops the build.
+
+ A format whose encode refuses an input that its decode has nothing to say of (bech32's missing
+ human-readable part, its text past the instance's longest and a word above 31 in words mode, the
+ armor's missing label) also has the function that finds it, so that a token is never prepared
+ nor a result made for an encode that then fails:
+
+ @code
+     // The fault an encode of input_bytes has, std::nullopt when it has none.
+     static constexpr std::optional<error> encode_fault(
+         formats::bech32_t const& format_value, std::span<std::uint8_t const> input_bytes) noexcept;
+ @endcode
+
+ The core calls it in every encode form after `configuration_fault` and before its own size check
+ and any `prepare`, and returns its error unchanged: a fault of the format that its encode alone
+ has thus wins over the size fault whatever the input's size. It may read the input, of any size:
+ one that reads it checks the size first (bech32 refuses a text past its longest before it reads a
+ word), and one that reads secret bytes does so in constant time, the verdict declassified once.
+ The codec's `encode` is then called only for an input without such a fault, and may check it
+ again. One of another signature stops the build, as for `configuration_fault`.
 
  Each function takes the parameter types written above, which D3 names:
  `std::span<std::uint8_t const>` for the bytes read, `std::string_view` for the text read,
@@ -390,6 +413,101 @@ template <class F>
     F const& format_value) noexcept {
     return configuration_probe<F>::fault(format_value);
 }
+
+/**
+ Whether `codec<F>` names an `encode_fault` of two arguments that an object of the codec calls,
+ static or not, of any parameters and any result, as @ref names_configuration_fault finds a
+ `configuration_fault`, so that a non-static one cannot be passed over.
+*/
+template <class F>
+concept names_encode_fault =
+    requires(codec<F>& codec_object) { codec_object.encode_fault(any_argument{}, any_argument{}); };
+
+/**
+ Whether `codec<F>` has a static `encode_fault` of two arguments, of any parameters and any result.
+*/
+template <class F>
+concept takes_encode_fault = requires { codec<F>::encode_fault(any_argument{}, any_argument{}); };
+
+/**
+ Whether `codec<F>` has the `encode_fault` of the contract: it takes the format and the bytes, is
+ `noexcept`, and gives a `std::optional<error>`.
+*/
+template <class F>
+concept has_encode_fault =
+    requires(F const& format_value, std::span<std::uint8_t const> input_bytes) {
+        {
+            codec<F>::encode_fault(format_value, input_bytes)
+        } noexcept -> std::same_as<std::optional<error>>;
+    };
+
+/**
+ Stops the build when `codec<F>` has an `encode_fault` of another signature than the contract's,
+ or one that is not static: it would otherwise be passed over, and a token prepared for an encode
+ that then fails.
+*/
+template <class F>
+constexpr void check_encode_fault() noexcept {
+    // Qualified, so that the compiler's message names the requirement as the core's.
+    static_assert(!webcpp::codecs::detail::names_encode_fault<F> ||
+                      webcpp::codecs::detail::takes_encode_fault<F>,
+                  "webcpp::codecs: a codec's encode_fault is a static member function, called as "
+                  "codec<Format>::encode_fault(format_value, input_bytes)");
+    static_assert(!webcpp::codecs::detail::takes_encode_fault<F> ||
+                      webcpp::codecs::detail::has_encode_fault<F>,
+                  "webcpp::codecs: a codec's encode_fault takes the format by reference to const "
+                  "and the bytes as std::span<const std::uint8_t>, is noexcept and returns "
+                  "std::optional<webcpp::codecs::error>");
+}
+
+/**
+ How the core asks a format whether it refuses to encode an input: `codec<F>::encode_fault` where
+ the codec has it, else none. `over` specializes it for every chain, as its links' faults
+ (over.hpp).
+
+ @tparam F The format's type.
+*/
+template <class F>
+struct encode_probe {
+    /**
+     The fault an encode of the bytes `input_view` in `format_value` has.
+
+     @tparam Secret Whether the operation is secret.
+     @tparam View The view of the bytes the core gives a codec.
+     @param format_value The format, whose configuration has no fault.
+     @param input_view The bytes.
+     @return The fault, or `std::nullopt`.
+    */
+    template <bool Secret, class View>
+    [[nodiscard]] static constexpr std::optional<error> fault(
+        [[maybe_unused]] F const& format_value, [[maybe_unused]] View input_view) noexcept {
+        // One return a branch, so that no return is unreachable (MSVC's C4702 at /W4).
+        if constexpr (has_codec<F>) {
+            check_encode_fault<F>();
+            if constexpr (has_encode_fault<F>) {
+                return codec<F>::encode_fault(
+                    format_value, static_cast<std::span<std::uint8_t const>>(input_view));
+            } else {
+                return std::nullopt;
+            }
+        } else {
+            return std::nullopt;
+        }
+    }
+
+    /**
+     The fault an encode of the value `held_value` in `format_value` has, which a value codec
+     reports from its own `encode`: none, but for a chain (over.hpp).
+
+     @tparam Secret Whether the operation is secret.
+     @return `std::nullopt`.
+    */
+    template <bool Secret, class Value>
+    [[nodiscard]] static constexpr std::optional<error> value_fault(
+        F const& /*format_value*/, Value const& /*held_value*/) noexcept {
+        return std::nullopt;
+    }
+};
 
 /** Whether `T` is a byte result the core builds: a string, a vector or an array of bytes. */
 template <class T>
@@ -721,6 +839,42 @@ template <byte_input Input>
 template <text_input Text>
 [[nodiscard]] constexpr text_view_t<Text> bounded_text_view(Text const& text_value) noexcept {
     return text_view_t<Text>{text_view(text_value)};
+}
+
+/**
+ The fault an encode of `input_value` in `format_value` has, which every encode form checks after
+ the configuration's and before the size check, so that a fault of the format that its encode
+ alone has (bech32's missing human-readable part, the armor's missing label) wins over the size
+ fault whatever the input's size, and before any token is prepared or any result made (D3).
+
+ @tparam Secret Whether the operation is secret.
+ @param format_value The format, whose configuration has no fault.
+ @param input_value The bytes, or the value, to encode.
+ @return The fault, or `std::nullopt`.
+*/
+template <bool Secret, class F, class Input>
+[[nodiscard]] constexpr std::optional<error> encode_fault_of(
+    [[maybe_unused]] F const& format_value, [[maybe_unused]] Input const& input_value) noexcept {
+    if constexpr (value_encodable<Input, F>) {
+        return encode_probe<F>::template value_fault<Secret>(format_value, input_value);
+    } else if constexpr (byte_input<Input> && has_codec<F>) {
+        return encode_probe<F>::template fault<Secret>(format_value,
+                                                       bounded_input_bytes(input_value));
+    } else {
+        return std::nullopt;
+    }
+}
+
+/**
+ The size a function without an error channel gives for an input whose encode is refused, the one
+ rule of every size: `SIZE_MAX` for a refusal for its size (@ref error::input_too_long), 0 for any
+ other refusal, a fault of the configuration or of the encode.
+
+ @param refusal The error the encode would return.
+ @return `SIZE_MAX`, or 0.
+*/
+[[nodiscard]] constexpr std::size_t refused_size(error refusal) noexcept {
+    return refusal == error::input_too_long ? std::numeric_limits<std::size_t>::max() : 0;
 }
 
 }  // namespace detail

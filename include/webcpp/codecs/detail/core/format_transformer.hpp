@@ -260,12 +260,14 @@ constexpr void refuse_hold() noexcept {
 
  It is made by `codecs::encoder(format)`.
 
- `transform(input, output)` is the buffer form of `codecs::encode`: an input whose encoding does
- not fit in `std::size_t` is @ref error::input_too_long and an output shorter than the exact size
- @ref error::output_too_small, both with nothing written, and then `codec<Format>::encode` writes
+ `transform(input, output)` is the buffer form of `codecs::encode`: a fault of the encode (its
+ codec's `encode_fault`), an input whose encoding does not fit in `std::size_t`
+ (@ref error::input_too_long) and an output shorter than the exact size
+ (@ref error::output_too_small), all with nothing written, and then `codec<Format>::encode` writes
  the text at the start of `output`. `max_output_size` is `codec<Format>::max_encoded_size` and
- `output_size(input)` its `encoded_size`, which `buffered` and `each` read. With `Options.secret`
- the format's secret arithmetic runs where it has one (ruling R7), so that
+ `output_size(input)` its `encoded_size`, which `buffered` and `each` read: `SIZE_MAX` for an
+ input refused for its size, 0 for one refused for a fault of the configuration or of the encode.
+ With `Options.secret` the format's secret arithmetic runs where it has one (ruling R7), so that
  `codecs::buffered(codecs::encoder(format, codecs::secret_operation))` runs it at `flush`.
 
  The stream members, `send`, `receive`, `flush` and `reset`, exist when `stream_codec<Format>` is
@@ -405,21 +407,23 @@ public:
     }
 
     /**
-     The exact size of the text `transform` writes for `input`: `codec<Format>::encoded_size`, or 0
-     for an input `transform` refuses before it reads it: a fault of the format's configuration,
-     or an input whose encoding does not fit.
+     The exact size of the text `transform` writes for `input`: `codec<Format>::encoded_size`, with
+     the one rule of every size for an input `transform` refuses before it writes: `SIZE_MAX` for
+     an input refused for its size (its encoding does not fit, bech32's text past its longest), 0
+     for one refused for a fault of the format's configuration or of the encode (its codec's
+     `encode_fault`).
 
      @param input The bytes.
-     @return The characters.
+     @return The characters, `SIZE_MAX` or 0 for a refused input.
     */
     [[nodiscard]] std::size_t output_size(std::span<std::uint8_t const> input) const
         noexcept(detail::codec_encoded_size_is_noexcept<Options.secret, Format,
                                                         std::span<std::uint8_t const>>()) {
         secure::timing_guard const timing_scope{secret};
-        if (configuration_fault_ || detail::input_size_fault(format_, input.size())) {
+        if (configuration_fault_) {
             return 0;
         }
-        return detail::codec_encoded_size<Options.secret>(format_, input);
+        return detail::checked_encoded_size<Options.secret>(format_, input);
     }
 
     /**

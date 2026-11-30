@@ -25,6 +25,8 @@ build-project refused_secret_parameters ;
 build-project refused_secret_value_overload ;
 build-project refused_configuration_fault ;
 build-project refused_member_configuration_fault ;
+build-project refused_encode_fault ;
+build-project refused_member_encode_fault ;
 build-project secret_each_not_wipeable ;
 build-project secret_buffered_not_wipeable ;
 build-project secret_pipe_not_wipeable ;
