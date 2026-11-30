@@ -362,15 +362,16 @@ struct bech32_expectation {
  @return All ones when it mixes case, else zero.
 */
 [[nodiscard]] constexpr bech32_word bech32_mixed_case_mask(std::string_view text) noexcept {
+    // Not named small: <windows.h> (rpcndr.h) defines it as a macro.
     bech32_word capital = 0;
-    bech32_word small = 0;
+    bech32_word lower = 0;
     for (char const character : text) {
         bech32_word const code = bech32_code(character);
         capital |=
             secure::constant_time::is_in_range_mask(code, bech32_word{'A'}, bech32_word{'Z'});
-        small |= secure::constant_time::is_in_range_mask(code, bech32_word{'a'}, bech32_word{'z'});
+        lower |= secure::constant_time::is_in_range_mask(code, bech32_word{'a'}, bech32_word{'z'});
     }
-    return capital & small;
+    return capital & lower;
 }
 
 /**
