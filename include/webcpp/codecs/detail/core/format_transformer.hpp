@@ -237,8 +237,9 @@ template <class F, std::size_t N, class... Tags>
 constexpr void refuse_hold_above_maximum() noexcept {
     // Qualified, so that the compiler's message names the requirement as the core's.
     static_assert(webcpp::codecs::detail::hold_within_maximum<F, N>,
-                  "webcpp::codecs: a bech32 decoder holds at most its format's maximum "
-                  "length; name a larger instance of basic_bech32 for a longer text");
+                  "webcpp::codecs: codecs::capacity<N> asks a hold above the format's "
+                  "maximum_hold, the longest its stream decoder holds; give a capacity of at "
+                  "most maximum_hold, or a format whose maximum_hold is larger");
 }
 
 /**
