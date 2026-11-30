@@ -135,8 +135,10 @@ struct base64_codec {
         }
         // The count of `=` is public with the verdict alone, for a valid text: the result's length.
         result<std::size_t> const padding_count = reader.verdict();
-        // The reader's bits and masks may be secret, and a one-shot form is not told whether its
-        // operation is: it wipes them always, six bytes.
+        // The reader's bits and masks may be secret. The arithmetic is the same in a secret
+        // operation, so that the codec has no overloads that take secret_tag (R7): wiping these
+        // few bytes always, six bytes, is cheaper than such an overload; a codec with a large scratch,
+        // base58's, wipes it through its secret overloads alone.
         reader.wipe();
         if (!padding_count) {
             return padding_count.error();
