@@ -559,9 +559,7 @@ void every_byte_value_as_a_character() {
 void random_armors() {
     // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): a fixed seed
     std::mt19937_64 generator{20261129};
-    constexpr std::array<std::string_view, 5> labels{
-        "PUBLIC KEY", "X509 CRL", "A", "a-b c-d", "!~",
-    };
+    constexpr std::array<std::string_view, 5> labels{"PUBLIC KEY", "X509 CRL", "A", "a-b c", "!~"};
     constexpr std::string_view pool = "\n\r -=A/+aZ9:*";
     for (int iteration = 0; iteration < 600; ++iteration) {
         std::vector<std::uint8_t> bytes(generator() % 301);
@@ -605,11 +603,11 @@ void random_armors() {
 void empty_input_in_every_form() {
     std::string_view const empty_armor = "-----BEGIN A B-----\n-----END A B-----\n";
     expect_encodes("A B", {}, empty_armor);
-    auto const fixed = codecs::encode(formats::armor("A B"), std::array<std::uint8_t, 0>{});
+    std::array<std::uint8_t, 0> const nothing{};
+    auto const fixed = codecs::encode(formats::armor("A B"), nothing);
     static_assert(std::is_same_v<decltype(fixed), codecs::result<codecs::text<160>> const>);
     BOOST_TEST(fixed.has_value() && fixed->view() == empty_armor);
-    auto const secret =
-        codecs::encode(formats::armor("A B"), std::array<std::uint8_t, 0>{}, tokens::secret);
+    auto const secret = codecs::encode(formats::armor("A B"), nothing, tokens::secret);
     BOOST_TEST(secret.has_value() && secret->view() == empty_armor);
     expect_decodes(formats::armor("A B"), empty_armor, {}, "A B");
     expect_decodes(formats::armor, empty_armor, {}, "A B");
