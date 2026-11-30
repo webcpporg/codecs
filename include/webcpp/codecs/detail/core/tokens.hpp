@@ -320,9 +320,9 @@ public:
     /** Cuts the scratch to the `written` elements, the others wiped when `Wiped`. */
     void shrink_to(std::size_t written) {
         if constexpr (Wiped) {
-            secure::erase_secret(std::span{*scratch_}.subspan(written));
+            secure::erase_secret(std::span{scratch()}.subspan(written));
         }
-        scratch_->resize(written);
+        scratch().resize(written);
     }
 
     /** Gives the scratch back, wiped when `Wiped`: the target keeps its content. */
@@ -333,7 +333,7 @@ public:
      allocation throws, the target is as it was.
     */
     [[nodiscard]] result_type result() {
-        assign(std::span<element_type const>{*scratch_});
+        assign(std::span<element_type const>{scratch()});
         release_scratch();
         return *target_;
     }
@@ -363,6 +363,12 @@ public:
     }
 
 private:
+    /** The scratch, which `prepare` made: the core calls `prepare` before every other member. */
+    [[nodiscard]] Container& scratch() noexcept {
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): prepare ran first, by the contract
+        return *scratch_;
+    }
+
     /** Wipes the scratch's whole buffer when `Wiped` and gives it back, if there is one. */
     // NOLINTNEXTLINE(bugprone-exception-escape): a resize within the capacity cannot throw
     void release_scratch() noexcept {

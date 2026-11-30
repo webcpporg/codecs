@@ -11,4 +11,21 @@ import webcpp ;
 webcpp.targets native wasip2 wasip3 emscripten ;
 
 # The guide's programs: each section's example, built and run on every target,
-# its output compared with the .expected beside it. None yet.
+# its output compared with the .expected beside it.
+webcpp.example digest_hex.cpp ;
+webcpp.example key_base64.cpp ;
+webcpp.example nostr_bech32.cpp ;
+webcpp.example pem.cpp ;
+webcpp.example stream_file.cpp ;
+webcpp.example toy_frames.cpp ;
+# percent adapts Boost.URL, whose compiled code its target links.
+webcpp.example percent_segment.cpp : <library>/webcpp/codecs//percent ;
+webcpp.example base58_address.cpp ;
+webcpp.example own_format.cpp ;
+webcpp.example rfc4648.cpp ;
+webcpp.example tokens.cpp ;
+webcpp.example results.cpp ;
+webcpp.example over_chain.cpp ;
+webcpp.example stream_flow.cpp ;
+# The allocator that cannot give the memory throws std::bad_alloc, which the program catches.
+webcpp.example pmr_arena.cpp : <exception-handling>on ;

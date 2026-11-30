@@ -1,0 +1,10 @@
+address: 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2
+decoded: 25 bytes, version byte 0
+101 bytes with formats::base58: the input is longer than the format or the buffer allows
+101 bytes with basic_base58<1024>: 137 characters
+alphabet of the program's own: zyLEnZqkQbpxSKsq8i8mmWc5zSZat
+with a checksum: 1BvBMSEYstWetqTFn5Au4m4GFg7xCo4TdZ
+checksum round trip: yes, payload of 21 bytes
+a changed character: the checksum does not match
+a secret key: secret text of 42 characters
+buffered: 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2

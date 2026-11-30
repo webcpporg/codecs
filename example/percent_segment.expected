@@ -1,0 +1,7 @@
+url: https://example.com/files/tea%20&%20coffee%2F%20caf%C3%A9
+unreserved only: tea%20%26%20coffee%2F%20caf%C3%A9
+query: q=a+b%2Bc
+decoded: tea & coffee/ café
+a plus is a space: a b+c
+%4: the length is one no encoding of the format has
+%zz: a character is outside the format's alphabet

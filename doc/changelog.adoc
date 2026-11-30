@@ -16,5 +16,14 @@ of every version are on webcpp's index page.
 === Unreleased
 
 // tag::unreleased[]
-* Added webcpp::codecs' skeleton, its configuration and its errors.
+* Added codecs.hpp and config.hpp: encode, decode, tokens, results, secrecy and over, errors as values.
+* Added the stream contract: one-shot and stream transformers, pipe, drain, each, buffered, encoder and decoder.
+* Added hex.hpp: the format hex, constant time, decoding in place, and streaming natively.
+* Added base32.hpp: base32 and base32hex of RFC 4648, with padding as an option.
+* Added base64.hpp: base64 and base64url of RFC 4648, canonical on decode, and streaming natively.
+* Added base58.hpp: basic_base58, with a bound, an alphabet and a checksum as parameters.
+* Added bech32.hpp: bech32 and bech32m, with a maximum length, words and bytes data.
+* Added percent.hpp: percent-encoding over Boost.URL, with any CharSet, and the target percent.
+* Added armor.hpp: RFC 7468's strict armor, composing over any bytes format.
+* Added the guide, with its examples built and run on every target.
 // end::unreleased[]

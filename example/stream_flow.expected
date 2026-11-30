@@ -1,0 +1,13 @@
+send 64: accepted 64, output_pending
+send 4 more: accepted 0, output_pending
+receives of 50 characters until needs_input: 3
+send 4 again: accepted 4, output_pending
+flush: output_pending
+receive: wrote 8, finished
+send after flush: accepted 0, finished
+send after reset: accepted 4, output_pending
+decoder send: output_pending
+receive before flush: wrote 1 byte, output_pending
+flush: output_pending
+receive after flush: a character is outside the format's alphabet
+receive again: a character is outside the format's alphabet

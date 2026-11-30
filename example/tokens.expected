@@ -1,0 +1,9 @@
+automatic: 000102030405060708090a0b0c0d0e0f
+return_string: 32 characters
+append_to: id=000102030405060708090a0b0c0d0e0f (the same string)
+assign_to: 000102030405060708090a0b0c0d0e0f
+fixed<40>: 32 of 40 characters
+fixed<16>: the output is shorter than the result
+decode append_to: 3 bytes
+a bad text: a character is outside the format's alphabet, still 3 bytes
+own token: 000102030405060708090a0b0c0d0e0f

@@ -26,3 +26,17 @@ specific to codecs.
 - Constant-time code uses secure's building blocks alone: codecs keeps no guard, wipe, secret
   type or constant-time primitive of its own.
 - `detail` is not API: another library's header never includes it.
+
+## The page and the examples
+
+- The page is `doc/codecs.adoc`, which includes one file for each chapter (`overview`, `formats`,
+  `tokens`, `results`, `secrecy`, `composition`, `streams`, `allocators`, `writing_a_format`,
+  `writing_a_transformer`) and the changelog. A chapter that states a behaviour states what the
+  headers' Doc Comments state: read them when a header changes, and change the chapter with it.
+- Every C++ listing of the page is a tagged region of a program of `example/`, which
+  `example/Jamfile` builds and runs on every target, its output compared with the `.expected`
+  beside it. A new example is declared there and shown in a chapter (the doc build fails on one
+  that is not); the percent example links `/webcpp/codecs//percent`, and the allocator example
+  catches `std::bad_alloc`, so it is built with exceptions on.
+- A change a user sees adds its line to `doc/changelog.adoc` under "Unreleased", at most ten lines
+  for the library.

@@ -1,0 +1,115 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#codecs-results]
+== Results: the default and the fixed ones, and the typed decode
+
+With no token, `encode` returns a text and `decode` returns bytes, and the type
+follows what the program has told the compiler about the size.
+
+[cols="3,3,3",options="header"]
+|===
+| Call | When the size is known at compile time | Otherwise
+
+| `encode(format, input)`
+| `text<M>`, `M` the format's bound for the input's size (`bytes<M>` for a value codec of bytes that states `max_encoded_size`)
+| `std::string` (`std::vector<std::uint8_t>` for a value codec of bytes)
+
+| `decode(format, text)`
+| `bytes<M>`, for a text of a static size (`text<N>`, a `std::array<char, N>`)
+| `std::vector<std::uint8_t>`
+|===
+
+An input's size is known when its type states it: a `std::array` of bytes, a
+byte array, a `std::span<T, N>` of a static extent, `text<N>` and `bytes<N>`,
+and a type with a static `size()` that converts to a fixed-extent span, as
+`secure::secret<N>` does. A string literal is a text, not an array of bytes.
+
+`text<N>` and `bytes<N>` hold their elements in place with an actual size,
+`size()`, at most `N`, the capacity. They compare by content, and convert on an
+lvalue to a `std::string_view` and a `std::span<std::uint8_t const>`; the
+conversion of an rvalue is a compile-time error, so that no view outlives the
+text it looks at. They are inputs too: a `text<64>` is a text to decode, and a
+`bytes<32>` the bytes to encode.
+
+[source,cpp]
+----
+include::{examples}/results.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/results.expected[]
+----
+
+=== The typed decode
+
+`codecs::decode<Value>(format, input)` returns `result<Value>` for every
+`Value` the format and the core can build. The untyped overloads are never
+chosen when a type argument is given.
+
+[cols="3,5",options="header"]
+|===
+| `Value` | What it gives
+
+| `std::array<std::uint8_t, N>`
+| exactly `N` bytes, else `invalid_length`
+
+| `bytes<N>`
+| up to `N` bytes, else `output_too_small`
+
+| `std::vector<std::uint8_t>`, `std::string`
+| any number of bytes, as bytes or as characters
+
+| `secure::secret<N>`
+| exactly `N` bytes, a secret operation (<<codecs-secrecy>>)
+
+| `secret_bytes<N>`, `secret_byte_vector`
+| up to `N` bytes in place, or any number on the heap, secret
+
+| the type of a value codec
+| the library's own conversion, with its own errors (<<codecs-writing-a-format>>)
+
+| a type with `fixed_byte_storage<T>`
+| exactly `fixed_byte_storage<T>::size` bytes into the storage the library gives (<<codecs-writing-a-format>>)
+|===
+
+Decoding a pair that does not exist, `decode<std::chrono::seconds>(formats::hex, text)`,
+stops the build in a `static_assert` whose message names the format's `name`,
+says that the format does not convert this type and says to include the format's
+header or to specialize `value_codec`. The same refusal is given for a format
+named without its header: the name is undeclared.
+
+=== The sizes, and the buffer forms
+
+`codecs::encoded_size(format, input)` is the exact size of what `encode` writes,
+and `codecs::max_decoded_size(format, text)` a bound on what `decode` writes,
+from the text's size alone; both are constant expressions where the format and the
+input are. A bound that does not fit in `std::size_t` saturates at its maximum,
+and every form refuses an input whose bound saturates with `input_too_long`
+before it reads it: on a 32-bit target, where `std::size_t` is 32 bits, an
+input of 3.3 GB never wraps into a small bound.
+
+`codecs::encode(format, input, std::span<char> output)` and
+`codecs::decode(format, text, std::span<std::uint8_t> output)` write into the
+caller's buffer and return the number of elements written; an output shorter
+than the exact size is `output_too_small`, nothing is written on any error, and
+they allocate nothing and are `noexcept`.
+
+=== Pitfalls
+
+* Every function that returns a `result<T>` is `+[[nodiscard]]+`; an error is a
+  value, and `result::value()` throws when it is read on an error, as it does in
+  Boost.System. Check it, or take the error from `error()`.
+* A `text<N>` is as large as the format's bound for the input, not as the text:
+  the `base64` of four bytes is a `text<8>`, and a `bytes<8>` decoded from
+  four bytes' hex has the size 4 and the capacity 8. Use `size()`.
+* A view of a result is valid as long as the result is: take it from a named
+  `text` and not from the call's temporary, which the compiler refuses.
+* The default result of a text that is a `std::string_view` is a
+  `std::vector<std::uint8_t>`, which allocates; a program that wants no heap
+  names a static size, `std::span<char const, N>` or `text<N>`, or a token
+  (<<codecs-tokens>>).

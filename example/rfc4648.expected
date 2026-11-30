@@ -1,0 +1,14 @@
+base64 foobar: Zm9vYmFy
+base64 fooba: Zm9vYmE=
+base32 fooba: MZXW6YTB
+base32 foob: MZXW6YQ=
+base32hex foob: CPNMUOG=
+base32 foob, no padding: MZXW6YQ
+base64 of fb ff: +/8=
+base64url of fb ff: -_8
+base64url of fb ff, padded: -_8=
+base32 lower case decodes: foob
+MZ======: the padding is missing, misplaced or not zero
+Zm9v with padding omitted: 1
+Zm9vYg with padding written: the length is one no encoding of the format has
+a line break: a character is outside the format's alphabet

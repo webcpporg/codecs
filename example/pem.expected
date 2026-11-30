@@ -1,0 +1,14 @@
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAQIDBAUGBwgJCgsMDQ4PEBESExQV
+FhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QA==
+-----END PUBLIC KEY-----
+decoded: 91 DER bytes, equal: yes
+CERTIFICATE: the prefix or label is not the format's
+any label: PUBLIC KEY, 91 bytes
+CRLF line ends: 91 bytes
+text before BEGIN: the prefix or label is not the format's
+two armors in a row: the length is one no encoding of the format has
+a space in a line: the length is one no encoding of the format has
+armor over hex: -----BEGIN BLOB-----
+MDEwMjAzMDQwNQ==
+-----END BLOB-----

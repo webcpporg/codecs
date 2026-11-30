@@ -1,0 +1,110 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#codecs-allocators]
+== Allocators
+
+A program that cannot call the global `operator new`, a WASI component with an
+arena, a server with a request pool, tells codecs which allocator to use, and
+codecs allocates through it and through nothing else.
+
+=== What allocates
+
+[cols="3,2",options="header"]
+|===
+| Form | Allocates
+
+| the buffer forms of `encode` and `decode`, the sizes
+| nothing (and `noexcept`)
+
+| `text<N>`, `bytes<N>`, `tokens::fixed<N>`, and the secret results in place
+| nothing
+
+| the conversion of every format, in every form: hex, base32, base58, base64, bech32, percent and the armor
+| nothing: the scratch of each is in place; a result on the heap, as the default result of a run-time size or `armor_parts`, allocates through its own allocator
+
+| `over` with a static bound
+| nothing
+
+| `over` with a bound that is not static
+| its allocator, for the intermediate
+
+| the stream transformers of the native formats, `pipe`, `drain`, and `each` and `buffered` with `codecs::capacity<N>`
+| nothing, once constructed
+
+| the default result of a run-time size, `return_string`, `append_to`, `assign_to`, `tokens::secret` with a heap result
+| the allocator of the result or the container
+
+| `each` and `buffered` with an allocator
+| the allocator, for their storage
+|===
+
+base58 takes no allocator: its scratch is in place, sized by its template, so
+that `buffered` over its encoder takes its storage from the allocator it is given and the
+conversion itself allocates nothing. bech32's results, scratch and stream hold
+are in place too, sized from `MaximumLength`.
+
+=== The tokens with an allocator
+
+`tokens::return_string(allocator)` gives a `std::basic_string` over the
+allocator, which is used through `std::allocator_traits` and rebound to `char`;
+`tokens::secret(allocator)` gives `basic_secret_string<A>` or
+`basic_secret_byte_vector<A>` when the size is not known at compile time, and
+the in-place result, ignoring the allocator, when it is; and `append_to` and
+`assign_to` use the allocator of the container they are given, a
+`std::pmr::string` among them. The decode's bytes go to a `std::vector<std::uint8_t, A>`
+the same way.
+
+The `std::pmr` aliases, in `codecs::pmr`, are `codecs::pmr::secret_string` and
+`codecs::pmr::secret_byte_vector`, the secret heap types over
+`std::pmr::polymorphic_allocator`, as the containers of `std::pmr` are over the
+standard's allocators. Their `std::allocator` aliases are `codecs::secret_string` and
+`codecs::secret_byte_vector`.
+
+[source,cpp]
+----
+include::{examples}/pmr_arena.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/pmr_arena.expected[]
+----
+
+The arena in the program records every allocation, and the global `operator new`
+sees none: codecs' tests check that for every form that takes an allocator, with
+a recording memory resource and with allocators of their own that the
+standard's rules are checked against.
+
+=== An allocator that throws
+
+An allocator that cannot give the memory throws, as `std::pmr::null_memory_resource`
+does once the arena is full. That exception propagates unchanged out of the
+allocating function, which is not `noexcept`, and codecs throws nothing of its
+own (<<codecs-exceptions>>). What the program finds after it:
+
+* a token's container still holds what it held: `append_to` is put back as it
+  was, `assign_to` gives the container nothing before the conversion succeeds,
+  and in the example the string still holds `kept`;
+* every buffer of a secret operation that was allocated is wiped before it is
+  given back, and a secret heap type whose allocation throws keeps its value;
+* `each` and `buffered` with an allocator: a `send` that throws accepts nothing,
+  and the stream converts the same input after the exception; a `receive`
+  that throws leaves its item pending; a `flush` that throws leaves the stream
+  as it was before the flush, valid and resettable.
+
+Without exceptions the allocator's failure follows the build's handler: codecs
+adds no handling.
+
+=== Pitfalls
+
+* The allocator of `over` is for its intermediate alone. The allocator of a
+  token is for its result alone. Neither is the other's.
+* A `std::pmr::monotonic_buffer_resource` never gives memory back: an encode of a
+  megabyte through an arena of a kilobyte throws once, and a loop that reuses the
+  arena must release it.
+* A secret result over a pmr allocator is wiped before its memory goes back to
+  the resource, but the resource may keep the pages: that is the resource's.

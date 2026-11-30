@@ -1,0 +1,9 @@
+npub: npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6 (63 characters)
+decoded: 32 bytes, the first is 0x3b
+nsec: the prefix or label is not the format's
+any part: npub, 32 bytes
+taproot in words: bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0
+its version word is 1 and its program is 32 bytes
+the version as a byte: bc1q9umuen7l8wthtz45p3ftn58pvrs9xlumvkuu2xet8egzkcklqtesq0reqa
+a Lightning invoice: 293 words, the timestamp is 1496314658
+the default instance: the input is longer than the format or the buffer allows

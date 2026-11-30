@@ -1,0 +1,7 @@
+base64 of a std::array<4>: 3q2+7w==, capacity 8, size 8
+bytes<4>: size 4
+the view has 4 bytes; equal to the vector: yes
+decode<std::array<std::uint8_t, 4>>: ok
+five bytes into four: the length is one no encoding of the format has
+decode<bytes<8>>: 4 of 8 bytes
+decode<std::string>: hi

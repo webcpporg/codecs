@@ -20,6 +20,41 @@ base32, base58, base64, bech32, percent-encoding and RFC 7468's armor. It is
 built on webcpp::secure, so that the conversions of secrets keep their timing
 and their memory clean.
 
+The page teaches the library in the order a program meets it. <<codecs-overview>>
+says what codecs is and what it is not, <<codecs-formats>> has one section for
+each format, with its example and its pitfalls, and the chapters after it teach
+what every format shares: <<codecs-tokens>> (where a result goes),
+<<codecs-results>> (the default and fixed results and the typed decode),
+<<codecs-secrecy>> (what a secret operation is), <<codecs-composition>>
+(`over`), <<codecs-streams>> (the two transformer concepts, `pipe`, `drain`,
+`each` and `buffered`) and <<codecs-allocators>> (what allocates, and the
+`codecs::pmr` aliases). <<codecs-writing-a-format>> and
+<<codecs-writing-a-transformer>> are for the library that adds a format of its
+own, and a transformer of data that is no text. Every program shown is in
+`example/`, built and run on every target with the output it prints. The
+<<reference,reference>> that closes the page lists every name the headers
+declare.
+
+include::overview.adoc[]
+
+include::formats.adoc[]
+
+include::tokens.adoc[]
+
+include::results.adoc[]
+
+include::secrecy.adoc[]
+
+include::composition.adoc[]
+
+include::streams.adoc[]
+
+include::allocators.adoc[]
+
+include::writing_a_format.adoc[]
+
+include::writing_a_transformer.adoc[]
+
 [#reference]
 == Reference
 

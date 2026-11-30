@@ -1,0 +1,8 @@
+encode: abacpp
+decode: 3 bytes, the last is 255
+a temperature: 2 bytes -> 215 tenths
+over: aanh
+session key: abacadaeafagahaiajakalamanaoapba
+typed decode of a secret type: ok
+stream, one character a receive: abacpp
+flush: no error yet, receive: a character is outside the format's alphabet
