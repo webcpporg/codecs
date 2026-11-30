@@ -524,9 +524,11 @@ void expect_the_reference_reading(formats::armor_t const& format, std::string_vi
 */
 void every_byte_value_as_a_character() {
     std::vector<std::uint8_t> const bytes = test::random_bytes(52);
-    for (std::string const& base : {test::reference_armor_encode("A B", bytes),
-                                    test::reference_armor_encode("A B", std::span{bytes}.first(49)),
-                                    test::reference_armor_encode("A B", {})}) {
+    for (std::string const& base : {
+             test::reference_armor_encode("A B", bytes),
+             test::reference_armor_encode("A B", std::span{bytes}.first(49)),
+             test::reference_armor_encode("A B", {}),
+         }) {
         for (std::size_t place = 0; place <= base.size(); ++place) {
             for (unsigned value = 0; value < 256; ++value) {
                 auto const character = static_cast<char>(static_cast<unsigned char>(value));
@@ -557,8 +559,9 @@ void every_byte_value_as_a_character() {
 void random_armors() {
     // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): a fixed seed
     std::mt19937_64 generator{20261129};
-    constexpr std::array<std::string_view, 5> labels{"PUBLIC KEY", "X509 CRL", "A", "a-b c-d",
-                                                     "!~"};
+    constexpr std::array<std::string_view, 5> labels{
+        "PUBLIC KEY", "X509 CRL", "A", "a-b c-d", "!~",
+    };
     constexpr std::string_view pool = "\n\r -=A/+aZ9:*";
     for (int iteration = 0; iteration < 600; ++iteration) {
         std::vector<std::uint8_t> bytes(generator() % 301);
@@ -635,8 +638,8 @@ void the_fixed_forms_allocate_nothing() {
         auto const back = codecs::decode(formats::armor, text.value());
         auto const into_array =
             codecs::decode<std::array<std::uint8_t, 32>>(formats::armor, encoded.value().view());
-        verdict = back.has_value() && back.value().view().size() == 32 && into_array.has_value() &&
-                  into_array.value() == digest;
+        std::size_t const back_size = back.has_value() ? back->size() : 0;
+        verdict = back_size == 32 && into_array.has_value() && into_array.value() == digest;
     });
     BOOST_TEST(verdict);
 }

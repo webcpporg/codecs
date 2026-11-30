@@ -870,11 +870,11 @@ struct stream_codec<formats::armor_t> {
         /** Where the bytes a character gives go: the caller's span, else the waiting bytes. */
         struct delivery {
             /** The decoder. */
-            decoder* owner;
+            decoder* owner = nullptr;
             /** The caller's span. */
             std::span<std::uint8_t> output;
             /** The bytes written into it so far. */
-            std::size_t* written;
+            std::size_t* written = nullptr;
 
             /**
              Takes the byte a symbol gives at its group's column, as base64's padded decoder does:
@@ -945,9 +945,8 @@ struct stream_codec<formats::armor_t> {
         [[nodiscard]] bool pass_verdict() noexcept {
             auto scan = reader_;
             auto ignore = [](std::uint8_t /*byte*/, unsigned /*group_column*/) noexcept {};
-            detail::armor_read_text(
-                scan, std::string_view{borrowed_.data(), borrowed_.size()}.substr(position_),
-                ignore);
+            std::span<char const> const unread = borrowed_.subspan(position_);
+            detail::armor_read_text(scan, std::string_view{unread.data(), unread.size()}, ignore);
             result<std::size_t> const byte_count = scan.verdict();
             std::size_t const symbols = scan.symbols();
             if constexpr (Options.secret) {

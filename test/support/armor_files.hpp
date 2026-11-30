@@ -37,19 +37,19 @@ struct armor_file {
 };
 
 /** RFC 7468's examples in the strict form, Figures 6 and 8 to 15, and OpenSSL's PEM files. */
-inline constexpr std::array<armor_file, 11> armor_files{{
-    {.name = "rfc7468-figure-06-certificate", .label = "CERTIFICATE"},
-    {.name = "rfc7468-figure-08-crl", .label = "X509 CRL"},
-    {.name = "rfc7468-figure-09-pkcs10", .label = "CERTIFICATE REQUEST"},
-    {.name = "rfc7468-figure-10-pkcs7", .label = "PKCS7"},
-    {.name = "rfc7468-figure-11-cms", .label = "CMS"},
-    {.name = "rfc7468-figure-12-pkcs8", .label = "PRIVATE KEY"},
-    {.name = "rfc7468-figure-13-pkcs8-encrypted", .label = "ENCRYPTED PRIVATE KEY"},
-    {.name = "rfc7468-figure-14-attribute-certificate", .label = "ATTRIBUTE CERTIFICATE"},
-    {.name = "rfc7468-figure-15-spki", .label = "PUBLIC KEY"},
-    {.name = "openssl-p256-spki", .label = "PUBLIC KEY"},
-    {.name = "openssl-x509-certificate", .label = "CERTIFICATE"},
-}};
+inline constexpr std::array<armor_file, 11> armor_files{
+    armor_file{.name = "rfc7468-figure-06-certificate", .label = "CERTIFICATE"},
+    armor_file{.name = "rfc7468-figure-08-crl", .label = "X509 CRL"},
+    armor_file{.name = "rfc7468-figure-09-pkcs10", .label = "CERTIFICATE REQUEST"},
+    armor_file{.name = "rfc7468-figure-10-pkcs7", .label = "PKCS7"},
+    armor_file{.name = "rfc7468-figure-11-cms", .label = "CMS"},
+    armor_file{.name = "rfc7468-figure-12-pkcs8", .label = "PRIVATE KEY"},
+    armor_file{.name = "rfc7468-figure-13-pkcs8-encrypted", .label = "ENCRYPTED PRIVATE KEY"},
+    armor_file{.name = "rfc7468-figure-14-attribute-certificate", .label = "ATTRIBUTE CERTIFICATE"},
+    armor_file{.name = "rfc7468-figure-15-spki", .label = "PUBLIC KEY"},
+    armor_file{.name = "openssl-p256-spki", .label = "PUBLIC KEY"},
+    armor_file{.name = "openssl-x509-certificate", .label = "CERTIFICATE"},
+};
 
 /** RFC 7468's Figure 7: a certificate with explanatory text before its BEGIN line. */
 inline constexpr std::string_view armor_explanatory_file =

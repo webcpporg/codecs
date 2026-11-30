@@ -68,8 +68,8 @@ inline bool reference_armor_label(std::string_view label) {
     for (std::size_t index = 0; index < label.size(); ++index) {
         char const character = label[index];
         bool const separator = character == '-' || character == ' ';
-        if (!label_character(character) &&
-            !(separator && index > 0 && label_character(label[index - 1]))) {
+        bool const after_label_character = index > 0 && label_character(label[index - 1]);
+        if (!label_character(character) && (!separator || !after_label_character)) {
             return false;
         }
     }
@@ -79,8 +79,13 @@ inline bool reference_armor_label(std::string_view label) {
 /** The plain reading of `text`, with the format's label `expected_label` (none when empty). */
 inline armor_reference_reading reference_armor_decode(std::string_view text,
                                                       std::string_view expected_label) {
-    armor_reference_reading const prefix_fault{
-        .fault = error::invalid_prefix, .label = {}, .bytes = {}};
+    auto const prefix_fault = [] {
+        return armor_reference_reading{
+            .fault = error::invalid_prefix,
+            .label = {},
+            .bytes = {},
+        };
+    };
     std::vector<std::string> lines;
     std::string_view rest = text;
     if (rest.ends_with('\n')) {
@@ -104,18 +109,18 @@ inline armor_reference_reading reference_armor_decode(std::string_view text,
     // A text with no line feed after its first line has no END line: its one line is the BEGIN
     // line, whose line feed is missing.
     if (lines.size() < 2 || text.find('\n') == std::string_view::npos) {
-        return prefix_fault;
+        return prefix_fault();
     }
     std::string const& begin = lines.front();
     if (!begin.starts_with("-----BEGIN ") || !begin.ends_with("-----") || begin.size() < 16) {
-        return prefix_fault;
+        return prefix_fault();
     }
     std::string const label = begin.substr(11, begin.size() - 16);
     if (!reference_armor_label(label) || (!expected_label.empty() && label != expected_label)) {
-        return prefix_fault;
+        return prefix_fault();
     }
     if (lines.back() != "-----END " + label + "-----") {
-        return prefix_fault;
+        return prefix_fault();
     }
     std::string symbols;
     for (std::size_t index = 1; index + 1 < lines.size(); ++index) {

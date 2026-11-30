@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -63,7 +64,8 @@ std::string openssl_pem(std::string const& label, std::span<std::uint8_t const> 
         return {};
     }
     char* data = nullptr;
-    long const size = BIO_get_mem_data(bio.get(), &data);
+    // BIO_get_mem_data's own call, with no cast of the macro's.
+    long const size = BIO_ctrl(bio.get(), BIO_CTRL_INFO, 0, static_cast<void*>(&data));
     return {data, static_cast<std::size_t>(size)};
 }
 
@@ -101,6 +103,49 @@ std::vector<std::uint8_t> p256_spki() {
 }
 
 /**
+ Receives from `decoder` into `output` after `received` bytes until it reports another state than
+ `flow::output_pending`.
+
+ @return The bytes received in all, or nothing when a call fails.
+*/
+template <class Decoder>
+std::optional<std::size_t> receive_into(Decoder& decoder, std::span<std::uint8_t> output,
+                                        std::size_t received) {
+    for (;;) {
+        auto const step = decoder.receive(output.subspan(received));
+        if (!step) {
+            return std::nullopt;
+        }
+        received += step->count;
+        if (step->flow != codecs::flow::output_pending) {
+            return received;
+        }
+    }
+}
+
+/**
+ Checks that the secret stream encoder writes `expected`, PEM_write_bio's text of `der` under
+ `label`, and that the stream decoder reads it back to `der` and its label.
+*/
+void expect_the_streams(std::string const& label, std::vector<std::uint8_t> const& der,
+                        std::string const& expected) {
+    auto const encoder = codecs::encoder(formats::armor(label), codecs::secret_operation);
+    std::string streamed(expected.size(), '\0');
+    auto const written = encoder.transform(der, std::span{streamed});
+    BOOST_TEST(written.has_value() && streamed == expected);
+    auto decoder = codecs::decoder(formats::armor);
+    BOOST_TEST(decoder.send(test::characters_of(expected)).has_value());
+    std::vector<std::uint8_t> output(der.size() + 1);
+    auto const before_flush = receive_into(decoder, std::span{output}, 0);
+    BOOST_TEST(before_flush.has_value() && decoder.flush().has_value());
+    auto const received = receive_into(decoder, std::span{output}, before_flush.value_or(0));
+    BOOST_TEST(received.has_value());
+    output.resize(received.value_or(0));
+    BOOST_TEST(output == der);
+    BOOST_TEST(decoder.label() == label);
+}
+
+/**
  Checks that `der` under `label` encodes to PEM_write_bio's text, one-shot and through the stream
  encoder, and that the text decodes back to `der`, one-shot and through the stream decoder, as
  PEM_read_bio reads it.
@@ -113,46 +158,14 @@ void expect_openssls_pem(std::string const& label, std::span<std::uint8_t const>
         std::printf("OpenSSL:\n%s\ncodecs:\n%s\n", expected.c_str(),
                     encoded.has_value() ? encoded->c_str() : "(error)");
     }
-    std::vector<std::uint8_t> der_bytes(der.begin(), der.end());
+    std::vector<std::uint8_t> const der_bytes(der.begin(), der.end());
     auto const decoded = codecs::decode(formats::armor(label), expected);
     BOOST_TEST(decoded.has_value() && decoded.value() == der_bytes);
     auto const parts = codecs::decode<formats::armor_parts>(formats::armor, expected);
     BOOST_TEST(parts.has_value() && parts->label.view() == label && parts->data == der_bytes);
     auto const read = openssl_read(encoded.has_value() ? encoded.value() : std::string{});
     BOOST_TEST(read.first == label && read.second == der_bytes);
-
-    auto encoder = codecs::encoder(formats::armor(label), codecs::secret_operation);
-    std::string streamed(expected.size(), '\0');
-    auto const written = encoder.transform(der, std::span{streamed});
-    BOOST_TEST(written.has_value() && streamed == expected);
-    auto decoder = codecs::decoder(formats::armor);
-    BOOST_TEST(decoder.send(test::characters_of(expected)).has_value());
-    std::vector<std::uint8_t> output(der.size() + 1);
-    std::size_t received = 0;
-    for (;;) {
-        auto const step = decoder.receive(std::span{output}.subspan(received));
-        if (!BOOST_TEST(step.has_value())) {
-            break;
-        }
-        received += step->count;
-        if (step->flow != codecs::flow::output_pending) {
-            break;
-        }
-    }
-    BOOST_TEST(decoder.flush().has_value());
-    for (;;) {
-        auto const step = decoder.receive(std::span{output}.subspan(received));
-        if (!BOOST_TEST(step.has_value())) {
-            break;
-        }
-        received += step->count;
-        if (step->flow != codecs::flow::output_pending) {
-            break;
-        }
-    }
-    output.resize(received);
-    BOOST_TEST(output == der_bytes);
-    BOOST_TEST(decoder.label() == label);
+    expect_the_streams(label, der_bytes, expected);
 }
 
 }  // namespace

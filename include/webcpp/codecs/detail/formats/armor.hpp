@@ -217,11 +217,11 @@ constexpr void armor_encode_text(std::string_view label, std::span<std::uint8_t 
  window's characters before its line ending are read as the others were (@ref read_window); then
  @ref close checks the last line, and @ref verdict gives the fault or the count of bytes.
 
- The faults, in their order: the boundaries' (@ref error::invalid_prefix: a missing or malformed
- boundary, a label outside RFC 7468's grammar or other than the format's, an END label other than
- the BEGIN label), which are public; then the lines' (@ref error::invalid_length: a line longer
- than 64 characters, a line shorter than 64 before the last, an empty one), public but for a line
- feed where a symbol is, a mask; then base64's own, its reader's verdict over the symbols
+ The faults, in their order: the boundaries' (a missing or malformed boundary, a label outside RFC
+ 7468's grammar or other than the format's, an END label other than the BEGIN label), each
+ @ref error::invalid_prefix and public; then the lines' (a line longer than 64 characters, a line
+ shorter than 64 before the last, an empty one), each @ref error::invalid_length and public but for
+ a line feed where a symbol is, a mask; then base64's own, its reader's verdict over the symbols
  (@ref error::invalid_character, @ref error::invalid_length, @ref error::invalid_padding). The
  armor's structure comes before its payload, as a configuration comes before data: it is public,
  and a text whose structure is not the format's is not read as base64.
@@ -345,9 +345,9 @@ public:
     }
 
     /**
-     The verdict over the whole text, after @ref close: @ref error::invalid_prefix for a fault of
-     the boundaries, else @ref error::invalid_length for one of the lines, else base64's verdict
-     over the symbols; for a valid text, the count of bytes.
+     The verdict over the whole text, once @ref close has run, which is
+     @ref error::invalid_prefix for a fault of the boundaries, else @ref error::invalid_length for
+     one of the lines, else base64's verdict over the symbols; for a valid text, the count of bytes.
 
      The lines' mask passes through `secure::declassify` as one value (the structure is public);
      base64's reader declassifies its own verdict and, for a valid text, its count of `=`.
@@ -461,12 +461,15 @@ private:
             prefix_fault_ = true;
             return;
         }
-        std::string_view const label = line.substr(armor_begin_prefix.size(), line.size() - frame);
-        if (!armor_label_is_valid(label) || (!expected_.empty() && label != expected_.view())) {
+        std::string_view begin_label = line;
+        begin_label.remove_prefix(armor_begin_prefix.size());
+        begin_label.remove_suffix(armor_boundary_suffix.size());
+        if (!armor_label_is_valid(begin_label) ||
+            (!expected_.empty() && begin_label != expected_.view())) {
             prefix_fault_ = true;
             return;
         }
-        label_size_ = label.size();
+        label_size_ = begin_label.size();
     }
 
     /**
@@ -478,14 +481,14 @@ private:
     */
     [[nodiscard]] constexpr bool end_line_matches(std::size_t start,
                                                   std::size_t end) const noexcept {
-        std::string_view const label = this->label();
-        std::size_t const size = armor_boundary_size(armor_end_prefix, label.size()) - 1;
+        std::string_view const begin_label = label();
+        std::size_t const size = armor_boundary_size(armor_end_prefix, begin_label.size()) - 1;
         if (end - start != size) {
             return false;
         }
         for (std::size_t index = 0; index < size; ++index) {
             if (window_at(start + index) !=
-                armor_boundary_character(armor_end_prefix, label, index)) {
+                armor_boundary_character(armor_end_prefix, begin_label, index)) {
                 return false;
             }
         }

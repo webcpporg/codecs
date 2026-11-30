@@ -62,8 +62,8 @@ struct armor_encoding {
      @param storage Unused.
      @return The bytes themselves.
     */
-    [[nodiscard]] std::span<std::uint8_t const> valid_bytes(
-        std::span<std::uint8_t const> input_bytes, std::vector<std::uint8_t>& storage) const {
+    [[nodiscard]] static std::span<std::uint8_t const> valid_bytes(
+        std::span<std::uint8_t const> input_bytes, std::vector<std::uint8_t>& storage) {
         static_cast<void>(storage);
         return input_bytes;
     }

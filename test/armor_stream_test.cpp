@@ -164,9 +164,11 @@ void every_file_through_every_chunking() {
         test::armor_vector const& vector = vectors[index];
         expect_every_chunking_of(vector.text, vector.der, vector.file.label, index < 3);
         std::string const crlf = with_carriage_returns(vector.text);
-        for (std::string_view const variant :
-             {std::string_view{crlf}, std::string_view{crlf}.substr(0, crlf.size() - 2),
-              std::string_view{vector.text}.substr(0, vector.text.size() - 1)}) {
+        for (std::string_view const variant : {
+                 std::string_view{crlf},
+                 std::string_view{crlf}.substr(0, crlf.size() - 2),
+                 std::string_view{vector.text}.substr(0, vector.text.size() - 1),
+             }) {
             expect_random_chunkings_of(variant, vector.der, vector.file.label, generator, 16);
         }
     }
@@ -256,6 +258,7 @@ void expect_the_one_shot_verdict_lightly(formats::armor_t const& format, std::st
     auto decoder = codecs::decoder(format);
     std::vector<std::span<char const>> const whole{test::characters_of(text)};
     std::vector<std::span<char const>> singles_storage;
+    singles_storage.reserve(text.size());
     for (std::size_t index = 0; index < text.size(); ++index) {
         singles_storage.push_back(test::characters_of(text).subspan(index, 1));
     }
@@ -375,13 +378,12 @@ void an_armor_as_a_stream() {
 /**
  A configuration fault by the first call (B23): a label of 65 characters, or outside the grammar,
  is invalid_prefix from the decoder's first call, whatever it is, and every call after, also after
- reset; the same for the encoder, and for an encoder with no label, which has nothing to write.
+ reset.
 */
 void a_configuration_fault_by_the_first_call() {
     std::string const label_65(65, 'A');
     std::string const text = test::reference_armor_encode("A", test::random_bytes(10));
     std::array<std::uint8_t, 8> span{};
-    std::array<char, 16> characters{};
     for (formats::armor_t const& faulty : {formats::armor(label_65), formats::armor("A--B")}) {
         auto decoder = codecs::decoder(faulty);
         BOOST_TEST(test::failed_with(decoder.receive(span), codecs::error::invalid_prefix));
@@ -396,9 +398,21 @@ void a_configuration_fault_by_the_first_call() {
         auto first_flush = codecs::decoder(faulty, codecs::secret_operation);
         BOOST_TEST(test::failed_with(first_flush.flush(), codecs::error::invalid_prefix));
     }
+}
+
+/**
+ The encoder's configuration fault by its first call (B23), and the encoder of a format with no
+ label, which has nothing to write: invalid_prefix from every call, also after reset.
+*/
+void an_encoders_configuration_fault_by_the_first_call() {
+    std::string const label_65(65, 'A');
+    std::array<char, 16> characters{};
     std::array<std::uint8_t, 2> const bytes{1, 2};
-    for (auto encoder : {codecs::encoder(formats::armor(label_65)), codecs::encoder(formats::armor),
-                         codecs::encoder(formats::armor("A--B"))}) {
+    for (auto encoder : {
+             codecs::encoder(formats::armor(label_65)),
+             codecs::encoder(formats::armor),
+             codecs::encoder(formats::armor("A--B")),
+         }) {
         BOOST_TEST(test::failed_with(encoder.send(bytes), codecs::error::invalid_prefix));
         BOOST_TEST(test::failed_with(encoder.receive(characters), codecs::error::invalid_prefix));
         BOOST_TEST(test::failed_with(encoder.flush(), codecs::error::invalid_prefix));
@@ -634,6 +648,7 @@ int main() {
     invalid_texts_give_the_one_shot_error_after_flush();
     an_armor_as_a_stream();
     a_configuration_fault_by_the_first_call();
+    an_encoders_configuration_fault_by_the_first_call();
     the_encoders_protocol();
     the_decoders_protocol();
     empty_input();
