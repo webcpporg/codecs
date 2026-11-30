@@ -1,0 +1,7 @@
+Written by OpenSSL 4.1.0 (PEM_write_bio through `openssl pkey`), the armor's oracle (ruling R8):
+
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out p256-key.pem
+    openssl pkey -in p256-key.pem -pubout -out openssl-p256-spki.pem
+    openssl pkey -in p256-key.pem -pubout -outform DER -out openssl-p256-spki.der
+
+The private key was deleted; the SubjectPublicKeyInfo is a P-256 public key's.

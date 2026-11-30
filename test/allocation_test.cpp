@@ -22,6 +22,7 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/armor.hpp>
 #include <webcpp/codecs/base32.hpp>
 #include <webcpp/codecs/base58.hpp>
 #include <webcpp/codecs/base64.hpp>
@@ -1562,6 +1563,98 @@ void check_base58_buffered() {
     BOOST_TEST(verdict);
 }
 
+/**
+ The armor's buffer forms, fixed results, typed decodes into fixed types and secret fixed results
+ allocate nothing, in the window of each, its refusals included.
+*/
+void check_armor_one_shot_forms() {
+    namespace formats = codecs::formats;
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
+    webcpp::secure::secret<32> const key;
+    auto const label = formats::armor("PUBLIC KEY");
+    auto const fixed_text = codecs::encode(label, digest);  // built before the windows
+    std::array<char, 160> text{};
+    std::array<std::uint8_t, 40> decoded{};
+    std::size_t volatile sink = 0;
+    bool volatile verdict = false;
+    test::expect_no_allocation("the armor's buffer forms and sizes", [&] {
+        sink = codecs::encoded_size(label, digest);
+        sink = codecs::max_decoded_size(formats::armor, fixed_text.value().view());
+        auto const written = codecs::encode(label, digest, text);
+        auto const back =
+            codecs::decode(formats::armor, std::string_view{text.data(), written.value()}, decoded);
+        verdict = written.has_value() && written.value() == 97 && back.has_value() &&
+                  back.value() == 32 && std::ranges::equal(std::span{decoded}.first(32), digest);
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("the armor's refused buffer forms", [&] {
+        verdict =
+            codecs::encode(label, digest, std::span{text}.first(96)).has_value() ||
+            codecs::encode(formats::armor, digest, text).has_value() ||
+            codecs::decode(label, std::string_view{"-----BEGIN A-----\n"}, decoded).has_value() ||
+            codecs::decode(formats::armor("A"), fixed_text.value().view(), decoded).has_value() ||
+            codecs::decode(label, fixed_text.value().view(), std::span{decoded}.first(31))
+                .has_value();
+    });
+    BOOST_TEST(!verdict);
+    test::expect_no_allocation("the armor's fixed results and tokens", [&] {
+        auto const encoded = codecs::encode(label, digest);
+        auto const back = codecs::decode(formats::armor, encoded.value());
+        auto const into_array =
+            codecs::decode<std::array<std::uint8_t, 32>>(label, fixed_text.value().view());
+        auto const through_fixed = codecs::encode(label, digest, codecs::tokens::fixed<97>{});
+        verdict = encoded.has_value() && back.has_value() && into_array.has_value() &&
+                  through_fixed.has_value() && back.value().size() == 32;
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("the armor's secret fixed results", [&] {
+        auto const from_key = codecs::encode(label, key);
+        auto const into_secret =
+            codecs::decode<webcpp::secure::secret<32>>(formats::armor, fixed_text.value().view());
+        auto const secret_back = codecs::decode(label, fixed_text.value(), codecs::tokens::secret);
+        verdict = from_key.has_value() && into_secret.has_value() && secret_back.has_value();
+    });
+    BOOST_TEST(verdict);
+    static_cast<void>(sink);
+}
+
+/**
+ The armor's streams of 1 MiB allocate nothing (the spec's "Streams allocate nothing", on the
+ armor): random bytes in random chunks through encoder(armor("PUBLIC KEY")) piped into
+ decoder(armor), drained into a fixed span and compared as it goes; the armor of the bytes decoded
+ by a secret decoder likewise, and encoded by a secret encoder.
+*/
+void check_armor_mebibyte() {
+    namespace formats = codecs::formats;
+    std::vector<std::uint8_t> input(std::size_t{1024} * 1024);
+    // A fixed seed, so that every lane and every run sees the same bytes.
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+    std::mt19937_64 generator{20261129};
+    std::ranges::generate(input, [&] { return static_cast<std::uint8_t>(generator()); });
+    auto const label = formats::armor("PUBLIC KEY");
+    std::string const text = codecs::encode(label, input).value();
+    bool volatile verdict = false;
+    test::expect_no_allocation("1 MiB through pipe(encoder(armor), decoder(armor))", [&] {
+        auto piped = codecs::pipe(codecs::encoder(label), codecs::decoder(formats::armor));
+        verdict =
+            test::stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
+                                               std::span<std::uint8_t const>{input}, generator);
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("1 MiB of armor through a secret decoder(armor)", [&] {
+        auto decoder = codecs::decoder(formats::armor, codecs::secret_operation);
+        verdict = test::stream_in_random_chunks<555>(
+            decoder, test::characters_of(text), std::span<std::uint8_t const>{input}, generator);
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("1 MiB through a secret encoder(armor)", [&] {
+        auto encoder = codecs::encoder(label, codecs::secret_operation);
+        verdict = test::stream_in_random_chunks<333>(encoder, std::span<std::uint8_t const>{input},
+                                                     test::characters_of(text), generator);
+    });
+    BOOST_TEST(verdict);
+}
+
 }  // namespace
 
 int main() {
@@ -1593,5 +1686,7 @@ int main() {
     check_bech32_mebibyte();
     check_base58_one_shot_forms();
     check_base58_buffered();
+    check_armor_one_shot_forms();
+    check_armor_mebibyte();
     return boost::report_errors();
 }

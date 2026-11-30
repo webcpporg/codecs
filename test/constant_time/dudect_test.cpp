@@ -31,7 +31,13 @@
 // class 1 the text of random bytes whose two top bits are set, so that both texts are 44
 // characters and decode to 32 bytes: the lengths, which are public, are equal), its secret encode
 // of such a secure::secret<32>, and the secret decode of the 50 characters of such 32 bytes and the
-// tests' checksum (test::base58_with_checksum), its checksum compared inside the guard. Each case
+// tests' checksum (test::base58_with_checksum), its checksum compared inside the guard; the
+// armor's decode of the 117 characters of 48 bytes under "PUBLIC KEY" into a secure::secret<48>
+// (class 0 the armor of zeros, class 1 of random bytes, encoded unmeasured: the structure, which
+// is public, is the same), the same text through the secret stream decoder, its encode of a
+// secure::secret<48> (class 0 zeros, class 1 random), and the decode of an invalid text whose one
+// character that is no symbol lies where a class puts it (class 0 the first of the payload, class
+// 1 anywhere in it), invalid_character in both. Each case
 // is measured once
 // more as its A/A control (<case>_aa), both classes the class 0 input, prepared by the same
 // instructions. `--case <name>` measures one case alone. Each operation is secret, so that it holds
@@ -46,6 +52,7 @@
 #include "../support/base58_checksum.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/armor.hpp>
 #include <webcpp/codecs/base32.hpp>
 #include <webcpp/codecs/base58.hpp>
 #include <webcpp/codecs/base64.hpp>
@@ -347,6 +354,83 @@ void measure_base58_cases(test::case_results& results, test::case_selection cons
     static_cast<void>(character_sink);
 }
 
+/**
+ * The armor's cases: its decode, its stream decode, its encode and the place of an invalid
+ * character, each with its A/A control.
+ */
+void measure_armor_cases(test::case_results& results, test::case_selection const& selection) {
+    std::uint8_t volatile byte_sink = 0;  // keeps an operation from being optimised away
+    char volatile character_sink = 0;
+    auto const label = formats::armor("PUBLIC KEY");
+    std::array<std::uint8_t, 48> const zero_bytes{};
+    std::array<std::uint8_t, 48> drawn_bytes{};
+    std::array<char, 117> text{};
+    auto const prepare = [&]<bool Control>(int which, auto& generator) {
+        test::choose<Control>(which, generator, zero_bytes, drawn_bytes);
+        static_cast<void>(codecs::encode(label, drawn_bytes, std::span{text}));
+    };
+
+    // armor decode: the armor of zeros, against the armor of random bytes.
+    measure_with_control(results, selection, "armor_decode", prepare,
+                         [&] {
+                             auto const key = codecs::decode<secure::secret<48>>(
+                                 label, std::string_view{text.data(), text.size()});
+                             byte_sink = key ? key->bytes()[0] : std::uint8_t{0};
+                         },
+                         {{"text", text.data()}});
+
+    // The same texts through the secret stream: sent whole, flushed, received into 48 bytes.
+    std::array<std::uint8_t, 48> streamed{};
+    measure_with_control(results, selection, "armor_stream_decode", prepare,
+                         [&] {
+                             auto decoder = codecs::decoder(label, codecs::secret_operation);
+                             bool const sent =
+                                 decoder.send(std::span<char const>{text}).has_value();
+                             bool const received = decoder.receive(std::span{streamed}).has_value();
+                             auto const flushed = decoder.flush();
+                             auto const rest = decoder.receive(std::span{streamed}.subspan(16));
+                             byte_sink = static_cast<std::uint8_t>(
+                                 static_cast<unsigned>(sent) + static_cast<unsigned>(received) +
+                                 static_cast<unsigned>(flushed.has_value()) +
+                                 static_cast<unsigned>(rest.has_value()) + streamed[0]);
+                         },
+                         {{"text", text.data()}});
+
+    // armor encode: 48 zero bytes, against random bytes, from a secure::secret<48>.
+    secure::secret<48> key;
+    measure_with_control(
+        results, selection, "armor_encode",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_bytes, drawn_bytes);
+            std::ranges::copy(drawn_bytes, key.writable().begin());
+        },
+        [&] {
+            auto const encoded = codecs::encode(label, key);
+            character_sink = encoded ? encoded->data()[30] : '\0';
+        },
+        {{"key", key.bytes().data()}});
+
+    // armor decode of an invalid text: the armor of zeros with one '*' among its 64 symbols, the
+    // first for class 0, where the drawn byte says for class 1; invalid_character in both.
+    std::array<std::uint8_t, 48> place_draws{};
+    measure_with_control(
+        results, selection, "armor_character_layout",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_bytes, place_draws);
+            static_cast<void>(codecs::encode(label, zero_bytes, std::span{text}));
+            text[27 + (place_draws[0] % 64U)] = '*';
+        },
+        [&] {
+            auto const decoded = codecs::decode<secure::secret<48>>(
+                label, std::string_view{text.data(), text.size()});
+            byte_sink =
+                decoded ? decoded->bytes()[0] : static_cast<std::uint8_t>(decoded.error().value());
+        },
+        {{"text", text.data()}});
+    static_cast<void>(byte_sink);
+    static_cast<void>(character_sink);
+}
+
 }  // namespace
 
 // NOLINTNEXTLINE(misc-const-correctness): main's arguments have the type the standard gives them
@@ -391,6 +475,14 @@ int main(int argc, char** argv) {
                                                  "base58_encode_aa",
                                                  "base58_checksum_decode",
                                                  "base58_checksum_decode_aa",
+                                                 "armor_decode",
+                                                 "armor_decode_aa",
+                                                 "armor_stream_decode",
+                                                 "armor_stream_decode_aa",
+                                                 "armor_encode",
+                                                 "armor_encode_aa",
+                                                 "armor_character_layout",
+                                                 "armor_character_layout_aa",
                                              });
     if (!selection) {
         return 2;
@@ -597,6 +689,7 @@ int main(int argc, char** argv) {
         {{"text", bech32_text.data()}});
 
     measure_base58_cases(results, *selection);
+    measure_armor_cases(results, *selection);
 
     static_cast<void>(byte_sink);
     static_cast<void>(character_sink);

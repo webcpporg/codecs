@@ -14,6 +14,7 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/armor.hpp>
 #include <webcpp/codecs/base32.hpp>
 #include <webcpp/codecs/base58.hpp>
 #include <webcpp/codecs/base64.hpp>
@@ -746,6 +747,52 @@ static_assert(noexcept(std::declval<bech32_decoder&>().flush()));
 static_assert(noexcept(std::declval<bech32_decoder&>().reset()));
 static_assert(noexcept(std::declval<bech32_decoder const&>().human_readable_part()));
 static_assert(noexcept(std::declval<secret_bech32_decoder&>().flush()));
+
+// The armor (Task 21): its codec's six functions, the configuring call, the buffer, fixed and
+// secret fixed forms, and every call of the streams, public and secret, are noexcept; a heap result
+// is not, nor the typed decode into its parts, which allocates the bytes.
+using armor_codec = codecs::codec<formats::armor_t>;
+constexpr std::string_view key_label{"PUBLIC KEY"};
+static_assert(noexcept(armor_codec::max_encoded_size(0)));
+static_assert(noexcept(armor_codec::max_decoded_size(0)));
+static_assert(noexcept(armor_codec::configuration_fault(formats::armor)));
+static_assert(noexcept(armor_codec::encoded_size(formats::armor, std::span<std::uint8_t const>{})));
+static_assert(noexcept(armor_codec::decoded_size(formats::armor, std::string_view{})));
+static_assert(noexcept(armor_codec::encode(formats::armor, std::span<std::uint8_t const>{},
+                                           std::span<char>{})));
+static_assert(noexcept(armor_codec::decode(formats::armor, std::string_view{},
+                                           std::span<std::uint8_t>{})));
+static_assert(noexcept(formats::armor(key_label)));
+static_assert(noexcept(codecs::encode(formats::armor(key_label), std::span<std::uint8_t const>{},
+                                      std::span<char>{})));
+static_assert(noexcept(codecs::decode(formats::armor, std::string_view{},
+                                      std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::encode(formats::armor(key_label), std::array<std::uint8_t, 32>{})));
+static_assert(noexcept(codecs::decode(formats::armor, codecs::text<160>{})));
+static_assert(noexcept(codecs::encode(formats::armor(key_label),
+                                      std::declval<webcpp::secure::secret<32>>())));
+static_assert(noexcept(codecs::decode<webcpp::secure::secret<32>>(formats::armor, "x")));
+static_assert(!noexcept(codecs::encode(formats::armor(key_label), std::vector<std::uint8_t>{})));
+static_assert(!noexcept(codecs::decode(formats::armor, std::string_view{})));
+static_assert(!noexcept(codecs::decode<formats::armor_parts>(formats::armor, std::string_view{})));
+using armor_encoder = decltype(codecs::encoder(formats::armor(key_label)));
+using armor_decoder = decltype(codecs::decoder(formats::armor));
+using secret_armor_decoder = decltype(codecs::decoder(formats::armor, codecs::secret_operation));
+static_assert(noexcept(codecs::encoder(formats::armor(key_label))));
+static_assert(noexcept(codecs::decoder(formats::armor, codecs::secret_operation)));
+static_assert(std::is_nothrow_move_constructible_v<armor_encoder>);
+static_assert(std::is_nothrow_move_assignable_v<secret_armor_decoder>);
+static_assert(noexcept(std::declval<armor_encoder&>().send(std::span<std::uint8_t const>{})));
+static_assert(noexcept(std::declval<armor_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<armor_encoder&>().flush()));
+static_assert(noexcept(std::declval<armor_encoder&>().reset()));
+static_assert(noexcept(std::declval<armor_decoder&>().send(std::span<char const>{})));
+static_assert(noexcept(std::declval<armor_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<armor_decoder&>().flush()));
+static_assert(noexcept(std::declval<armor_decoder&>().reset()));
+static_assert(noexcept(std::declval<armor_decoder const&>().label()));
+static_assert(noexcept(std::declval<secret_armor_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<secret_armor_decoder&>().flush()));
 
 // base58 (Task 19, owner decisions 24 and 25): its codec's six functions and their secret overloads
 // are noexcept, as are its buffer forms, its fixed and secret fixed results and buffered over its

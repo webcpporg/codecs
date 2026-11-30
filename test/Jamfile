@@ -6,7 +6,7 @@
 
 project : requirements <library>/webcpp/codecs//codecs ;
 
-import webcpp ;
+import webcpp regex ;
 
 webcpp.targets native wasip2 wasip3 emscripten ;
 
@@ -29,6 +29,7 @@ rule codecs-compile ( name : sources + : requirements * : targets * )
 webcpp.headers-alone codecs : ../include :
     codecs.hpp codecs/config.hpp codecs/detail/core/*.hpp
     codecs/hex.hpp codecs/base32.hpp codecs/base58.hpp codecs/base64.hpp codecs/bech32.hpp
+    codecs/armor.hpp
     codecs/detail/formats/*.hpp ;
 # percent.hpp alone includes Boost.URL, whose decode is compiled: its target.
 webcpp.headers-alone codecs : ../include : codecs/percent.hpp
@@ -165,6 +166,36 @@ codecs-run percent : percent_test.cpp : <library>/webcpp/codecs//percent ;
 # pending state wiped, as secure's wipe seam records it.
 codecs-run percent_stream : percent_stream_test.cpp
   : <define>WEBCPP_SECURE_TEST_WIPE_RECORD <library>/webcpp/codecs//percent ;
+# The armor's vectors, test/data/armor/ (its README.txt), read at run time from
+# the directory WEBCPP_TEST_CODECS_ARMOR_DATA names, with forward slashes and
+# quoted whole as the fuzz corpus is (fuzz/Jamfile), so that a path with a space
+# or a backslash survives; webcpp.data gives WASI the directory.
+path-constant ARMOR_DATA : data/armor ;
+.armor-data = [ regex.replace $(ARMOR_DATA) "\\\\" "/" ] ;
+.armor-files = [ glob data/armor/* ] ;
+ARMOR_DATA_REQUIREMENTS =
+    <define>"\"WEBCPP_TEST_CODECS_ARMOR_DATA=\\\"$(.armor-data)\\\"\""
+    [ webcpp.data $(ARMOR_DATA) ] <dependency>$(.armor-files) ;
+# The armor (D13, the spec's "Format: armor (RFC 7468)"): RFC 7468's examples
+# and OpenSSL's PEM files of test/data/armor/ on every lane, decoded to their
+# DER and encoded back byte for byte, the spec's scenario of the wrong label,
+# both line endings, every error and the format's order of two, a configuration
+# fault first, every byte value as a character at each place against a plain
+# reference, the bounds at SIZE_MAX, empty input in every form, over the armor.
+codecs-run armor : armor_test.cpp : $(ARMOR_DATA_REQUIREMENTS) ;
+# The armor as a stream (D20): every file of test/data/armor/, with both line
+# endings, and 1000 random inputs equal the one-shot form for every chunking;
+# its errors after flush; the spec's "Armor as a stream"; a configuration fault
+# from the first call; a moved-from stream restarts; a secret stream's window,
+# masks and held bytes wiped, as secure's wipe seam records it.
+codecs-run armor_stream : armor_stream_test.cpp
+  : $(ARMOR_DATA_REQUIREMENTS) <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# OpenSSL as the armor's oracle (ruling R8, the spec's "OpenSSL's PEM"): a P-256
+# key's SPKI and DERs of 1, 48 and 1000 bytes encode to PEM_write_bio's text and
+# decode back. Native, with the superproject's OpenSSL, which the MSVC lane does
+# not build.
+codecs-run armor_openssl : armor_openssl_test.cpp
+  : <library>/webcpp/third_party//openssl <toolset>msvc:<build>no : native ;
 # base58 (D13, owner decisions 25 and 26): Bitcoin Core's vectors, read at run
 # time from third_party/libs/bitcoin (ruling R8), through formats::base58 and a
 # larger instance, public and secret; the named alphabets and one of the

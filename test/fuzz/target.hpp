@@ -14,8 +14,9 @@
 // encoded again, with no heap counted, and decodes back to the same bytes, and its text equals the
 // input where the format's decode is canonical (pre-flight F8), encoded in the format a policy of
 // the target gives for the text (same_encoding: the format itself; bech32's: the human-readable
-// part its parts decode returned). Then the text's bytes, read as bytes and cut or masked by the
-// policy into data the format encodes, are encoded, and their valid text goes through the same
+// part its parts decode returned; the armor's: the label its parts decode returned, its lines
+// compared as the format writes them). Then the text's bytes, read as bytes and cut or masked by
+// the policy into data the format encodes, are encoded, and their valid text goes through the same
 // checks, which must decode it to those bytes: every input reaches a valid text, whatever share of
 // the fuzzer's texts decode (a checksummed format's almost never do). A mismatch prints what failed
 // and ends the program by a trap, which libFuzzer reports with the input and the replay with the
@@ -40,6 +41,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -83,6 +85,12 @@ enum class round_trip : unsigned char {
      outer text's case writes again).
     */
     same_bytes = 3,
+    /**
+     The text with each line ended by a line feed alone and its last line by one: decode takes a
+     carriage return before each line feed and no final line ending, encode writes neither (the
+     armor).
+    */
+    same_lines = 4,
 };
 
 /**
@@ -301,6 +309,27 @@ template <class Element>
 }
 
 /**
+ `text` with each carriage return before a line feed removed, and a line feed added at its end when
+ it has none: the lines as the armor writes them.
+
+ @param text A text whose carriage returns are each before a line feed.
+ @return The text normalised.
+*/
+[[nodiscard]] inline std::string written_lines(std::string_view text) {
+    std::string lines;
+    for (std::size_t index = 0; index < text.size(); ++index) {
+        if (text[index] == '\r' && index + 1 < text.size() && text[index + 1] == '\n') {
+            continue;
+        }
+        lines += text[index];
+    }
+    if (!lines.ends_with('\n')) {
+        lines += '\n';
+    }
+    return lines;
+}
+
+/**
  Receives from `decoder` into spans of `span_size` bytes, appending to `output`, until it reports
  another state than `flow::output_pending`; a receive that fails must have written nothing (B44).
 
@@ -512,6 +541,10 @@ template <class Format, class Decoder, class Encoding>
         case round_trip::same_text_any_case:
             expect(same_any_case(encoded_text, text),
                    "the decoded bytes encode to another text, case folded");
+            break;
+        case round_trip::same_lines:
+            expect(encoded_text == written_lines(text),
+                   "the decoded bytes encode to another text, its lines as the format writes them");
             break;
         case round_trip::same_bytes: break;
     }

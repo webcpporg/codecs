@@ -30,7 +30,12 @@
 // through tokens::secret and through buffered(decoder(base58, secret_operation)); the same with the
 // tests' checksum (test::base58_with_checksum, its checksum compared inside the guard and its
 // verdict declassified); and the decode of a text holding a character outside the alphabet and of
-// a text whose checksum does not match. A
+// a text whose checksum does not match; the armor's, the 64 bytes under "PUBLIC KEY" (142
+// characters: the boundaries, a line of 64 symbols and one of 24), encoded one-shot, in the buffer
+// form, from a secure::secret<64> and through the secret stream, and their armor decoded
+// one-shot, in the buffer form, to secret_bytes, into a secure::secret<64> and through the secret
+// stream, its symbols alone marked secret (the armor's structure, its boundaries and line
+// endings, is public, B45), and texts of each fault its payload can have. A
 // branch or an index on a secret is the checker's report, which fails the run. Each output is then
 // checked to carry the mark, so that the path is traced, where the checker's shadow follows a
 // subtraction's carry (exact_subtraction: memcheck; MemorySanitizer's drops it, secure's
@@ -47,6 +52,7 @@
 #ifndef WEBCPP_TEST_CODECS_CONSTANT_TIME_PATHS_HPP
 #define WEBCPP_TEST_CODECS_CONSTANT_TIME_PATHS_HPP
 
+#include "../support/armor_reference.hpp"
 #include "../support/base32_reference.hpp"
 #include "../support/base58_checksum.hpp"
 #include "../support/base64_reference.hpp"
@@ -54,6 +60,7 @@
 #include "../support/constant_time_marks.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/armor.hpp>
 #include <webcpp/codecs/base32.hpp>
 #include <webcpp/codecs/base58.hpp>
 #include <webcpp/codecs/base64.hpp>
@@ -1275,6 +1282,201 @@ int base58_paths() {
            base58_invalid_paths<Checker>();
 }
 
+/** The armor's label in its block, public. */
+inline constexpr std::string_view armor_label = "PUBLIC KEY";
+
+/** The characters of the armor of `hex_plain_bytes`: 27 and 25 of boundaries, 64 + 24 symbols, 2
+ * line feeds. */
+inline constexpr std::size_t armor_text_size = 142;
+
+/** The armor of `hex_plain_bytes`, written plainly from public bytes by the reference. */
+inline std::array<char, armor_text_size> armor_plain_text() {
+    std::string const text = reference_armor_encode(armor_label, hex_plain_bytes());
+    std::array<char, armor_text_size> characters{};
+    std::ranges::copy(text, characters.begin());
+    return characters;
+}
+
+/**
+ * Marks the symbols of an armor of `armor_plain_text`'s layout secret: the 64 of its first line of
+ * payload and the 24 of its second; its boundaries and line endings stay public (B45).
+ */
+template <class Checker>
+void mark_armor_symbols(std::span<char, armor_text_size> text) {
+    std::span<std::uint8_t> const bytes = writable_bytes_of_characters(text);
+    Checker::mark_secret(bytes.subspan(27, 64));
+    Checker::mark_secret(bytes.subspan(27 + 65, 24));
+}
+
+/** The armor's encode of 64 secret bytes: one-shot, the buffer form, secret_text and the stream. */
+template <class Checker>
+int armor_encode_paths() {
+    auto const format = codecs::formats::armor(armor_label);
+    char const* const name = "armor encode";
+    std::array<std::uint8_t, 64> const plain = hex_plain_bytes();
+    std::array<char, armor_text_size> const plain_text = armor_plain_text();
+    std::span<std::uint8_t const> const expected = bytes_of_characters(plain_text);
+    std::array<std::uint8_t, 64> input = plain;
+    Checker::mark_secret(input);
+    int failures = 0;
+
+    // One-shot, the default result: text<250>, of which the first 142 characters are written.
+    auto const one_shot = codecs::encode(format, input);
+    failures +=
+        check(one_shot.has_value() && one_shot->size() == armor_text_size, name, ", one-shot");
+    if (one_shot) {
+        failures += traced_and_equal<Checker>(bytes_of_characters(one_shot->view()), expected, name,
+                                              ", one-shot");
+    }
+
+    // The buffer form.
+    std::array<char, armor_text_size> buffer{};
+    auto const into_buffer = codecs::encode(format, input, std::span{buffer});
+    failures +=
+        check(into_buffer.has_value() && *into_buffer == buffer.size(), name, ", buffer form");
+    failures +=
+        traced_and_equal<Checker>(bytes_of_characters(buffer), expected, name, ", buffer form");
+
+    // A secret input: secure::secret<64>'s encode is a secret operation, its result secret_text.
+    secure::secret<64> key;
+    std::ranges::copy(plain, key.writable().begin());
+    Checker::mark_secret(key.writable());
+    auto const secret_text = codecs::encode(format, key);
+    failures += check(secret_text.has_value(), name, ", secret_text");
+    if (secret_text) {
+        failures += traced_and_equal<Checker>(bytes_of_characters(secret_text->view()), expected,
+                                              name, ", secret_text");
+    }
+
+    // The stream, secret, in chunks of 7 received into spans of 5.
+    auto encoder = codecs::encoder(format, codecs::secret_operation);
+    std::array<char, armor_text_size> streamed{};
+    auto const stream_written =
+        stream_through(encoder, std::span<std::uint8_t const>{input}, std::span<char>{streamed});
+    failures +=
+        check(stream_written.has_value() && *stream_written == streamed.size(), name, ", stream");
+    failures +=
+        traced_and_equal<Checker>(bytes_of_characters(streamed), expected, name, ", stream");
+    return failures;
+}
+
+/**
+ * The armor's decode of the 64 bytes' armor, its symbols secret, with no label in the format and
+ * with its own: one-shot, the buffer form, secret_bytes, a typed decode into secure::secret<64>
+ * and the stream, each verdict held public after the library's declassify.
+ */
+template <class Checker>
+int armor_decode_paths() {
+    namespace tokens = codecs::tokens;
+    char const* const name = "armor decode";
+    std::array<std::uint8_t, 64> const expected = hex_plain_bytes();
+    int failures = 0;
+    for (codecs::formats::armor_t const& format :
+         {codecs::formats::armor, codecs::formats::armor(armor_label)}) {
+        std::array<char, armor_text_size> text = armor_plain_text();
+        mark_armor_symbols<Checker>(text);
+        std::string_view const view{text.data(), text.size()};
+
+        // One-shot, the default result: bytes<106>, of which 64 are written.
+        auto const one_shot = codecs::decode(format, text);
+        if (check(public_success<Checker>(one_shot.has_value()), name, ", one-shot") == 0) {
+            failures += check(one_shot->size() == expected.size(), name, ", one-shot");
+            failures += traced_and_equal<Checker>(one_shot->view(), expected, name, ", one-shot");
+        } else {
+            ++failures;
+        }
+
+        // The buffer form.
+        std::array<std::uint8_t, 64> buffer{};
+        auto const into_buffer = codecs::decode(format, view, std::span{buffer});
+        if (check(public_success<Checker>(into_buffer.has_value()), name, ", buffer form") == 0) {
+            failures += check(*into_buffer == buffer.size(), name, ", buffer form");
+            failures += traced_and_equal<Checker>(buffer, expected, name, ", buffer form");
+        } else {
+            ++failures;
+        }
+
+        // A secret result: secret_bytes, and a typed decode into secure::secret<64>.
+        auto const secret_bytes = codecs::decode(format, text, tokens::secret);
+        if (check(public_success<Checker>(secret_bytes.has_value()), name, ", secret_bytes") == 0) {
+            failures +=
+                traced_and_equal<Checker>(secret_bytes->view(), expected, name, ", secret_bytes");
+        } else {
+            ++failures;
+        }
+        auto const key = codecs::decode<secure::secret<64>>(format, view);
+        if (check(public_success<Checker>(key.has_value()), name, ", secure::secret<64>") == 0) {
+            failures +=
+                traced_and_equal<Checker>(key->bytes(), expected, name, ", secure::secret<64>");
+        } else {
+            ++failures;
+        }
+
+        // The stream, secret, in chunks of 7 received into spans of 5.
+        auto decoder = codecs::decoder(format, codecs::secret_operation);
+        std::array<std::uint8_t, 64> streamed{};
+        auto const stream_written =
+            stream_through(decoder, std::span<char const>{text}, std::span<std::uint8_t>{streamed});
+        if (check(public_success<Checker>(stream_written.has_value()), name, ", stream") == 0) {
+            failures += check(*stream_written == streamed.size(), name, ", stream");
+            failures += traced_and_equal<Checker>(streamed, expected, name, ", stream");
+        } else {
+            ++failures;
+        }
+    }
+    return failures;
+}
+
+/**
+ * The armor's decode of the 64 bytes' armor with one fault of its payload: a character that is no
+ * symbol (invalid_character), non-zero trailing bits (invalid_padding) and a `=` out of its place
+ * (invalid_padding): the verdict is accumulated over the whole payload and reported once, after
+ * the library's declassify, in the buffer form and through the secret stream.
+ */
+template <class Checker>
+int armor_invalid_paths() {
+    auto const format = codecs::formats::armor(armor_label);
+    char const* const name = "armor decode of an invalid text";
+    int failures = 0;
+    auto const expect_the_error = [&](std::array<char, armor_text_size> text, error expected) {
+        mark_armor_symbols<Checker>(text);
+        std::string_view const invalid{text.data(), text.size()};
+        std::array<std::uint8_t, 66> buffer{};
+        auto const into_buffer = codecs::decode(format, invalid, std::span{buffer});
+        failures += check(
+            !public_success<Checker>(into_buffer.has_value()) && into_buffer.error() == expected,
+            name, ", buffer form");
+        auto decoder = codecs::decoder(format, codecs::secret_operation);
+        std::array<std::uint8_t, 66> streamed{};
+        auto const stream_written =
+            stream_through(decoder, std::span<char const>{text}, std::span<std::uint8_t>{streamed});
+        failures += check(!public_success<Checker>(stream_written.has_value()) &&
+                              stream_written.error() == expected,
+                          name, ", stream");
+    };
+    // The places of the second line of payload, 24 symbols ending in "==".
+    constexpr std::size_t second_line = 27 + 65;
+    std::array<char, armor_text_size> text = armor_plain_text();
+    text[27 + 41] = '*';
+    expect_the_error(text, error::invalid_character);
+    // The last group's second symbol 'g' (32), whose four low bits are zero: 'h' sets one.
+    text = armor_plain_text();
+    text[second_line + 21] = 'h';
+    expect_the_error(text, error::invalid_padding);
+    // A `=` where a symbol is, before the last group.
+    text = armor_plain_text();
+    text[second_line + 2] = '=';
+    expect_the_error(text, error::invalid_padding);
+    return failures;
+}
+
+/** The armor's block. */
+template <class Checker>
+int armor_paths() {
+    return armor_encode_paths<Checker>() + armor_decode_paths<Checker>() +
+           armor_invalid_paths<Checker>();
+}
+
 /** Every format's block, on the checker: the number of failed checks. */
 template <class Checker>
 int format_paths() {
@@ -1288,7 +1490,8 @@ int format_paths() {
            base32_configuration_paths<Checker, true, true>() +
            base32_configuration_paths<Checker, true, false>() +
            bech32_configuration_paths<Checker, false>() +
-           bech32_configuration_paths<Checker, true>() + base58_paths<Checker>();
+           bech32_configuration_paths<Checker, true>() + base58_paths<Checker>() +
+           armor_paths<Checker>();
 }
 
 #ifdef WEBCPP_TEST_CODECS_PLANTED_HEX

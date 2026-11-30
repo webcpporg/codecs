@@ -2,3 +2,5 @@
 *.bat text eol=crlf
 # The fuzz corpora are inputs byte for byte: no line ending of theirs is converted.
 test/fuzz/corpus/** -text
+# The armor's vectors are compared byte for byte: no line ending of theirs is converted.
+test/data/armor/** -text

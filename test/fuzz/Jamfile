@@ -125,5 +125,19 @@ codecs-fuzz base58_with_checksum ;
 # percent's target, which links Boost.URL (pre-flight F9).
 codecs-fuzz percent : <library>/webcpp/codecs//percent ;
 
+# The armor, over the format with no label, which decodes any: RFC 7468's
+# examples, with lines ended by a carriage return and a line feed and with no
+# final line ending, the armor of no bytes and of one and two, labels of 64 and
+# 65 characters and outside the grammar, an END label other than the BEGIN
+# label, explanatory text before and after, two armors, a line of 65, a short
+# line before the last, an empty line, an RFC 1421 header, a space added and in
+# place, a lone carriage return, one of each class of character that is no
+# symbol (the characters one past each range among them), base64's own faults,
+# two faults, and an END line longer than the decoder's window. decode is not
+# canonical in its line endings (pre-flight F8): the round trip compares the
+# lines as the format writes them, under the label the parts decode returned.
+codecs-fuzz armor ;
+
 webcpp.lane fuzz : hex_fuzz over_fuzz base32_fuzz base32hex_fuzz base64_fuzz base64url_fuzz
-    bech32_fuzz bech32m_fuzz bech32_words_fuzz base58_fuzz base58_with_checksum_fuzz percent_fuzz : native ;
+    bech32_fuzz bech32m_fuzz bech32_words_fuzz base58_fuzz base58_with_checksum_fuzz percent_fuzz
+    armor_fuzz : native ;
