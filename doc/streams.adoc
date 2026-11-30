@@ -181,7 +181,7 @@ that reports `output_pending` and the next call that reports `needs_input` or
 `finished`, unless it has reported an error (it calls `second` no more until
 `reset`). A move takes the parts and the intermediate's elements `second` has
 not taken, and leaves the moved-from pipe as `reset` does. The stream of an
-`over` chain, `encoder(over{...})` and `decoder(over{...})`, is such a pipe of
+`over` chain, `+encoder(over{...})+` and `+decoder(over{...})+`, is such a pipe of
 its links' streams, and keeps the same window: a transformer of a chain is not
 moved between a `receive` that reports `output_pending` and the next call that
 reports `needs_input` or `finished`, unless it has reported an error.
