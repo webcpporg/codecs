@@ -19,9 +19,10 @@ A decode reads its whole text before it writes a byte, so that on every error
 nothing is written; its buffer form leaves the bytes past the result as they
 were. Which formats decode into the text's own storage, which the table in
 <<codecs-overview>> lists, is a promise of the format's page and not of the
-core: hex, base32, base64 and percent write byte `i` after the characters it
-comes from are read, and base58, bech32 and the armor ask that the input and
-the output do not overlap.
+core: hex, base32 and base64 write byte `i` after the characters it comes from
+are read, and base58, bech32, the armor and percent ask that the input and the
+output do not overlap (percent's decode is Boost.URL's, which promises nothing
+of overlapping buffers).
 
 [#codecs-hex]
 === hex

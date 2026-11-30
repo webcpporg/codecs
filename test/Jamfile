@@ -157,8 +157,8 @@ codecs-run bech32_stream : bech32_stream_test.cpp : <define>WEBCPP_SECURE_TEST_W
 # functions as the oracle in 1000 random byte strings and over every CharSet its
 # headers name, its documentation's examples, every error and the lowest of two
 # (F26), every byte value as a character at each place of an escape against a
-# plain table, the bounds at SIZE_MAX, empty input in every form and a text
-# decoded into its own storage. Links Boost.URL's compiled library.
+# plain table, the bounds at SIZE_MAX and empty input in every form. Links
+# Boost.URL's compiled library.
 codecs-run percent : percent_test.cpp : <library>/webcpp/codecs//percent ;
 # percent as a stream (D20): every chunking equals the one-shot form and
 # Boost.URL's functions, its errors included; the protocol's states; a file in

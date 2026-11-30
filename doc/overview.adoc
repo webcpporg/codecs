@@ -73,7 +73,7 @@ typed decode gives the digest back as a `std::array`, and a fault is a value of
 | `<webcpp/codecs/percent.hpp>`
 | no
 | yes
-| yes
+| no
 | <<codecs-percent>>
 
 | `armor`

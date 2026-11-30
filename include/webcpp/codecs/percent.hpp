@@ -58,8 +58,8 @@ namespace webcpp::codecs::formats {
  `%` followed by a character that is no hex digit with @ref error::invalid_character, and a text
  that ends inside an escape with @ref error::invalid_length; a text that does both, as `"%g"`,
  gets @ref error::invalid_character, the lowest value. `options.disallow_null` is Boost.URL's,
- which neither its encode nor its decode reads. A text may be decoded into its own storage, for it
- is never shorter than its bytes.
+ which neither its encode nor its decode reads. Input and output must not overlap: the decode is
+ `boost::urls::decode`'s, which promises nothing of overlapping buffers.
 */
 struct percent_t {
     /** The format's name. */
@@ -372,11 +372,11 @@ struct codec<formats::percent_t> {
 
     /**
      Writes the bytes of `text_characters` at the start of `output_bytes`, as `boost::urls::decode`
-     does, after the whole text is found valid; `output_bytes` may be the text's own storage.
+     does, after the whole text is found valid.
 
      @param format_value The format.
      @param text_characters The text.
-     @param output_bytes The buffer.
+     @param output_bytes The buffer, which must not overlap the text.
      @return The bytes written, or the text's error as `decoded_size` gives it, else
      @ref error::output_too_small, with nothing written.
     */

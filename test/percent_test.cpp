@@ -13,8 +13,9 @@
 // holds a bad digit is invalid_character, the lowest value), the oracle's error mapped and that
 // rule applied; every byte value as a character at each place of an escape against a plain table,
 // with `char` signed (Review Focus 1); the bounds saturating at SIZE_MAX (Review Focus 2); empty
-// input in every form (Review Focus 3); a text decoded into its own storage (Review Focus 4). It is
-// not constant time. The program links Boost.URL's compiled library, which percent's target brings.
+// input in every form (Review Focus 3). Decoding in place (Review Focus 4) is none of percent's
+// forms: its decode is Boost.URL's, which promises nothing of overlapping buffers. It is not
+// constant time. The program links Boost.URL's compiled library, which percent's target brings.
 
 #include "support/counting.hpp"
 
@@ -588,41 +589,6 @@ void every_byte_round_trips() {
     BOOST_TEST(back.has_value() && back.value() == all_bytes);
 }
 
-/**
- Review Focus 4: a text decoded into its own storage gives the right bytes, which never run ahead
- of the characters; an invalid one leaves the storage as it was.
-*/
-void decoding_in_place() {
-    std::string_view const text = "a%20b+c%2Bd%e9%00%FFz~";
-    std::array<char, 22> buffer{};
-    std::ranges::copy(text, buffer.begin());
-    // The bytes are written over the characters, through an unsigned char, which may alias them.
-    std::span<std::uint8_t> const bytes{reinterpret_cast<std::uint8_t*>(buffer.data()),
-                                        buffer.size()};
-    std::string_view const expected{"a b+c+d\xe9\x00\xffz~", 12};
-    auto const written =
-        codecs::decode(formats::percent, std::string_view{buffer.data(), buffer.size()}, bytes);
-    BOOST_TEST(written.has_value() && written.value() == 12);
-    BOOST_TEST(std::ranges::equal(bytes.first(12), test::bytes_of(expected)));
-
-    // With a plus a space, and through the codec's own decode.
-    std::ranges::copy(text, buffer.begin());
-    auto const plus_written = codecs::codec<formats::percent_t>::decode(
-        formats::percent(urls::unreserved_chars, urls::encoding_opts(true)),
-        std::string_view{buffer.data(), buffer.size()}, bytes);
-    BOOST_TEST(plus_written.has_value() && plus_written.value() == 12);
-    BOOST_TEST(bytes[3] == ' ' && bytes[5] == '+');
-
-    // An invalid text: nothing is written.
-    std::ranges::copy(text, buffer.begin());
-    buffer[20] = '%';
-    buffer[21] = 'g';
-    auto const refused =
-        codecs::decode(formats::percent, std::string_view{buffer.data(), buffer.size()}, bytes);
-    BOOST_TEST(!refused.has_value() && refused.error() == codecs::error::invalid_character);
-    BOOST_TEST(std::string_view(buffer.data(), 20) == text.substr(0, 20));
-}
-
 /** Review Focus 3, the encodes: empty input in every form gives an empty result. */
 void empty_input_in_every_encode() {
     std::array<std::uint8_t, 0> const nothing{};
@@ -706,7 +672,6 @@ int main() {
     a_short_buffer();
     every_byte_value_as_a_character();
     every_byte_round_trips();
-    decoding_in_place();
     empty_input_in_every_encode();
     empty_text_in_every_decode();
     the_forms_of_the_core();
