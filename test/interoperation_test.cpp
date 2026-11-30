@@ -22,6 +22,7 @@
 #include "support/timing_seam.hpp"
 
 #include "support/base58_checksum.hpp"
+#include "support/guard_names.hpp"
 #include "support/samples.hpp"
 #include "support/steps.hpp"
 
@@ -208,9 +209,7 @@ void a_secret_payload_with_a_checksum() {
     // codecs' guard is the first entered; secure's comparison guard nests inside it, one for each
     // of decoded_size and decode, each comparing the checksum: three guards in all.
     BOOST_TEST_EQ(test::timing_all_entries, 3U);
-    BOOST_TEST(test::timing_first_entry != nullptr &&
-               std::string_view{test::timing_first_entry}.find("webcpp::codecs::decode(") !=
-                   std::string_view::npos);
+    BOOST_TEST(test::first_guard_in("webcpp::codecs::decode"));
     BOOST_TEST(decoded.has_value() && std::ranges::equal(test::bytes_in(decoded.value()), payload));
 
     reset_guards();

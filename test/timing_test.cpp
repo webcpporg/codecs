@@ -15,6 +15,7 @@
 
 #include "support/timing_seam.hpp"
 
+#include "support/guard_names.hpp"
 #include "support/timing_dit.hpp"
 
 #include "support/letters.hpp"
@@ -120,29 +121,6 @@ struct value_codec<timing::probe_format_t, timing::dit_probe> {
 namespace timing {
 namespace {
 
-/**
- Whether the first guard since the last reset is held by `function`, a qualified name, as the
- compiler spells it: the name whole, after a space or at the start, and before its parameters or
- template arguments (so that `webcpp::codecs::encode` is not `webcpp::codecs::encoded_size`).
-*/
-bool first_guard_in(std::string_view function) {
-    if (test::timing_first_entry == nullptr) {
-        return false;
-    }
-    std::string_view const spelled{test::timing_first_entry};
-    for (std::size_t at = spelled.find(function); at != std::string_view::npos;
-         at = spelled.find(function, at + 1)) {
-        std::size_t const after = at + function.size();
-        bool const starts = at == 0 || spelled[at - 1] == ' ';
-        bool const ends =
-            after < spelled.size() && (spelled[after] == '(' || spelled[after] == '<');
-        if (starts && ends) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /** Forgets the guards entered so far. */
 void reset_guards() {
     test::timing_entries = 0;
@@ -157,7 +135,7 @@ void expect_one_guard(char const* function, Operation operation) {
     operation();
     BOOST_TEST_EQ(test::timing_entries, 1U);
     BOOST_TEST_EQ(test::timing_all_entries, 1U);
-    BOOST_TEST(first_guard_in(function));
+    BOOST_TEST(test::first_guard_in(function));
 }
 
 /** Checks that `operation` entered no guard. */
