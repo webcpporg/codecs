@@ -23,8 +23,10 @@ specific to codecs.
 - The core (`codecs.hpp` and `detail/core/`) includes no format and no Boost.URL:
   `meta/include-boundaries.json` checks it, and checks that no header names another webcpp
   library but config and secure.
-- Constant-time code uses secure's building blocks alone: codecs keeps no guard, wipe, secret
-  type or constant-time primitive of its own.
+- Constant-time code uses secure's building blocks alone: codecs keeps no guard, no secret value
+  type and no wipe primitive of its own (`secure::timing_guard`, `secure::secret<N>`,
+  `secure::erase_secret`), and no constant-time primitive; its secret results (`secret_text`,
+  `secret_bytes` and the heap secret types) are built on them.
 - `detail` is not API: another library's header never includes it.
 
 ## The page and the examples
