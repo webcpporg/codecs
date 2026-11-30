@@ -20,6 +20,8 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/bech32.hpp>
+#include <webcpp/codecs/hex.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 #include <boost/system/error_code.hpp>
@@ -32,6 +34,8 @@
 #include <memory>
 #include <memory_resource>
 #include <span>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -490,6 +494,36 @@ void moved_from() {
 
 }  // namespace
 
+/**
+ A fault of the configuration of a format's transformer is reported by each's first call, whatever
+ it is, and by every call after, also after reset and in a moved stream, before any item is read.
+*/
+void configuration_fault_first() {
+    namespace formats = codecs::formats;
+    std::array<std::uint8_t, 2> const items{1, 2};
+    std::array<char, 128> output{};
+    output.fill('-');
+    auto by_send = codecs::each(codecs::encoder(formats::bech32(std::string(84, 'a'))));
+    BOOST_TEST(test::failed_with(by_send.send(items), codecs::error::invalid_prefix));
+    BOOST_TEST(test::failed_with(by_send.receive(output), codecs::error::invalid_prefix));
+    BOOST_TEST(test::failed_with(by_send.flush(), codecs::error::invalid_prefix));
+    by_send.reset();
+    BOOST_TEST(test::failed_with(by_send.send(items), codecs::error::invalid_prefix));
+    BOOST_TEST_EQ(output[0], '-');
+    auto moved = std::move(by_send);
+    BOOST_TEST(test::failed_with(moved.send(items), codecs::error::invalid_prefix));
+    BOOST_TEST(test::failed_with(by_send.send(items), codecs::error::invalid_prefix));
+    auto by_flush =
+        codecs::each(codecs::encoder(formats::bech32m("a\x7f"), codecs::secret_operation),
+                     codecs::capacity<128>);
+    BOOST_TEST(test::failed_with(by_flush.flush(), codecs::error::invalid_prefix));
+    // A format with no configuration converts each item.
+    auto good = codecs::each(codecs::encoder(formats::hex), codecs::capacity<2>);
+    BOOST_TEST(test::is_step(good.send(items), 1, codecs::flow::output_pending));
+    BOOST_TEST(test::is_step(good.receive(output), 2, codecs::flow::needs_input));
+    BOOST_TEST_EQ(std::string_view(output.data(), 2), "01");
+}
+
 int main() {
     types();
     per_item_images();
@@ -499,5 +533,6 @@ int main() {
     heap_form();
     heap_limits();
     moved_from();
+    configuration_fault_first();
     return boost::report_errors();
 }

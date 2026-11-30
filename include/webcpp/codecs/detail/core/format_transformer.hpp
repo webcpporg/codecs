@@ -502,6 +502,8 @@ public:
     }
 
 private:
+    friend struct detail::transformer_configuration_probe<format_encoder>;
+
     /** The format. */
     Format format_;
     /** The fault of the format's configuration, which every stream call returns. */
@@ -780,6 +782,8 @@ public:
     }
 
 private:
+    friend struct detail::transformer_configuration_probe<format_decoder>;
+
     /** The format. */
     Format format_;
     /** The fault of the format's configuration, which every stream call returns. */
@@ -805,6 +809,46 @@ struct is_secret<format_encoder<Format, Options>> : std::bool_constant<Options.s
 */
 template <class Format, stream_options Options>
 struct is_secret<format_decoder<Format, Options>> : std::bool_constant<Options.secret> {};
+
+namespace detail {
+
+/**
+ A format's encoder gives the fault of its format's configuration, which it asked when it was
+ made, to the composition that holds it, as `Format` with `Options`.
+*/
+template <class Format, stream_options Options>
+struct transformer_configuration_probe<format_encoder<Format, Options>> {
+    /**
+     The fault of the encoder's format's configuration.
+
+     @param transformer The encoder.
+     @return The fault, or `std::nullopt`.
+    */
+    [[nodiscard]] static std::optional<error> fault(
+        format_encoder<Format, Options> const& transformer) noexcept {
+        return transformer.configuration_fault_;
+    }
+};
+
+/**
+ A format's decoder gives the fault of its format's configuration, as the encoder does, as
+ `Format` with `Options`.
+*/
+template <class Format, stream_options Options>
+struct transformer_configuration_probe<format_decoder<Format, Options>> {
+    /**
+     The fault of the decoder's format's configuration.
+
+     @param transformer The decoder.
+     @return The fault, or `std::nullopt`.
+    */
+    [[nodiscard]] static std::optional<error> fault(
+        format_decoder<Format, Options> const& transformer) noexcept {
+        return transformer.configuration_fault_;
+    }
+};
+
+}  // namespace detail
 
 /**
  The stream of `over<Outer, Inner, Allocator>` when both links stream natively: the encoder is a

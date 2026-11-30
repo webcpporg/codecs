@@ -21,6 +21,9 @@
 #include "support/toy_media.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/armor.hpp>
+#include <webcpp/codecs/base58.hpp>
+#include <webcpp/codecs/bech32.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 #include <boost/system/error_code.hpp>
@@ -345,6 +348,45 @@ void transformer_error() {
 }
 
 /**
+ A fault of the configuration of a format's transformer is reported by buffered's first call,
+ whatever it is, and by every call after, also after reset and in a moved stream, before any input
+ is accepted; a format with no fault converts.
+*/
+void configuration_fault_first() {
+    namespace formats = codecs::formats;
+    std::array<std::uint8_t, 3> const input{1, 2, 3};
+    std::array<char, 64> output{};
+    output.fill('-');
+    auto by_receive = codecs::buffered(codecs::encoder(formats::armor("BAD\x01")));
+    BOOST_TEST(test::failed_with(by_receive.receive(output), codecs::error::invalid_prefix));
+    BOOST_TEST(test::failed_with(by_receive.send(input), codecs::error::invalid_prefix));
+    BOOST_TEST(test::failed_with(by_receive.flush(), codecs::error::invalid_prefix));
+    by_receive.reset();
+    BOOST_TEST(test::failed_with(by_receive.send(input), codecs::error::invalid_prefix));
+    BOOST_TEST_EQ(output[0], '-');
+    auto moved = std::move(by_receive);
+    BOOST_TEST(test::failed_with(moved.send(input), codecs::error::invalid_prefix));
+    BOOST_TEST(test::failed_with(by_receive.send(input), codecs::error::invalid_prefix));
+    // By send, by flush, in place, secret, and a decoder.
+    auto by_send = codecs::buffered(codecs::encoder(formats::armor(std::string(65, 'A'))),
+                                    codecs::capacity<8>);
+    BOOST_TEST(test::failed_with(by_send.send(input), codecs::error::invalid_prefix));
+    auto by_flush = codecs::buffered(codecs::decoder(formats::bech32(std::string(84, 'a'))));
+    BOOST_TEST(test::failed_with(by_flush.flush(), codecs::error::invalid_prefix));
+    auto secret = codecs::buffered(
+        codecs::encoder(formats::bech32m("a\x7f"), codecs::secret_operation), codecs::capacity<8>);
+    BOOST_TEST(test::failed_with(secret.send(input), codecs::error::invalid_prefix));
+    // A chain's configuration is its links': base58 over a bad armor, through buffered.
+    auto chain =
+        codecs::buffered(codecs::encoder(codecs::over{formats::armor("BAD\x01"), formats::base58}));
+    BOOST_TEST(test::failed_with(chain.send(input), codecs::error::invalid_prefix));
+    // A good configuration converts.
+    auto good = codecs::buffered(codecs::encoder(formats::armor("X")));
+    BOOST_TEST(test::is_step(good.send(input), 3, codecs::flow::needs_input));
+    BOOST_TEST(test::is_flow(good.flush(), codecs::flow::output_pending));
+}
+
+/**
  The heap form: every allocation goes to the arena, the output sized by the transformer's bound;
  reset keeps the storage, so that the same input again allocates nothing more.
 */
@@ -519,6 +561,7 @@ int main() {
     past_the_capacity();
     protocol_edges();
     transformer_error();
+    configuration_fault_first();
     heap_form();
     heap_growth();
     heap_limits();

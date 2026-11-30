@@ -198,6 +198,10 @@ item's error is reported with that item, by the `receive` that transforms it.
 `flush`: a conversion that cannot stream has the whole input as its minimal
 state. `send` copies what it accepts, `receive` before `flush` gives nothing,
 and a fault, the transformer's or the input's length, is reported by `flush`.
+A fault of the configuration of a format's transformer they hold,
+`buffered(encoder(formats::armor(label)))` with a label outside RFC 7468's
+grammar, is not a fault of the data: both report it from their first call, as
+the transformer itself does, and keep it after `reset`.
 
 Both take their storage in place or from an allocator:
 `each(transformer, codecs::capacity<N>)` and `buffered(transformer, codecs::capacity<N>)`

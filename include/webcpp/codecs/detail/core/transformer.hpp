@@ -19,6 +19,7 @@
 
 #include <concepts>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <type_traits>
 
@@ -225,6 +226,25 @@ concept has_max_output_size = requires(std::size_t input_size) {
 template <class T, std::size_t InputSize = 1>
 concept has_constant_max_output_size = has_max_output_size<T> && requires {
     typename std::integral_constant<std::size_t, T::max_output_size(InputSize)>;
+};
+
+/**
+ How a composition that holds a one-shot transformer (`buffered`, `each`) asks it for the fault of
+ its configuration, which it reports from its first call, before any data: none for a transformer
+ that has no configuration; a format's transformer gives its format's (format_transformer.hpp).
+
+ @tparam T The transformer's type.
+*/
+template <class T>
+struct transformer_configuration_probe {
+    /**
+     The fault of `transformer`'s configuration.
+
+     @return `std::nullopt`.
+    */
+    [[nodiscard]] static constexpr std::optional<error> fault(T const& /*transformer*/) noexcept {
+        return std::nullopt;
+    }
 };
 
 }  // namespace detail

@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -451,7 +452,10 @@ struct buffered_storage<T, capacity_t<N>> {
  need: a short span is never an error. A `receive` never writes from two items, and
  `completed_items()` counts the items fully delivered, so that a caller whose output is bytes sees
  each item's boundary. An item's error is reported by the `receive` that transforms it, which
- writes nothing, and every later call returns it until `reset`. `flush` has nothing to gather: it
+ writes nothing, and every later call returns it until `reset`. A fault of `T`'s configuration (a
+ format's transformer's, `codecs::each(codecs::decoder(formats::bech32(part)))` with a bad part) is
+ asked when the stream is made and reported by its first call, whatever it is, and by every call
+ after, also after `reset`, before any item is read. `flush` has nothing to gather: it
  returns `flow::output_pending` while an item is pending and `flow::finished` once the last item is
  received.
 
@@ -534,7 +538,9 @@ public:
      @param storage `codecs::capacity<N>`, or the allocator of the item storage.
     */
     each(T transformer, Storage const& storage) noexcept(nothrow_construction)
-        : transformer_(std::move(transformer)), output_(storage) {}
+        : transformer_(std::move(transformer)),
+          configuration_fault_(detail::transformer_configuration_probe<T>::fault(transformer_)),
+          output_(storage) {}
 
     /**
      A copy borrows the item `other` borrows; a secret stream is not copyable (D21).
@@ -563,6 +569,7 @@ public:
     each(each&& other) noexcept(std::is_nothrow_move_constructible_v<T> &&
                                 std::is_nothrow_move_constructible_v<output_storage>)
         : transformer_(std::move(other.transformer_)),
+          configuration_fault_(other.configuration_fault_),
           output_(std::move(other.output_)),
           item_(other.item_),
           stored_(other.stored_),
@@ -586,6 +593,7 @@ public:
             // The output this stream held goes before it takes the other's.
             wipe_storage();
             transformer_ = std::move(other.transformer_);
+            configuration_fault_ = other.configuration_fault_;
             output_ = std::move(other.output_);
             item_ = other.item_;
             stored_ = other.stored_;
@@ -618,6 +626,9 @@ public:
     */
     [[nodiscard]] result<step> send(std::span<input_type const> input) noexcept {
         secure::timing_guard const timing_scope{secret};
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         if (error_) {
             return error_;
         }
@@ -638,6 +649,9 @@ public:
     */
     [[nodiscard]] result<step> receive(std::span<output_type> output) noexcept(nothrow_receive) {
         secure::timing_guard const timing_scope{secret};
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         if (error_) {
             return error_;
         }
@@ -684,6 +698,9 @@ public:
     */
     [[nodiscard]] result<flow> flush() noexcept {
         secure::timing_guard const timing_scope{secret};
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         if (error_) {
             return error_;
         }
@@ -752,6 +769,8 @@ private:
 
     /** The one-shot transformer. */
     T transformer_;
+    /** The fault of `T`'s configuration, which every call returns, also after `reset`. */
+    std::optional<error> configuration_fault_;
     /** The storage of one item's output. */
     output_storage output_;
     /** The item `send` accepted, the caller's until it is delivered; empty when none is. */
@@ -819,7 +838,10 @@ struct is_secret<each<T, Storage>> : std::bool_constant<is_secret_v<T>> {};
  the whole input into the output storage and returns `flow::output_pending` while output remains,
  `flow::finished` when none does; `receive` then delivers the output over as many receives as the
  caller's spans need. A fault, `T`'s or the input's length, is reported by `flush`, and every later
- call returns it until `reset`.
+ call returns it until `reset`. A fault of `T`'s configuration (a format's transformer's,
+ `codecs::buffered(codecs::encoder(formats::armor(label)))` with a bad label) is asked when the
+ stream is made and reported by its first call, whatever it is, and by every call after, also
+ after `reset`, before any input is accepted.
 
  With `codecs::capacity<N>`, the storage holds `N` input elements and `T::max_output_size(N)`
  output elements in place, which `T` must state as a constant expression at `N` (a `static_assert`
@@ -913,7 +935,10 @@ public:
      @param storage `codecs::capacity<N>`, or the allocator of the storage.
     */
     buffered(T transformer, Storage const& storage) noexcept(nothrow_construction)
-        : transformer_(std::move(transformer)), input_(storage), output_(storage) {}
+        : transformer_(std::move(transformer)),
+          configuration_fault_(detail::transformer_configuration_probe<T>::fault(transformer_)),
+          input_(storage),
+          output_(storage) {}
 
     /**
      A copy holds what `other` holds; a secret stream is not copyable (D21).
@@ -943,6 +968,7 @@ public:
                                         std::is_nothrow_move_constructible_v<input_storage> &&
                                         std::is_nothrow_move_constructible_v<output_storage>)
         : transformer_(std::move(other.transformer_)),
+          configuration_fault_(other.configuration_fault_),
           input_(std::move(other.input_)),
           output_(std::move(other.output_)),
           stored_(other.stored_),
@@ -965,6 +991,7 @@ public:
             // The storage this stream held goes before it takes the other's.
             wipe_storage();
             transformer_ = std::move(other.transformer_);
+            configuration_fault_ = other.configuration_fault_;
             input_ = std::move(other.input_);
             output_ = std::move(other.output_);
             stored_ = other.stored_;
@@ -997,6 +1024,9 @@ public:
     */
     [[nodiscard]] result<step> send(std::span<input_type const> input) noexcept(nothrow_send) {
         secure::timing_guard const timing_scope{secret};
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         if (error_) {
             return error_;
         }
@@ -1015,6 +1045,9 @@ public:
     */
     [[nodiscard]] result<step> receive(std::span<output_type> output) noexcept(nothrow_receive) {
         secure::timing_guard const timing_scope{secret};
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         if (error_) {
             return error_;
         }
@@ -1037,6 +1070,9 @@ public:
     */
     [[nodiscard]] result<flow> flush() noexcept(nothrow_flush) {
         secure::timing_guard const timing_scope{secret};
+        if (configuration_fault_) {
+            return *configuration_fault_;
+        }
         if (error_) {
             return error_;
         }
@@ -1102,6 +1138,8 @@ private:
 
     /** The one-shot transformer. */
     T transformer_;
+    /** The fault of `T`'s configuration, which every call returns, also after `reset`. */
+    std::optional<error> configuration_fault_;
     /** The input accumulated. */
     input_storage input_;
     /** The output of the whole input, after `flush`. */
