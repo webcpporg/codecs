@@ -1,0 +1,106 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#codecs-writing-a-transformer]
+== Writing a transformer of other data
+
+The two transformer concepts (<<codecs-streams>>) are about any data, and
+`pipe`, `drain`, `each` and `buffered` take any transformer that satisfies
+them: a decoder of video packets, a resampler of audio, a parser that turns bytes
+into records. The program below is a toy of that kind, with elements that are
+neither bytes nor characters: a `packet` becomes a `frame` through a stream
+transformer, a `frame` becomes bytes through a one-shot transformer, and the
+bytes become hex through the library's own encoder.
+
+[source,cpp]
+----
+include::{examples}/toy_frames.cpp[tag=main,indent=0]
+----
+
+[listing]
+----
+include::{examples}/toy_frames.expected[]
+----
+
+=== A stream transformer
+
+`packets_to_frames` has `input_type`, `output_type`, and the four calls. It
+holds each frame back until the next packet, as a decoder that reorders frames
+does, so that a frame comes out one packet late and the last one comes out at
+`flush`.
+
+[source,cpp]
+----
+include::{examples}/toy_frames.cpp[tag=stream,indent=0]
+----
+
+What the protocol asks of a transformer, which the concept cannot check:
+
+* `send` accepts input only in `needs_input`, and borrows what it accepts: the
+  caller keeps it alive and unchanged until the transformer reports
+  `needs_input` or `finished`. A transformer may copy what it needs and free the
+  input at once, as this one does.
+* `receive` writes at most the span's size, and returns the count and the state.
+* `flush` ends the input; after it nothing is accepted until `reset`.
+* A fault of the data is reported once, after `flush`, by the first call that has
+  processed the whole input, and then by every call until `reset`. This toy has
+  none; a decoder of corrupt data returns its error from `flush` or from the
+  `receive` that reaches the end, writes nothing in that call, and expects the
+  caller to discard what it delivered before.
+* `reset` is `noexcept` and returns the transformer to `needs_input` with nothing
+  borrowed or pending.
+* A moved-from transformer is in the state `reset` leaves, which the move
+  operations here make explicit; a defaulted move of a transformer that holds
+  state would leave the old state in the source, and `pipe`, `each` and
+  `buffered` move their transformers.
+* A secret transformer, one whose elements are secret, specializes
+  `codecs::is_secret` and wipes its state by `secure::erase_secret`, as the
+  formats' streams do (<<codecs-writing-a-format>>).
+
+=== A one-shot transformer
+
+`frame_to_bytes` converts a whole input at once: it writes all of its output or
+nothing, and a short output is `output_too_small`.
+
+[source,cpp]
+----
+include::{examples}/toy_frames.cpp[tag=one_shot,indent=0]
+----
+
+A one-shot transformer may state `max_output_size(n)`, a bound on the output of
+`n` input elements, as a constant expression where it can, and `output_size(input)`,
+the exact size. `each(transformer, codecs::capacity<N>)` and
+`buffered(transformer, codecs::capacity<N>)` hold their storage in place and need
+the bound as a constant expression (without it the build stops, and only the
+allocator form handles that case), where `N` counts the output elements of one
+item for `each` and the elements held for `buffered`; a bound of the object's own, a
+non-static `max_output_size`, is not read, and such a transformer is sized by
+doubling. It may state `static constexpr bool constant_time`, read by
+`codecs::is_constant_time_v`.
+
+=== Joining them
+
+`each(transformer)` is a stream of a one-shot transformer that converts every
+element of the input on its own; `buffered(transformer)` accumulates the whole
+input and converts at `flush`. `pipe` joins streams whose element types agree:
+the first's `output_type` is the second's `input_type`, or both are a byte or a
+character type. The program's pipeline is
+`pipe(packets_to_frames, each(frame_to_bytes{}, capacity<6>), encoder(formats::hex))`,
+and joining the wrong pair, `pipe(encoder(formats::hex), packets_to_frames)`, stops
+the build with a message that names `char` and `packet` and says that the first
+transformer's output is not the second's input.
+
+=== Pitfalls
+
+* A one-shot transformer that is not a stream cannot be piped or drained: pass it
+  through `each` or `buffered`, and the message of a `pipe` or `drain` of a
+  one-shot transformer names both.
+* `buffered` converts at `flush` and reports an error there; a one-shot
+  transformer whose input is huge wants an allocator, or a larger
+  `codecs::capacity<N>`.
+* A pipe must not be moved between a `receive` that reports `output_pending` and
+  the next `needs_input` or `finished`, unless it has reported an error: the
+  second part may borrow the intermediate (<<codecs-streams>>).

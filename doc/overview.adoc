@@ -1,0 +1,172 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#codecs-overview]
+== What codecs is, and is not
+
+A program converts bytes to text and back all the time: a digest as hex, a key
+as base64, an address as base58, a URL's segment as percent-encoding, a
+certificate as a PEM file. codecs gives that one contract, for every format and
+for every way of calling it. A format is a value, `codecs::formats::hex`; an
+operation is a function of it, `codecs::encode(format, bytes)` and
+`codecs::decode(format, text)`; and where the result goes is a token, so that
+the same call fills a `std::string`, a buffer on the stack, a `std::pmr::string`
+or Boost.URL's own string tokens. The same formats run as streams, a chunk at a
+time, and the transformers that run them accept data of any type: codecs is
+also the contract of a decoder of video packets, which no format here is.
+
+[source,cpp]
+----
+include::{examples}/digest_hex.cpp[tag=quick,indent=0]
+----
+
+The digest's size is part of its type, so the result is a `text<64>` held in
+place: no allocation, and the text is a `std::string_view` when asked. The
+typed decode gives the digest back as a `std::array`, and a fault is a value of
+`codecs::error`, never an exception.
+
+=== The formats
+
+[cols="2,3,2,2,2,2",options="header"]
+|===
+| Format | Header | Constant time | Streams natively | Decodes in place | See
+
+| `hex`
+| `<webcpp/codecs/hex.hpp>`
+| always
+| yes
+| yes
+| <<codecs-hex>>
+
+| `base32`, `base32hex`
+| `<webcpp/codecs/base32.hpp>`
+| always
+| yes
+| yes
+| <<codecs-base32>>
+
+| `base64`, `base64url`
+| `<webcpp/codecs/base64.hpp>`
+| always
+| yes
+| yes
+| <<codecs-base64>>
+
+| `base58`, `basic_base58<N, Alphabet, Checksum>`
+| `<webcpp/codecs/base58.hpp>`
+| when the operation is secret
+| through `buffered` only
+| no
+| <<codecs-base58>>
+
+| `bech32`, `bech32m`, `basic_bech32<Variant, N, Data>`
+| `<webcpp/codecs/bech32.hpp>`
+| always
+| yes, holding its text until the checksum is checked
+| no
+| <<codecs-bech32>>
+
+| `percent`
+| `<webcpp/codecs/percent.hpp>`
+| no
+| yes
+| no
+| <<codecs-percent>>
+
+| `armor`
+| `<webcpp/codecs/armor.hpp>`
+| its payload, always; its structure is public
+| yes
+| no
+| <<codecs-armor>>
+|===
+
+The core, `<webcpp/codecs.hpp>`, registers no format: a program includes the
+header of each format it names, and a format named without its header is an
+undeclared name. Every name is in `webcpp::codecs`, the formats in
+`webcpp::codecs::formats`, the tokens in `webcpp::codecs::tokens` and the
+`std::pmr` aliases of the secret types in `webcpp::codecs::pmr`;
+`webcpp::codecs::detail` is not API, and no header of another library includes
+a header of `detail/`.
+
+A program names the target `/webcpp/codecs//codecs` in its Jamfile, as it names
+any library of webcpp, and `/webcpp/codecs//percent` when it includes
+`<webcpp/codecs/percent.hpp>`, which adapts Boost.URL and links its compiled
+code. codecs is header-only, builds on webcpp's config and secure and on
+Boost's headers, and nothing else is built for a program that does not use
+percent-encoding.
+
+[listing]
+----
+exe app : app.cpp /webcpp/codecs//codecs ;
+exe url_app : url_app.cpp /webcpp/codecs//percent ;
+----
+
+[#codecs-errors]
+=== Errors are values
+
+Every function that can fail returns `boost::system::result<T>`, and the error
+is a value of `codecs::error` in the category `webcpp.codecs`, in every build.
+The values are fixed and never reused:
+
+[cols="1,3,5",options="header"]
+|===
+| Value | Name | When
+
+| 1 | `invalid_character` | a character is outside the format's alphabet (a byte of 128 or more included), or a word of bech32 is above 31
+| 2 | `invalid_length` | the length is one no encoding of the format has, or a typed decode into a `std::array` finds another number of bytes than the array's size
+| 3 | `invalid_padding` | the padding is missing, misplaced or not zero: base32 and base64's `=` and trailing bits, bech32's padding bits
+| 4 | `checksum_mismatch` | the checksum of bech32 or of a base58 with a checksum is wrong
+| 5 | `invalid_prefix` | the human-readable part or the label is not the format's, or is a fault of the format's configuration
+| 6 | `mixed_case` | a bech32 text holds both cases
+| 7 | `output_too_small` | the buffer or the token's capacity is shorter than the result
+| 8 | `input_too_long` | the input, or the result's bound, is longer than the format or the platform's `std::size_t` allows
+|===
+
+A text with several faults reports the one with the lowest value, so that the
+error does not depend on where a decoder looked first. A fault of the format's
+configuration, a bech32 human-readable part of 84 characters or an armor label
+that is no label, is reported first, before any data is read, in every form: a
+one-shot call and the first call of a stream. A value codec may return an error
+code of its own library's category, which reaches the caller unchanged.
+
+[#codecs-exceptions]
+=== Exceptions
+
+codecs throws nothing of its own, with exceptions on and off: data and
+configuration errors are values (above), and `WEBCPP_CODECS_NO_EXCEPTIONS` is
+defined when webcpp has no exceptions, or when a program defines it alone, and
+changes nothing in what a function returns. What can throw is an allocator.
+When a program gives codecs an allocator, an exception the allocator throws
+reaches the caller unchanged, out of the functions that allocate, which are not
+`noexcept`: the forms that return a `std::string` or a `std::vector`, the
+tokens `return_string`, `append_to`, `assign_to` and `secret` with a heap
+result, `each` and `buffered` with an allocator, and `over` with a heap
+intermediate. Every other function is `noexcept`, the buffer forms, the in-place results and
+the stream calls of the native formats among them. A token is untouched, and every secret buffer
+wiped, when an allocation throws (<<codecs-allocators>>).
+
+Without exceptions the allocator's failure follows the build's handler, and
+codecs adds no handling of its own. codecs' own headers read a result with
+`unsafe_value()` and never call `value()`; but Boost.System's `result` is
+checked on `value()`, on `+operator*+` and on `+operator->+`, so a program that
+reads a result of codecs that way, with exceptions off, links
+`/webcpp//throw_exception`, webcpp's handler for `boost::throw_exception`, or
+the link fails on that undefined symbol.
+
+[#codecs-not]
+=== What codecs is not
+
+* It is not a cryptographic library. It converts, and keeps the conversion of a
+  secret from leaking its timing or staying in memory (<<codecs-secrecy>>); it
+  holds no algorithm.
+* It defines no checksum algorithm. base58's checksum is a type a program
+  gives, and webcpp::hash's double SHA-256 is the one Bitcoin uses.
+* It applies no protocol's rules: not segwit's versions, program sizes or
+  networks' prefixes, nor Lightning's fields (<<codecs-bech32>>), which a
+  future webcpp::bitcoin owns.
+* It is not a text-processing library. A decode takes the format's canonical
+  text and nothing else: no whitespace, no other alphabet, no missing padding.

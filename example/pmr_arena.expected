@@ -1,0 +1,4 @@
+pmr::string: 200 characters, from the arena: yes
+codecs::pmr::secret_string: 200 characters
+append_to a pmr::string: id=00010203
+std::bad_alloc reached the caller; the string still holds kept

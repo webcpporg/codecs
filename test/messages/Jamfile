@@ -1,0 +1,52 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+# Each message test in a directory of its own (secure's form): a directory's
+# Jamfile gives its case the requirements that raise the message, and nothing
+# else. Each case is a clang message test on native, wasip2 and wasip3, and a
+# compile-fail test of the same source, <name>_refused, where the message test
+# is not built (gcc and MSVC natively, and Emscripten), so that every compiler
+# sees the build stop.
+
+build-project forgotten_header ;
+build-project refused_size ;
+build-project refused_decode ;
+build-project refused_pair ;
+build-project refused_encode ;
+build-project refused_encode_only ;
+build-project refused_input ;
+build-project refused_token ;
+build-project refused_allocator ;
+build-project refused_secret_overload ;
+build-project refused_secret_parameters ;
+build-project refused_secret_value_overload ;
+build-project refused_configuration_fault ;
+build-project refused_member_configuration_fault ;
+build-project refused_encode_fault ;
+build-project refused_member_encode_fault ;
+build-project secret_each_not_wipeable ;
+build-project secret_buffered_not_wipeable ;
+build-project secret_pipe_not_wipeable ;
+build-project pipe_incompatible ;
+build-project pipe_one_shot ;
+build-project piped_incompatible ;
+build-project each_capacity_too_small ;
+build-project each_without_bound ;
+build-project buffered_without_bound ;
+build-project buffered_bound_not_constant ;
+build-project buffered_capacity_past_bound ;
+build-project encoder_of_value_format ;
+build-project encoder_of_value_over ;
+build-project capacity_without_hold ;
+build-project capacity_of_zero ;
+build-project drain_of_one_shot ;
+build-project refused_pair_hex ;
+build-project bech32_maximum_length_too_small ;
+build-project bech32_capacity_above_maximum ;
+build-project drain_of_base58 ;
+build-project base58_alphabet_not_distinct ;
+build-project base58_with_checksum_unseen ;
+build-project pipe_char_to_packet ;

@@ -1,0 +1,4 @@
+Written by OpenSSL 4.1.0 (PEM_write_bio through `openssl x509`), the armor's oracle (ruling R8),
+from RFC 7468's Figure 6, which it equals byte for byte:
+
+    openssl x509 -in rfc7468-figure-06-certificate.pem -out openssl-x509-certificate.pem

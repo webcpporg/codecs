@@ -1,0 +1,110 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#codecs-tokens]
+== Tokens: where a result goes
+
+`codecs::encode(format, input, token)` and `codecs::decode(format, text, token)`
+take a token that says where the result goes and what it is, and return
+`result<typename Token::result_type>`. With no token the result is the default
+one (<<codecs-results>>). The tokens are the model of Boost.URL's string tokens,
+so that the tokens of Boost.URL work unchanged, in both directions: for a
+decode the bytes arrive as characters, or into a `std::vector<std::uint8_t>`.
+
+[cols="2,3,3",options="header"]
+|===
+| Token | What it does | Result
+
+| `tokens::automatic`
+| the default token, what the call without one means
+| the default result
+
+| `tokens::return_string`, `tokens::return_string(allocator)`
+| builds a string, of the allocator when one is given
+| `std::basic_string<char, std::char_traits<char>, A>`
+
+| `tokens::append_to(target)`
+| appends to a `std::basic_string` of any traits and allocator, and for a decode to a `std::vector<std::uint8_t>` of any allocator, using the container's allocator
+| a reference to `target`
+
+| `tokens::assign_to(target)`
+| replaces the container's content with the result, which is converted aside first, so that the input may be a part of the target
+| a reference to `target`
+
+| `tokens::fixed<N>`
+| holds up to `N` elements in place
+| `text<N>` from `encode`, `bytes<N>` from `decode`
+
+| `tokens::secret`, `tokens::secret(allocator)`
+| makes the operation secret, whatever the input is (<<codecs-secrecy>>)
+| `secret_text<N>` or `secret_bytes<N>` where the size is known at compile time, else the heap types of the allocator
+|===
+
+[source,cpp]
+----
+include::{examples}/tokens.cpp[tag=main,indent=0]
+----
+
+[listing]
+----
+include::{examples}/tokens.expected[]
+----
+
+=== The order of the checks
+
+A call checks in a fixed order, which every token shares: a fault of the
+format's configuration first, then a fault the format's encode has (bech32 with
+no human-readable part, a text past its longest or a word above 31, the armor
+with no label), whatever the input's size, then every other check of the input
+(an input whose result does not fit in `std::size_t` is `input_too_long`, a
+text is checked whole), then the token's `capacity` against the exact size
+(`output_too_small`),
+then one `prepare` with the exact size, the conversion, and one `result`. A
+token is untouched when a check fails. A token of codecs' is untouched, too, when
+the conversion fails after `prepare`, which a value codec's own error does:
+`append_to` is put back as it was, `assign_to` converts into a scratch and copies
+it into the container only on success (the scratch is in place when the bound is
+known at compile time and at most 4096 elements, and the container's allocator's
+otherwise), and `return_string` builds nothing the caller sees.
+
+=== A token of the program's own
+
+A text token has `result_type`, `prepare(n)` returning `char*` for exactly `n`
+characters, and `result()`; a byte token, for the bytes of a decode or of a
+value codec of bytes, returns a pointer to a one-byte element from `prepare`.
+codecs calls `prepare` at most once, with the exact size, after every check has
+passed, then `result` once. A `static constexpr std::size_t capacity` is
+compared before `prepare`, and a `static constexpr bool secret` set to true
+makes the operation secret.
+
+[source,cpp]
+----
+include::{examples}/tokens.cpp[tag=own_token,indent=0]
+----
+
+=== Boost.URL's tokens
+
+Boost.URL's `string_token::return_string`, `append_to` and `assign_to` of a
+`std::string` are tokens as they are. A program that includes
+`<boost/url/grammar/string_token.hpp>` and names `/webcpp/codecs//percent`, as the
+percent example does (<<codecs-percent>>), appends a conversion to a URL under
+construction with `boost::urls::string_token::append_to(url)`, in the same call
+Boost.URL's own functions use. An invalid decode leaves the string unchanged.
+
+=== Pitfalls
+
+* A token of codecs' that the pair does not take stops the build with a message
+  that names the token's type: `append_to` of a `std::vector` is for decode, not
+  encode.
+* `append_to` and `assign_to` take the container by reference and give it back
+  by reference: the result is valid as long as the container is. The input must
+  not be a part of the container for `append_to`.
+* A token of the program's own that receives a secret's text keeps it, and
+  wiping it is the program's job; a token whose `secret` is true makes the
+  operation secret even when its input is public. A secret input into
+  `return_string` gives a `std::string` as asked, which the caller erases.
+* A call with an allocator in its token allocates, and so it is not `noexcept`
+  (<<codecs-allocators>>); `fixed<N>` and the in-place `secret` are.

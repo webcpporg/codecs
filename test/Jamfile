@@ -1,0 +1,271 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+project : requirements <library>/webcpp/codecs//codecs ;
+
+import webcpp regex ;
+
+webcpp.targets native wasip2 wasip3 emscripten ;
+
+# Every program that runs, runs with exceptions on and off, and every check
+# that compiles, compiles both ways: the second has the suffix _no_exceptions
+# and is built with exception-handling=off.
+rule codecs-run ( name : sources + : requirements * : targets * )
+{
+    webcpp.run $(name) : $(sources) : $(requirements) : $(targets) ;
+    webcpp.run $(name)_no_exceptions : $(sources)
+      : $(requirements) <exception-handling>off : $(targets) ;
+}
+rule codecs-compile ( name : sources + : requirements * : targets * )
+{
+    webcpp.compile $(name) : $(sources) : $(requirements) : $(targets) ;
+    webcpp.compile $(name)_no_exceptions : $(sources)
+      : $(requirements) <exception-handling>off : $(targets) ;
+}
+
+webcpp.headers-alone codecs : ../include :
+    codecs.hpp codecs/config.hpp codecs/detail/core/*.hpp
+    codecs/hex.hpp codecs/base32.hpp codecs/base58.hpp codecs/base64.hpp codecs/bech32.hpp
+    codecs/armor.hpp
+    codecs/detail/formats/*.hpp ;
+# percent.hpp alone includes Boost.URL, whose decode is compiled: its target.
+webcpp.headers-alone codecs : ../include : codecs/percent.hpp
+  : <library>/webcpp/codecs//percent ;
+
+# config.hpp defines WEBCPP_CODECS_NO_EXCEPTIONS exactly when webcpp has no
+# exceptions, keeps it when a developer defines it, and defines it when
+# WEBCPP_NO_EXCEPTIONS is; it declares webcpp::codecs::formats.
+webcpp.compile config : config_test.cpp ;
+webcpp.compile config_no_exceptions : config_test.cpp : <exception-handling>off ;
+webcpp.compile config_all_off : config_test.cpp
+  : <define>WEBCPP_NO_EXCEPTIONS <define>WEBCPP_TEST_CODECS_ALL_OFF ;
+webcpp.compile config_developer_defined : config_test.cpp
+  : <define>WEBCPP_CODECS_NO_EXCEPTIONS <define>WEBCPP_TEST_CODECS_DEVELOPER_DEFINED ;
+
+# The errors: eight fixed values, the category webcpp.codecs, their messages.
+codecs-run error : error_test.cpp ;
+
+# The concepts: formats, inputs, static sizes, the pairs that convert.
+codecs-run contract : contract_test.cpp ;
+# The sizes and the buffer forms: B23's order, nothing written on an error.
+codecs-run sizes : sizes_test.cpp ;
+# The fixed results text<N> and bytes<N>: regular, by content, the view of
+# an lvalue only.
+codecs-run results : results_test.cpp ;
+# The secret results in place, secret_text<N> and secret_bytes<N>: move-only,
+# copied by clone(), wiped on a move and on destruction, as secure's wipe seam
+# records it.
+codecs-run secret_fixed : secret_fixed_test.cpp
+  : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# The secret results on the heap, with any allocator: every buffer wiped before
+# the allocator gets it back, the old one on growth included; the propagation of
+# std::allocator_traits; the approved spellings.
+codecs-run secret_heap : secret_heap_test.cpp
+  : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# Secret operations (D10): by the value, the value codec, the token or the
+# requested type; D9's secret column; the secret_tag overloads of a codec and
+# of a value codec (R7); every temporary of the core wiped, as secure's wipe
+# seam records it; the fixed secret forms allocate nothing.
+codecs-run secret_operation : secret_operation_test.cpp
+  : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# The timing guard of a secret operation: one guard of codecs' for each, none
+# for a public one, as secure's timing seam records it; DIT set inside where the
+# CPU has it.
+codecs-run timing : timing_test.cpp ;
+# over (D11): a format of two links; its intermediate in place or from its
+# allocator, wiped when the chain is secret, as secure's wipe seam records it;
+# the links' secret overloads (R7) run in a secret chain.
+codecs-run over : over_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# The conversion contract (D17, D18): the transformer concepts, the stream
+# protocol's states over a stream transformer of the tests' own, the tags and
+# the traits the compositions read.
+codecs-run transformer : transformer_test.cpp ;
+# The toy media types: transformers of packets, frames and images, no byte or
+# character among their elements, satisfy the contract.
+codecs-run toy_media : toy_media_test.cpp ;
+# pipe (D19): two stream transformers composed by their element types alone,
+# with an intermediate in place; the first error of either is the pipe's; a
+# moved-from pipe starts again.
+codecs-run pipe : pipe_test.cpp ;
+# drain (D19): the pieces a sink is given, through drain's own buffer, a
+# capacity or the caller's span; a sink's error stops it.
+codecs-run drain : drain_test.cpp ;
+# each (D19, D22): a one-shot transformer as a stream, one input element an
+# item; frames to images and to bytes, in place and from an allocator; an
+# item's error with its item; a moved-from each starts again.
+codecs-run each : each_test.cpp ;
+# buffered (D19, D22): a one-shot transformer as a stream that accumulates until
+# flush, in place and from an allocator; input_too_long past the capacity; the
+# heap form's sizing; a moved-from buffered starts again.
+codecs-run buffered : buffered_test.cpp ;
+# The formats as transformers (D20): encoder and decoder, one-shot always and
+# streaming through stream_codec, on letters; every chunking equals the
+# one-shot form; the protocol's error rules (D18, B23, B44); over's stream
+# through a pipe of its links; a moved-from transformer restarts.
+codecs-run format_transformer : format_transformer_test.cpp ;
+# Secret streams (D21): a transformer made with secret_operation, or of a secret
+# part (pipe, each, buffered), is move-only, enters a guard of codecs' in each
+# call, as secure's timing seam records it, with DIT set inside where the CPU
+# has it, and wipes its pending state on reset, on destruction and on a move,
+# as secure's wipe seam records it; a drain of one wipes its buffer.
+codecs-run secret_stream : secret_stream_test.cpp
+  : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# hex (D13): RFC 4648's base16 vectors in either case, the spec's scenarios on
+# hex, every byte value as a character at each place of a pair, the bounds at
+# SIZE_MAX, empty input in every form and a text decoded into its own storage.
+codecs-run hex : hex_test.cpp ;
+# hex as a stream (D20): every chunking equals the one-shot form, its errors
+# included; the protocol's states; a file in fixed chunks with no heap; a
+# moved-from stream restarts; a secret stream's carries wiped, as secure's wipe
+# seam records it.
+codecs-run hex_stream : hex_stream_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# base32 and base32hex (D13): RFC 4648's vectors in both alphabets and both
+# paddings, from either case, every error of the format and the lowest of two
+# faults, every byte value as a character at every place of a group against a
+# plain reference, a text decoded in its own storage, the bounds at SIZE_MAX.
+codecs-run base32 : base32_test.cpp ;
+# base32 as a stream (D20): every chunking equals the one-shot form, its errors
+# come after flush, a secret stream's pending state is wiped as secure's wipe
+# seam records it.
+codecs-run base32_stream : base32_stream_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+
+# base64 and base64url (D13): RFC 4648's vectors in both alphabets and both
+# paddings, every error of the format, every byte value as a character at each
+# place of a group against a plain reference, the bounds at SIZE_MAX, empty
+# input in every form and a text decoded into its own storage.
+codecs-run base64 : base64_test.cpp ;
+# base64 as a stream (D20): every chunking equals the one-shot form, its errors
+# included; the protocol's states; a file in fixed chunks with no heap; a
+# moved-from stream restarts; a secret stream's carries wiped, as secure's wipe
+# seam records it.
+codecs-run base64_stream : base64_stream_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# bech32 and bech32m (D13, owner decision 27): BIP-173's and BIP-350's lists in
+# bytes and in words, their segwit addresses, a Nostr key, BOLT 11's first
+# invoice through a larger instance, the word helpers, every error and the
+# lowest of two, every byte value as a character at each place against a plain
+# reference, the bounds at SIZE_MAX, empty input in every form.
+codecs-run bech32 : bech32_test.cpp ;
+# bech32 as a stream (D20): every chunking equals the one-shot form, its errors
+# included; the decoder holds until the checksum; a configuration fault from the
+# first call; a hold of a capacity; a moved-from stream restarts; a secret
+# stream's state and hold wiped, as secure's wipe seam records it.
+codecs-run bech32_stream : bech32_stream_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# percent (D13, the spec's "Format: percent over Boost.URL"): Boost.URL's own
+# functions as the oracle in 1000 random byte strings and over every CharSet its
+# headers name, its documentation's examples, every error and the lowest of two
+# (F26), every byte value as a character at each place of an escape against a
+# plain table, the bounds at SIZE_MAX and empty input in every form. Links
+# Boost.URL's compiled library.
+codecs-run percent : percent_test.cpp : <library>/webcpp/codecs//percent ;
+# percent as a stream (D20): every chunking equals the one-shot form and
+# Boost.URL's functions, its errors included; the protocol's states; a file in
+# fixed chunks with no heap; a moved-from stream restarts; a secret stream's
+# pending state wiped, as secure's wipe seam records it.
+codecs-run percent_stream : percent_stream_test.cpp
+  : <define>WEBCPP_SECURE_TEST_WIPE_RECORD <library>/webcpp/codecs//percent ;
+# The armor's vectors, test/data/armor/ (its README.txt), read at run time from
+# the directory WEBCPP_TEST_CODECS_ARMOR_DATA names, with forward slashes and
+# quoted whole as the fuzz corpus is (fuzz/Jamfile), so that a path with a space
+# or a backslash survives; webcpp.data gives WASI the directory.
+path-constant ARMOR_DATA : data/armor ;
+.armor-data = [ regex.replace $(ARMOR_DATA) "\\\\" "/" ] ;
+.armor-files = [ glob data/armor/* ] ;
+ARMOR_DATA_REQUIREMENTS =
+    <define>"\"WEBCPP_TEST_CODECS_ARMOR_DATA=\\\"$(.armor-data)\\\"\""
+    [ webcpp.data $(ARMOR_DATA) ] <dependency>$(.armor-files) ;
+# The armor (D13, the spec's "Format: armor (RFC 7468)"): RFC 7468's examples
+# and OpenSSL's PEM files of test/data/armor/ on every lane, decoded to their
+# DER and encoded back byte for byte, the spec's scenario of the wrong label,
+# both line endings, every error and the format's order of two, a configuration
+# fault first, every byte value as a character at each place against a plain
+# reference, the bounds at SIZE_MAX, empty input in every form, over the armor.
+codecs-run armor : armor_test.cpp : $(ARMOR_DATA_REQUIREMENTS) ;
+# The armor as a stream (D20): every file of test/data/armor/, with both line
+# endings, and 1000 random inputs equal the one-shot form for every chunking;
+# its errors after flush; the spec's "Armor as a stream"; a configuration fault
+# from the first call; a moved-from stream restarts; a secret stream's window,
+# masks and held bytes wiped, as secure's wipe seam records it.
+codecs-run armor_stream : armor_stream_test.cpp
+  : $(ARMOR_DATA_REQUIREMENTS) <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# OpenSSL as the armor's oracle (ruling R8, the spec's "OpenSSL's PEM"): a P-256
+# key's SPKI and DERs of 1, 48 and 1000 bytes encode to PEM_write_bio's text and
+# decode back. Native, with the superproject's OpenSSL, which the MSVC lane does
+# not build.
+codecs-run armor_openssl : armor_openssl_test.cpp
+  : <library>/webcpp/third_party//openssl <toolset>msvc:<build>no : native ;
+# base58 (D13, owner decisions 25 and 26): Bitcoin Core's vectors, read at run
+# time from third_party/libs/bitcoin (ruling R8), through formats::base58 and a
+# larger instance, public and secret; the named alphabets and one of the
+# test's own; each instance's bounds and the decoded payload's (F12); every
+# byte value as a character at each place against a plain table, the bounds at
+# SIZE_MAX, empty input in every form; the public and the secret conversions
+# equal.
+codecs-run base58 : base58_test.cpp
+  : <library>/webcpp/third_party//bitcoin_base58_vectors ;
+# base58 through buffered (D19, D20): accumulating with no heap, every vector
+# of the file through the heap and the in-place forms, public and secret, for
+# every chunking; the refusals at flush.
+codecs-run base58_buffered : base58_buffered_test.cpp
+  : <library>/webcpp/third_party//bitcoin_base58_vectors ;
+# A format registered outside codecs: a base58 checksum of the tests' own and
+# its format, as webcpp::hash's base58_with_checksum would be, public and
+# secret, the checksum compared inside the guard, as secure's seam records it.
+codecs-run interoperation : interoperation_test.cpp ;
+# The default result of encode and decode without a token (D9).
+codecs-run default_result : default_result_test.cpp ;
+# The typed decode into fixed byte types, the heap and a value codec's value.
+codecs-run typed_decode : typed_decode_test.cpp ;
+# Value codecs: the concepts, the default result, the buffer forms.
+codecs-run value_codec : value_codec_test.cpp ;
+# The tokens: codecs' own tags in both directions, a token of the test's own,
+# capacities, a value codec through a token.
+codecs-run tokens : tokens_test.cpp ;
+# Boost.URL's string tokens work as given; the program links Boost.URL, which
+# percent's target brings.
+codecs-run tokens_boost_url : tokens_boost_url_test.cpp
+  : <library>/webcpp/codecs//percent ;
+# A codec's encode_fault (D3): an encode the format refuses (bech32's missing
+# part, a text past its longest, a word above 31; the armor's missing label) is
+# refused before any token is prepared, in every form and through over, the
+# error not depending on the input's size; the one rule of every size (SIZE_MAX
+# refused for size, 0 for a fault). Boost.URL's tokens among them: the program
+# links Boost.URL, which percent's target brings.
+codecs-run encode_fault : encode_fault_test.cpp : <library>/webcpp/codecs//percent ;
+# Allocators: every allocation of a form that takes one goes through it, and the
+# global operator new sees none.
+codecs-run allocator : allocator_test.cpp ;
+# An allocator that throws on its Nth allocation: its exception reaches the
+# caller and the token's container is as it was. A program that needs
+# exceptions, so with no _no_exceptions twin.
+webcpp.run allocator_throw : allocator_throw_test.cpp : <exception-handling>on ;
+# The forms that allocate nothing leave a counting operator new where it was.
+codecs-run allocation : allocation_test.cpp ;
+# percent's forms that allocate nothing, in a program of its own: it links
+# Boost.URL, which allocation's program does not.
+codecs-run allocation_percent : allocation_percent_test.cpp
+  : <library>/webcpp/codecs//percent ;
+# <windows.h> before and after every public header (CODING-GUIDELINES.md's
+# rule): on MSVC the headers beside a bare <windows.h>, whose min and max macros
+# every header survives by (std::min)(...), (std::max)(...) and
+# (std::numeric_limits<T>::max)(); elsewhere the headers alone. Native; links
+# Boost.URL, which percent's target brings.
+codecs-run windows_h_before : windows_h_before_test.cpp
+  : <library>/webcpp/codecs//percent : native ;
+codecs-run windows_h_after : windows_h_after_test.cpp
+  : <library>/webcpp/codecs//percent : native ;
+# Every form that allocates nothing is noexcept, and one that allocates is not.
+codecs-compile noexcept : noexcept_test.cpp ;
+
+# The refusals and a forgotten format header stop the build with their messages.
+build-project messages ;
+
+# The own lane constant-time: memcheck, MemorySanitizer and dudect over every
+# constant-time format, with planted leaks that must fail.
+build-project constant_time ;
+
+# The own lane fuzz: libFuzzer on Linux over every decoder and over, and each
+# target replayed here on every lane, over its corpus and a fixed stream.
+build-project fuzz ;

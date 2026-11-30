@@ -1,0 +1,103 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#codecs-secrecy]
+== Secrecy: secret operations
+
+A key, a seed or a password converted to text should not leak through the time
+the conversion takes, nor stay in memory after it. codecs keeps both promises
+for an operation it calls *secret*, through webcpp::secure, and keeps no guard,
+wipe or constant-time primitive of its own. (The program of
+<<codecs-base64>> is the example: a key as base64.)
+
+=== When an operation is secret
+
+An operation is secret when any of these holds:
+
+* the input's type is secret: `codecs::is_secret_v<T>` is true, which codecs
+  specializes for `secure::secret<N>` and for its own secret results, and a
+  library specializes for its own secret types (<<codecs-writing-a-format>>);
+* the value codec states `static constexpr bool secret = true`;
+* the token's `secret` is true: `tokens::secret` and `tokens::secret(allocator)`;
+* the requested type of a typed decode is secret: `decode<secure::secret<32>>`,
+  `decode<secret_bytes<32>>`, `decode<secret_byte_vector>`;
+* the transformer is made with `codecs::secret_operation`, or is a pipe or an
+  adapter with a secret part (<<codecs-streams>>).
+
+A public operation pays nothing for this: the guard is engaged only when the
+operation is secret.
+
+=== What a secret operation does
+
+* It holds secure's `timing_guard`, engaged, in the function that runs it: on
+  64-bit ARM under Apple, Linux, Android and Windows the thread's DIT bit is set
+  for the operation and restored after it, nested in any order with the guards of
+  a pipe's parts.
+* It returns the secret results (below), which are wiped when they are destroyed
+  or moved from.
+* It wipes every buffer of the library's that held its bytes, with
+  `secure::erase_secret`: the scratch of base58's conversion, the intermediate
+  of `over`, a stream's carries and error masks, the buffer of `drain`, the
+  storage of `each` and `buffered`, and what a token of codecs' does not give
+  back. This holds on the error paths and when an allocation throws.
+* It runs the format's secret arithmetic where the format has one: base58's
+  constant-time conversion, in place of Bitcoin Core's conversion with its early
+  exits.
+
+The secret results are `secret_text<N>` and `secret_bytes<N>`, held in place when
+the size is known at compile time, and `secret_string` and `secret_byte_vector`,
+on the heap, otherwise (their `std::pmr` aliases are `codecs::pmr::secret_string`
+and `codecs::pmr::secret_byte_vector`, and the allocator form is
+`basic_secret_string<Allocator>`). Each is move-only, copied only by `clone()`,
+has no `operator==`, and wipes every byte it held, by `secure::erase_secret`,
+before its storage goes. A view of one, `view()`, is valid as long as it is,
+and is not offered on a temporary.
+
+=== What is constant time
+
+The encode and decode of `hex`, `base32`, `base32hex`, `base64`, `base64url`,
+`bech32`, `bech32m` and the armor's payload are constant time on every call, one-shot and
+streamed, public or secret: they index no table by a data byte and branch on no
+data byte, a decode accumulates its verdict over the whole input and reports it
+once, and `codec<F>::constant_time` is true. base58's is constant time when the
+operation is secret (`constant_time_when_secret`). percent is not.
+
+*What is public, whatever the operation.* The length of the input, the length
+of the output, the format's options, bech32's human-readable part, the armor's
+structure (its line endings, the optional final line ending, the boundary lines
+and their positions, and the label) and whether the call succeeded. The
+verdict is passed through `secure::declassify` once, where it is branched on
+by design, and the constant-time lane of the library's tests, which runs the
+formats under memcheck, MemorySanitizer and dudect with a planted leak that
+must fail, checks nothing else is. A stream decoder reports a fault only after
+`flush` (<<codecs-streams>>), so that the time does not say where the text was
+invalid.
+
+=== Secret transformers
+
+`codecs::encoder(format, codecs::secret_operation)` and
+`codecs::decoder(format, codecs::secret_operation)` make a format's transformer
+secret: each call holds the engaged guard, the transformer is move-only, and
+its own pending state (a carry, a hold, the error mask) is wiped on `reset`, on
+destruction and in the moved-from object. A `pipe` or a `drain` of a secret
+transformer is secret: its intermediate or its buffer is wiped. The one-shot form
+of a secret `encoder(format, secret_operation)` inside `buffered` runs
+the format's secret arithmetic at `flush`, so that
+`buffered(encoder(formats::base58, secret_operation), capacity<100>)` is base58's
+constant-time stream.
+
+=== What it does not do
+
+* It does not make a secret of what the caller keeps. A `std::string` from
+  `return_string` or `append_to` holds the text, and the program erases it with
+  `secure::erase_secret`; the secret results exist so that a program has a type
+  that does it for them.
+* It does not lock memory: a page of a secret may be swapped, as secure's
+  `erase_secret` documents.
+* It does not hide the lengths (above). A program that must hide a length pads
+  before it calls.
+* A format with a configuration (a human-readable part, a label) treats it as
+  public.

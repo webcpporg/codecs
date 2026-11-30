@@ -1,0 +1,68 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+= codecs: bytes and values to text and back, and streams of any data, for {cpp}
+:toc: left
+:toclevels: 2
+:idprefix:
+:sectanchors:
+:example-caption!:
+:attribute-missing: warn
+
+codecs is the conversion library of
+https://github.com/webcpporg/webcpp[webcpp], for a {cpp}20 program on every
+target webcpp has: one contract for converting bytes and typed values to text
+and back, and any data through one-shot and stream transformers, with hex,
+base32, base58, base64, bech32, percent-encoding and RFC 7468's armor. It is
+built on webcpp::secure, so that the conversions of secrets keep their timing
+and their memory clean.
+
+The page teaches the library in the order a program meets it. <<codecs-overview>>
+says what codecs is and what it is not, <<codecs-formats>> has one section for
+each format, with its example and its pitfalls, and the chapters after it teach
+what every format shares: <<codecs-tokens>> (where a result goes),
+<<codecs-results>> (the default and fixed results and the typed decode),
+<<codecs-secrecy>> (what a secret operation is), <<codecs-composition>>
+(`over`), <<codecs-streams>> (the two transformer concepts, `pipe`, `drain`,
+`each` and `buffered`) and <<codecs-allocators>> (what allocates, and the
+`codecs::pmr` aliases). <<codecs-writing-a-format>> and
+<<codecs-writing-a-transformer>> are for the library that adds a format of its
+own, and a transformer of data that is no text. Every program shown is in
+`example/`, built and run on every target with the output it prints. The
+<<reference,reference>> that closes the page lists every name the headers
+declare.
+
+include::overview.adoc[]
+
+include::formats.adoc[]
+
+include::tokens.adoc[]
+
+include::results.adoc[]
+
+include::secrecy.adoc[]
+
+include::composition.adoc[]
+
+include::streams.adoc[]
+
+include::allocators.adoc[]
+
+include::writing_a_format.adoc[]
+
+include::writing_a_transformer.adoc[]
+
+[#reference]
+== Reference
+
+Every name codecs declares, in the namespace `webcpp::codecs`, from the Doc
+Comments of its headers: each class, function, type and enumerator with its
+declaration, what it does, what it asks of its caller and how it fails. The
+other sections teach the library; this one is where a name is looked up.
+
+include::{reference}[leveloffset=+1]
+
+include::changelog.adoc[]

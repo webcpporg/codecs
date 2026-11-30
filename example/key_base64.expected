@@ -1,0 +1,6 @@
+base64: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+base64url: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8
+round trip equal: yes
+as a std::string: 44 characters
+clone: same
+Zh==: the padding is missing, misplaced or not zero

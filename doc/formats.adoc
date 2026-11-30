@@ -1,0 +1,400 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#codecs-formats]
+== The formats
+
+Each section says what the format is, shows a program, and ends with what
+catches a program that has not read the section. Every format is a value in
+`webcpp::codecs::formats`, copyable, with a `name`; a format with options is
+configured by a call that gives another value (`formats::hex(letter_case::upper)`),
+so that a format is a constant a program names and never a type it builds.
+The sections that follow say what every format shares: the tokens, the results,
+the secret operations and the streams.
+
+A decode reads its whole text before it writes a byte, so that on every error
+nothing is written; its buffer form leaves the bytes past the result as they
+were. Which formats decode into the text's own storage, which the table in
+<<codecs-overview>> lists, is a promise of the format's page and not of the
+core: hex, base32 and base64 write byte `i` after the characters it comes from
+are read, and base58, bech32, the armor and percent ask that the input and the
+output do not overlap (percent's decode is Boost.URL's, which promises nothing
+of overlapping buffers).
+
+[#codecs-hex]
+=== hex
+
+hex, or base16 (RFC 4648 section 8), writes each byte as two hex digits, its
+high nibble first. `formats::hex` writes lower case, and
+`formats::hex(formats::letter_case::upper)` upper case, as the RFC does.
+Decode takes either case, mixed included, and refuses a text of an odd length
+with `invalid_length` and any character that is no hex digit with
+`invalid_character`, which wins when both are found. It is constant time on
+every call, one-shot and streamed, and streams natively: the encoder holds the
+low digit of a byte its output had no room for, and the decoder one digit of a
+pair.
+
+[source,cpp]
+----
+include::{examples}/digest_hex.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/digest_hex.expected[]
+----
+
+*Pitfalls.*
+
+* Decode takes digits and nothing else: `0x` in front, a space between two
+  bytes and a trailing line feed are each `invalid_character`. Trim the text
+  before decoding it.
+* A decode into a fixed type is exact. `decode<std::array<std::uint8_t, 32>>`
+  of 62 digits is `invalid_length`, not a shorter array.
+* Constant time covers the data. The length of the text, the length of the
+  result and whether the call succeeded are public, as they are for every
+  format of codecs (<<codecs-secrecy>>).
+* The bytes a stream decoder delivers before an error are no result: a caller
+  discards them (<<codecs-streams>>).
+
+[#codecs-base32]
+=== base32 and base32hex
+
+`formats::base32` is RFC 4648 section 6's alphabet and `formats::base32hex`
+section 7's. Each writes upper case and its padding, `=`, by default, and takes
+the padding as an option: `formats::base32(formats::padding::omitted)`. Decode
+is canonical. It takes the format's own alphabet in either case, the padding
+the option says, and nothing else: a character of the other alphabet or a line
+break is `invalid_character`, a length no encoding has is `invalid_length`, and
+padding against the option, a `=` out of its place and non-zero bits at the end
+of the last group are `invalid_padding`.
+
+[source,cpp]
+----
+include::{examples}/rfc4648.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/rfc4648.expected[]
+----
+
+*Pitfalls.*
+
+* `MZ======` and `MZXW6Y==` have a valid length, so their error is
+  `invalid_padding`; `MZXW6YQ` with the padding written has none, and is
+  `invalid_length`. When a text has both, the lowest value wins.
+* The two alphabets are not interchangeable: `base32hex` has the digits `0`,
+  `1`, `8` and `9`, which `base32` refuses.
+* A padded stream decoder holds the bytes that the characters of a group's
+  fourth, fifth, seventh and eighth places give, since those places are `=` in
+  the last group of a short input, until the next character shows that the
+  group is not the last, or until `flush`. A stream that has delivered less
+  than the text seems to give is not stuck: it waits for the next character or
+  for `flush`.
+
+[#codecs-base64]
+=== base64 and base64url
+
+`formats::base64` is RFC 4648 section 4's alphabet with its padding written;
+`formats::base64url` is section 5's, with `-` and `_` and its padding omitted
+by default, as JOSE and URLs write it. Each takes the other padding by option,
+`formats::base64url(formats::padding::written)`. Decode is canonical, as base32's
+is: only the format's alphabet, the padding of the option, and zero bits at the
+end of the last group. `Zh==` is `invalid_padding` since `Zg==` is the
+encoding of `f`, and a text with a line break or a space is `invalid_character`. Both
+formats are constant time on every call, stream natively, and decode in place.
+The program of the base32 section shows both alphabets of base64 beside
+base32's: the default padding of each, the two symbols in which the alphabets
+differ (`+/8=` and `-_8` for the bytes `fb ff`) and the canonical refusals. The
+next program is the secret use, a key as base64.
+
+[source,cpp]
+----
+include::{examples}/key_base64.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/key_base64.expected[]
+----
+
+*Pitfalls.*
+
+* PEM and MIME wrap base64 in lines; `formats::base64` refuses the line breaks.
+  PEM's own format is `formats::armor` (<<codecs-armor>>).
+* A padded stream decoder holds the bytes that the characters of a group's
+  third and fourth places give, which are `=` in the last group of a short input,
+  until the next character or `flush`, as base32's does.
+* A secret key goes through a `secure::secret`, which makes the operation
+  secret and the result a `secret_text`; the same call with a `std::vector` is
+  a public operation (<<codecs-secrecy>>).
+
+[#codecs-base58]
+=== base58
+
+base58 writes the bytes as one number in base 58, its digits in an alphabet of
+58 characters and each leading zero byte as the alphabet's first character, as
+Bitcoin Core's `EncodeBase58` does. The format is
+`formats::basic_base58<MaximumBytes, Alphabet, Checksum>`, and `formats::base58`
+is the one a program names for Bitcoin: 100 bytes of payload, Bitcoin's
+alphabet, no checksum. The program shows each of the three parameters, and the
+stream.
+
+[source,cpp]
+----
+include::{examples}/base58_address.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/base58_address.expected[]
+----
+
+*The cost is quadratic, so the bound caps it.* Every digit depends on the whole
+number, so the work grows with the square of the input's length; there is no
+streaming form and no way around it. `MaximumBytes` is the payload's bound
+without the checksum, 100 for `formats::base58`, and an input longer than it
+and a text longer than `maximum_characters` (137 for 100 bytes) are
+`input_too_long` by their length, before any read. A program that needs more
+names a larger instance, `formats::basic_base58<1024, formats::bitcoin_alphabet>{}`;
+a decode whose payload would be longer than `maximum_bytes` is
+`input_too_long` too.
+
+*The scratch is in place, on the stack.* Every instance converts in an array
+sized by its template, about one and a third bytes for each byte of the bound.
+Nothing allocates, every size is exact, and the functions are `noexcept`: the
+price is the stack, which a larger bound makes larger (about 1.4 KiB for 1024),
+in every frame that converts. A secret conversion runs in the same scratch and
+wipes it.
+
+*An alphabet of the program's own is a type.* It has a
+`static constexpr std::string_view characters` of 58 characters, digit 0 first,
+from which the tables are built at compile time. `basic_base58` stops the build
+with a message that says an alphabet is 58 distinct characters when they are
+not. The ones of the library are `bitcoin_alphabet`, `ripple_alphabet` and
+`flickr_alphabet`, and the formats `base58_bitcoin`, `base58_ripple` and
+`base58_flickr`, whose bound is 100 bytes.
+
+*The checksum is a parameter.* With `no_checksum`, the default, the payload is
+the whole number. With a checksum type of the program's own, a
+`static constexpr std::size_t size` and a `static void compute(payload, out)`
+that is `noexcept`, encode appends `compute(payload)` to the payload before the
+conversion, and decode splits the last `size` bytes off, recomputes the checksum
+of the rest, compares the two with `secure::constant_time_equal` and gives the
+payload without it. A mismatch is `checksum_mismatch`, and fewer decoded bytes
+than the checksum's `size` are `invalid_length`. codecs defines no checksum
+algorithm: webcpp::hash's `base58_with_checksum`, a format over its double
+SHA-256, is what Bitcoin calls Base58Check, and the checksum of the program
+above is a toy. A checksum's `compute` runs on secrets in a secret operation,
+so it must be constant time, which the concept cannot check.
+
+*It is constant time only when the operation is secret.* A public operation
+runs Bitcoin Core's conversion, with its early exits (`codec<F>::constant_time`
+is false). A secret one, with a `secure::secret` or a `secret_bytes` as the
+input or a secret token as the destination, runs a conversion whose operations
+depend on the length of the input alone, the alphabet read by
+`secure::constant_time::lookup`, and the checksum compared inside the engaged
+timing guard (`constant_time_when_secret` is true for every instance). The
+length of the text and the success of the call are public.
+
+*Pitfalls.*
+
+* `formats::base58` refuses 101 bytes. It is a bound and not a bug; name the
+  larger instance.
+* A secret input's result is a `secret_text<N>` with `N` the bound for the
+  input's length, so that the text of a 32-byte key is held in 44 characters,
+  42 of them here.
+* A drain of `codecs::encoder(formats::base58)` does not compile: base58 has no
+  native stream, and the message names `codecs::buffered`. The program
+  streams through `buffered(encoder(format), codecs::capacity<100>)`, which
+  accumulates the input in place and converts at `flush`; an input past the
+  capacity is accepted and reported at `flush` as `input_too_long`.
+* Input and output must not overlap.
+
+[#codecs-bech32]
+=== bech32 and bech32m
+
+bech32 (BIP-173) and bech32m (BIP-350) write a human-readable part, the
+separator `1`, the data in 5-bit groups and a checksum of six characters over
+both, in an alphabet of 32 characters. `formats::bech32` and `formats::bech32m`
+are the instances of 90 characters over bytes, and the human-readable part is
+configured by a call and held in the format value: `formats::bech32("npub")`.
+A format with none decodes any part, and encodes nothing:
+`codecs::decode<formats::bech32_t::parts_type>(formats::bech32, text)` gives
+the part and the data of any text. Encode writes lower case; decode takes
+either, not both (`mixed_case`).
+
+[source,cpp]
+----
+include::{examples}/nostr_bech32.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/nostr_bech32.expected[]
+----
+
+*The maximum length is a template parameter.* `basic_bech32<Variant, MaximumLength, Data>`
+names the longest text, 90 by default, so that the scratch, the stream
+decoder's hold and the results of every form are in place, sized from it, and
+nothing allocates. A text past it is `input_too_long`, before it is read. A
+Lightning invoice, which has no length limit of BIP-173's 90 characters, is
+read by a larger instance (2048 in the program); `formats::bech32` reports
+`input_too_long` for it, and its stream decoder has delivered nothing. The
+shortest text is 8 characters, and a smaller `MaximumLength` stops the build.
+
+*A word is a 5-bit value, not a machine word.* In bytes mode, the default, the
+data are bytes regrouped from 8 bits to 5 with zero padding, as BIP-173's
+`convertbits` does, and decode refuses more than 4 padding bits or a non-zero
+one with `invalid_padding`. In words mode, `format.words()`, each element is one
+value from 0 to 31 written and read as it is, and a value above 31 is refused
+on encode with `invalid_character`. `formats::append_words_from_bytes(words, bytes)`
+regroups bytes into words after a word the program has put first, and
+`formats::bytes_from_words(words, output)` regroups words back into bytes, in
+constant time as the format is.
+
+*A segwit version is a word, never a byte.* This is the pitfall of the example:
+BIP-350's Taproot address is the version word 1 followed by the program's
+words, and the bytes mode of the same two values, the byte `0x01` and then the
+program, is a different text, which is not the address. A program that builds
+an address puts the version into a words-mode format first, `bech32` for
+version 0 and `bech32m` above, and the same program takes the version back from
+the first word of the decoded words.
+
+*What it leaves to webcpp::bitcoin.* codecs applies none of segwit's rules, the
+versions, the sizes of the programs and the networks' prefixes, and parses none
+of Lightning's fields: a segwit decoder checks the version and the program's
+size, and a Lightning one reads the invoice's tagged fields from the words. A
+future webcpp::bitcoin owns both. What codecs checks is the format: the
+checksum, the case, the alphabet, the part, the length.
+
+*Pitfalls.*
+
+* The human-readable part of the format is a configuration, and a fault of it
+  (84 characters, or one outside 33 to 126) is `invalid_prefix`, reported
+  before any data is read, by the one-shot call and by the stream's first
+  call.
+* A decode with a part other than the format's is `invalid_prefix` even when
+  the checksum is right; the format with no part is how a program reads any.
+* The stream decoder holds the raw characters, up to the maximum length, and
+  delivers nothing before `flush` has checked the checksum: a program that
+  reads an invoice from a socket sees no byte until the last character. The
+  hold is `codecs::decoder(format, codecs::capacity<N>)`, at most the
+  format's maximum length, which stops the build when it is more.
+* The stream encoder writes the part and the data as it goes and the checksum at
+  `flush`.
+
+[#codecs-percent]
+=== percent
+
+percent is percent-encoding (RFC 3986 section 2.1) over Boost.URL: each byte
+outside a `CharSet` as `%` and two hex digits. `formats::percent` leaves the
+unreserved characters as they are, and `formats::percent(char_set, options)`
+takes any Boost.URL `CharSet`, `boost::urls::pchars` or a set of the program's
+own built with `boost::urls::grammar::lut_chars`, and a
+`boost::urls::encoding_opts`, which chooses the case of the digits and writes a
+space as a plus sign. The sizes, encode and decode are Boost.URL's own, byte for
+byte. It is the one header that includes Boost.URL, and a program that includes
+it names `/webcpp/codecs//percent`, whose decode is compiled.
+
+[source,cpp]
+----
+include::{examples}/percent_segment.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/percent_segment.expected[]
+----
+
+*Pitfalls.*
+
+* The `CharSet` is the characters left as they are, and each piece of a URL has
+  its own: a path segment `pchars`, a query value the same with
+  `+encoding_opts{true}+` for the plus sign, and a program that picks the default
+  `unreserved` set escapes more than a URL needs and never less.
+* The percent sign is never in the set: it is written `%25` whatever the set
+  holds.
+* Decode does not check that the characters it takes as they are belong to the
+  set. A text that holds a character the set would escape decodes to that
+  character; checking the text against a grammar is Boost.URL's parser's job.
+* A `%` followed by a character that is no hex digit is `invalid_character`,
+  and a text that ends inside an escape is `invalid_length`; `%g` is both and
+  gets the lower value, `invalid_character`.
+* percent is not constant time. A secret that must not leak through time is
+  written in a format that is.
+
+[#codecs-armor]
+=== armor
+
+The armor is RFC 7468's strict textual encoding, which OpenSSL writes as PEM:
+`-----BEGIN <label>-----`, the padded base64 of the bytes in lines of 64
+characters, the last shorter, and `-----END <label>-----`, each line ended by a
+line feed. The label, of up to 64 characters, is configured by a call and held
+in the format value, `formats::armor("PUBLIC KEY")`, whose `label()` gives it
+back. A format with no label encodes nothing (`invalid_prefix`) and decodes any:
+`codecs::decode<formats::armor_parts>(formats::armor, text)` gives the label and the
+bytes. The payload is base64's, in constant time; the structure (line endings,
+the boundary lines and their positions, the label) is public, and the decoder
+branches on it.
+
+[source,cpp]
+----
+include::{examples}/pem.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/pem.expected[]
+----
+
+*The strict form.* The decoder takes lines ended by a line feed or by a carriage
+return and a line feed, the last line ending optional, and refuses everything
+the lenient parsers of PEM tolerate. Exactly one armor is decoded: two back to
+back are one text whose last line is the second END boundary, with the first
+END and the second BEGIN among its payload lines. The errors, in the order of
+the checks:
+
+[cols="2,5",options="header"]
+|===
+| Error | What it says
+
+| `invalid_prefix`
+| a boundary is at fault: the first line is not `-----BEGIN <label>-----`
+  (explanatory text before it is one), the last line is not
+  `-----END <label>-----` with the BEGIN line's label (explanatory text after
+  it is one), a label is empty or outside RFC 7468's grammar, or the label is
+  not the format's
+
+| `invalid_length`
+| the lines are at fault: a line of the payload longer than 64 characters or
+  shorter before the last, an empty line, RFC 1421's headers and their empty
+  line, or a space added to a line that makes it too long
+
+| `invalid_character`, `invalid_length`, `invalid_padding`
+| base64's own, over the payload's symbols, the lowest value first: a character
+  that is no symbol (a space among them), a count of symbols that is not a
+  multiple of 4, padding out of its place or non-zero bits at its end
+|===
+
+A label given to the call that is longer than 64 characters or outside the
+grammar is a fault of the configuration, `invalid_prefix` before anything is
+read.
+
+*Composition.* The armor is a format over bytes, so it composes:
+`over{formats::armor("PRIVATE KEY"), inner}` armors the output of any bytes
+format, as the last line of the program does (<<codecs-composition>>).
+
+*Pitfalls.*
+
+* A PEM file written by another tool with a header (`Proc-Type`), a blank line
+  or text before the boundary is refused: this is the strict form, and it is
+  what RFC 7468 asks a producer to write. Strip what is not the armor first.
+* `armor_parts` holds its bytes in a `std::vector`; a decode into it allocates.
+* The label is part of the data's identity: `CERTIFICATE` is not `PUBLIC KEY`
+  whatever the bytes are, and the wrong one is `invalid_prefix`.
+* Input and output must not overlap.

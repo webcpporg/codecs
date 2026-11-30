@@ -1,0 +1,5 @@
+read 3000 bytes in 5 chunks of at most 700
+encoded: 4000 characters
+decoded: 3000 bytes in 5 chunks, equal to the input: yes
+one character changed: invalid_character after flush, 2998 bytes had reached the sink, none kept
+a text cut inside a group: invalid_length after flush

@@ -1,0 +1,3 @@
+{
+    "nodiscard-results": "a dropped result is a refused text or a short buffer that would pass as a conversion"
+}

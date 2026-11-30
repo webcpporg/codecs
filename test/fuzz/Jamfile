@@ -1,0 +1,143 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+# Fuzzing (D15): the own lane fuzz, one target per decoder and one for over,
+# each <name>_fuzz.cpp a libFuzzer target whose checks are target.hpp's: no
+# crash, no heap in the buffer form, the stream split where the input chooses
+# equal to the one-shot form, and the round trip (pre-flight F8), over the
+# input's text and over the text its bytes encode to. Each format's task adds
+# its target, its corpus and its line below; hex's and over's first.
+project : requirements <library>/webcpp/codecs//codecs ;
+
+import webcpp regex ;
+
+webcpp.targets native wasip2 wasip3 emscripten ;
+
+webcpp.original node ;
+
+# libFuzzer is clang's, and the lane runs it on Linux: elsewhere, and with
+# GCC, the targets are not built. secure's test/constant_time/Jamfile rule,
+# copied.
+rule clang-on-linux ( properties * )
+{
+    if ! <target-os>linux in $(properties) || ! <toolset>clang in $(properties)
+    {
+        return <build>no ;
+    }
+}
+
+# libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer, which stops
+# at its first report (pre-flight F6: it would otherwise print and go on, and
+# libFuzzer exit 0). 240 s for the driver: 60 of fuzzing, the corpus's copy,
+# the start and a crash's report (pre-flight F5).
+FUZZ_FLAGS = -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all ;
+FUZZ = <cxxflags>$(FUZZ_FLAGS) <linkflags>$(FUZZ_FLAGS) <variant>release
+    <debug-symbols>on <conditional>@clang-on-linux <webcpp-drive-timeout>240 ;
+
+# The corpora, one directory a target, one input a file: a split seed of four
+# bytes, which draws the stream's chunks and spans (target.hpp's
+# split_seed_size), the first four bytes of the SHA-256 of the file's name,
+# then the text, as is, with no end of line. Read by the replays at run time
+# from the directory WEBCPP_TEST_CODECS_FUZZ_CORPUS names, with forward slashes
+# and quoted whole as third_party/Jamfile's blake3_vectors is, so that a path
+# with a space or a backslash survives; webcpp.data gives WASI the directory.
+path-constant FUZZ_CORPUS : corpus ;
+.corpus = [ regex.replace $(FUZZ_CORPUS) "\\\\" "/" ] ;
+
+# Each target is replayed on every lane, with exceptions on and off, over its
+# corpus and 4096 inputs of a fixed xorshift stream: the assertions run
+# everywhere with no fuzzing engine (support/fuzz_replay_main.cpp, which
+# counts the heap through support/counting.hpp). libFuzzer runs it natively on
+# Linux for 60 s from a copy of its corpus (fuzz.mjs), with the heap counted
+# by the sanitizer's hooks (libfuzzer_hooks.cpp, pre-flight F7). requirements
+# go to the three programs: percent's names /webcpp/codecs//percent (F9).
+rule codecs-fuzz ( name : requirements * )
+{
+    local replay = $(name)_fuzz.cpp ../support/fuzz_replay_main.cpp ;
+    local inputs = [ glob corpus/$(name)/* ] ;
+    local data = <define>"\"WEBCPP_TEST_CODECS_FUZZ_CORPUS=\\\"$(.corpus)/$(name)\\\"\""
+        [ webcpp.data $(FUZZ_CORPUS)/$(name) ] <dependency>$(inputs) ;
+    webcpp.run $(name)_replay : $(replay) : $(data) $(requirements) ;
+    webcpp.run $(name)_replay_no_exceptions : $(replay)
+      : $(data) $(requirements) <exception-handling>off ;
+    webcpp.drive $(name)_fuzz : $(name)_fuzz.cpp libfuzzer_hooks.cpp
+      : $(FUZZ) $(requirements) : fuzz.mjs
+      : --corpus $(FUZZ_CORPUS)/$(name) --seconds 60 : native ;
+}
+
+# hex: RFC 4648's base16 texts, an odd one, one of each class of character
+# that is no hex digit, and one of both faults.
+codecs-fuzz hex ;
+# over{hex, hex}: the RFC's texts twice encoded, an inner text in upper case,
+# and each link's faults.
+codecs-fuzz over ;
+
+# base32 and base32hex: RFC 4648's texts with the padding and without it, in
+# either case, the symbols of each alphabet and the other's, non-zero trailing
+# bits of each length of the last group, a length no encoding has, a run of `=`
+# of every length and in every place, one of each class of character that is no
+# symbol (the characters one past each range among them), and two faults. Each
+# target checks both paddings.
+codecs-fuzz base32 ;
+codecs-fuzz base32hex ;
+
+# base64 and base64url: RFC 4648's texts with the padding and without it, the
+# symbols of each alphabet and the other's, non-zero trailing bits, a length no
+# encoding has, padding out of place, one of each class of character that is no
+# symbol (the characters one past each range among them), and two faults. Each
+# target checks both paddings.
+codecs-fuzz base64 ;
+codecs-fuzz base64url ;
+
+# bech32, bech32m and bech32 in words mode, each over formats with no
+# human-readable part, which decode any: BIP-173's and BIP-350's valid and
+# invalid strings, their segwit addresses, the other variant's strings, a
+# mixed case, a bad checksum, one of each class of character outside the
+# alphabet (the characters one past each range among them), and two faults.
+# The round trip is under the part the parts decode returned, case folded
+# (pre-flight F8); an input's bytes are made a text under "fuzz", cut to the
+# maximum length (bech32_target.hpp).
+codecs-fuzz bech32 ;
+codecs-fuzz bech32m ;
+codecs-fuzz bech32_words ;
+
+# base58 and base58 with the tests' checksum, each streamed through buffered in
+# place (F8): Bitcoin Core's texts, a run of `1`s and of `z`s at the bound and
+# one past it, whose payload passes it, a text past the bound, one of each
+# class of character outside the alphabet (`0`, `O`, `I`, `l`, the characters
+# one past each range, NUL, a space, high bytes), and two faults; with the
+# checksum, valid texts and each with its last character changed, texts of
+# fewer bytes than the checksum. An input's first 100 bytes are made a valid
+# text (base58_target.hpp).
+codecs-fuzz base58 ;
+codecs-fuzz base58_with_checksum ;
+
+# percent, in three configurations: Boost.URL's documentation's texts, a plus
+# for a space and an escaped plus, escapes in either case and NUL, a UTF-8
+# text escaped and not, a truncated escape of each length, one of each class of
+# character that is no digit at each place of an escape (the characters one past
+# each range among them), "%g" and "ab%g", which hold both faults, and two
+# faults. The decode is Boost.URL's and a plain reading's, and decode is not
+# canonical (pre-flight F8), so the round trip is by bytes. Its requirement is
+# percent's target, which links Boost.URL (pre-flight F9).
+codecs-fuzz percent : <library>/webcpp/codecs//percent ;
+
+# The armor, over the format with no label, which decodes any: RFC 7468's
+# examples, with lines ended by a carriage return and a line feed and with no
+# final line ending, the armor of no bytes and of one and two, labels of 64 and
+# 65 characters and outside the grammar, an END label other than the BEGIN
+# label, explanatory text before and after, two armors, a line of 65, a short
+# line before the last, an empty line, an RFC 1421 header, a space added and in
+# place, a lone carriage return, one of each class of character that is no
+# symbol (the characters one past each range among them), base64's own faults,
+# two faults, and an END line longer than the decoder's window. decode is not
+# canonical in its line endings (pre-flight F8): the round trip compares the
+# lines as the format writes them, under the label the parts decode returned.
+codecs-fuzz armor ;
+
+webcpp.lane fuzz : hex_fuzz over_fuzz base32_fuzz base32hex_fuzz base64_fuzz base64url_fuzz
+    bech32_fuzz bech32m_fuzz bech32_words_fuzz base58_fuzz base58_with_checksum_fuzz percent_fuzz
+    armor_fuzz : native ;

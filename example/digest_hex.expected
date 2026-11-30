@@ -1,0 +1,6 @@
+hex: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+upper: BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD
+decoded 32 bytes, the first is 0xba, the last is 0xad
+in place: ba78 -> 2 bytes, 0xba 0x78
+62 digits: the length is one no encoding of the format has
+a 'z': a character is outside the format's alphabet

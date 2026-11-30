@@ -1,0 +1,92 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#codecs-composition]
+== Composition: over
+
+`codecs::over{outer, inner}` is a format made of two. Encoding encodes with the
+inner format and then encodes that output, as bytes, with the outer; decoding
+decodes with the outer and then with the inner. `Inner` may be the format of a `codec`
+or of a value codec, whose value `over` converts to bytes first
+(<<codecs-writing-a-format>>); `Outer` must be the format of a `codec`, since its input is
+the inner's output read as bytes. The armor over any bytes format is the usual
+use (`over{formats::armor("PUBLIC KEY"), inner}`).
+
+[source,cpp]
+----
+include::{examples}/over_chain.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/over_chain.expected[]
+----
+
+The name of the chain is the outer link's name, `" over "` and the inner's,
+and the chain is constructed from values by class template argument deduction,
+as `over{formats::hex, formats::base64}` shows. It is constant time when
+every link is, and secret when any link's operation is: the core runs the links'
+secret arithmetic, and the intermediate is wiped by `secure::erase_secret`.
+
+=== Where the intermediate lives
+
+The intermediate, the bytes between the two links, is held:
+
+* *in place*, in the frame of each function of `over`, when its bound is known
+  at compile time: when the input's type states its size (a `std::array`, a
+  `std::span` of a static extent, a `secure::secret`, `text<N>`, `bytes<N>`) or
+  the value codec states `max_encoded_size`. There is no cap: the cost is the
+  stack, an array of the middle bound, the inner link's bound on the input's size
+  for an encode and the outer link's bound on the text's size for a decode, in
+  every level of a chain of chains;
+* *on the heap*, from the allocator of `over`, for any other input. The third
+  template parameter of `over` is that allocator, `std::allocator<std::uint8_t>` by default,
+  deduced from `over{outer, inner, allocator}`. A program that passes an input of a
+  static size and wants the intermediate on the heap passes it as a view of a
+  dynamic extent, a `std::span<std::uint8_t const>` or a `std::string_view`.
+
+The allocator of a result or a token is not the intermediate's, and the
+allocator of `over` is used for nothing else. A heap intermediate makes the exact
+`encoded_size` and `decoded_size`, which run the inner link into it, and
+`encode` and `decode` allocate: those forms are not `noexcept`, an allocator's
+exception reaches the caller, and on a secret chain every buffer is wiped
+before it goes back. With a bound known at compile time they are `noexcept` and
+allocate nothing, which the allocation test checks.
+
+=== One-shot, with a stream of links
+
+`over` is a format of the one-shot operations. Its transformers,
+`codecs::encoder(chain)` and `codecs::decoder(chain)`, stream through a pipe of
+the links' streams when both links stream natively (<<codecs-streams>>), and
+are one-shot otherwise: a chain with base58 in it streams through `buffered`.
+
+=== Errors
+
+A fault of a link's configuration is the chain's, the outer link's first, and
+every form reports it before it reads any data, in either link: a chain with
+`formats::bech32` configured with a human-readable part of 84 characters
+refuses every form with `invalid_prefix`. A data error of either link is the chain's:
+the decode of `414` in the program is the outer link's, hex, odd length.
+
+A fault a link's encode has (bech32 with no human-readable part, the armor with
+no label, the format's `encode_fault`) is the chain's too, before any token is
+prepared: the inner link's in every form, and the outer link's on the
+intermediate when the intermediate is in place, which the chain finds by running
+the inner link into it. With a heap intermediate the outer link's is found by
+its encode, after `prepare`: codecs' tokens are put back or untouched, and a
+token of the program's own is left as `prepare` made it, as for a value codec's
+own error.
+
+=== Pitfalls
+
+* The intermediate on the stack grows with the input's static size, and a chain
+  of chains has one in each level's frame. A program that puts a large array
+  through `over` passes a view of a dynamic extent to move the intermediate to
+  the heap.
+* The inner link's output is bytes, and the outer reads them as bytes, whatever
+  the inner's text was. The armor over hex, as in the program of
+  <<codecs-armor>>, armors the hex text; a program that wants the armor of
+  the bytes themselves uses the armor alone.

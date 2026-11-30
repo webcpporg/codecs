@@ -1,0 +1,205 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#codecs-writing-a-format]
+== Writing a format
+
+A library that owns a format registers it in a header of its own, with no change
+to codecs, and every operation, token and `over` then work with it as with
+codecs' own formats. A format is four things a library may give, each
+independent: a `codec` for bytes and text, a `value_codec` for a typed value, the
+secrecy of a type (`is_secret`, `fixed_byte_storage`), and a `stream_codec` for
+the stream. The program below is one of each, for a format that writes each byte
+as two letters, `nibbles`; the sections after it teach each piece, and the
+program is built and run in every lane.
+
+[source,cpp]
+----
+include::{examples}/own_format.cpp[tag=main,indent=0]
+----
+
+[listing]
+----
+include::{examples}/own_format.expected[]
+----
+
+=== The format
+
+A format is a copyable type with a `static constexpr` `name` that converts to a
+`std::string_view`: the concept `codecs::format`. It is passed by value as the first
+argument of every operation, and its options, if it has any, are its members and
+a call that gives another value, as `formats::hex(letter_case::upper)` does.
+
+[source,cpp]
+----
+include::{examples}/own_format.cpp[tag=format,indent=0]
+----
+
+A format that exists for a value codec alone, as `big_endian_t` does, has no
+`codec` and so no transformer: typed values are converted whole.
+
+=== codec
+
+`codecs::codec<Format>` is declared and never defined by the core, and the
+format's header specializes it. It has one constant and six functions, each
+`noexcept`, and every public operation of codecs is written over them alone.
+
+[source,cpp]
+----
+include::{examples}/own_format.cpp[tag=codec,indent=0]
+----
+
+* `constant_time` is stated honestly. A format that is not constant time says
+  false, and the library's `is_constant_time_v` and the secret transformers
+  read it.
+* `max_encoded_size` and `max_decoded_size` are constexpr bounds that hold for
+  every option of the format, and saturate at `SIZE_MAX` when the answer does not
+  fit in `std::size_t`: an input whose bound saturates is refused with
+  `input_too_long` before it is read. `encoded_size` and `decoded_size` are
+  exact; `decoded_size` checks the whole text and reports the error with the
+  lowest value.
+* `encode` and `decode` write at the start of the output, or write nothing and
+  return `output_too_small`; `decode` checks the whole text before it writes.
+* Every function takes the span types of the contract and not a deduced
+  parameter: `std::span<std::uint8_t const>` for the bytes read,
+  `std::string_view` for the text read, `std::span<char>` and
+  `std::span<std::uint8_t>` for the output. The core gives the bytes of an input
+  whose type states its size as a view that converts to those types implicitly
+  and `noexcept`, so that the codec's `noexcept` reaches the operation; a
+  function template that deduced its parameter would get the view and could
+  not read it.
+* A function of another signature, another parameter, another result, not
+  `noexcept` or not `static`, stops the build.
+
+*A configuration.* A format that has one, a human-readable part, a label or an
+option that can be wrong, adds
+`static constexpr std::optional<error> configuration_fault(Format const&) noexcept`
+to its codec. The core calls it first in every form, before any size check and
+any data, and returns its error unchanged, so that a fault of the
+configuration wins over every data error; a stream transformer asks it when it is
+made and reports the error from its first call, whatever it is, and from every
+call after, giving the stream codec nothing. The other functions of the codec are
+called only for a configuration with no fault and check nothing of it.
+
+*An encode that refuses.* A format whose encode refuses an input that its decode
+has nothing to say of, as bech32 with no human-readable part, a text past its
+longest or a word above 31, and the armor with no label, adds
+`static constexpr std::optional<error> encode_fault(Format const&, std::span<std::uint8_t const>) noexcept`
+to its codec. The core calls it in every encode form after `configuration_fault`
+and before its own size check, so that the fault wins over the size's whatever
+the input's size, and before any token is prepared or any result made. It may
+read the input: one that does checks the input's size first, and reads secret
+bytes in constant time, the verdict declassified once. A function of another
+signature stops the build.
+
+*The sizes of a refused input.* A size without an error channel, the codec's
+`encoded_size`, `codecs::encoded_size` and a transformer's `output_size`, keeps
+one rule for an input the encode refuses: `SIZE_MAX` when it is refused for its
+size, 0 when it is refused for a fault of the configuration or of the encode.
+
+*A secret arithmetic that differs.* A format whose secret operation must do the
+work another way, as base58's constant-time conversion does, also has overloads
+of `encoded_size`, `decoded_size`, `encode` or `decode` whose first parameter is
+a `detail::secret_tag`. This is the one name of `detail` a format's header
+names: the core calls the overload in a secret operation when it exists and the
+function without the tag otherwise, and an overload with another result type
+than the function without it stops the build. A value codec's functions take
+it alike. A format whose arithmetic is already constant time has none of them.
+
+=== value_codec
+
+`codecs::value_codec<Format, Value>` is declared and never defined, and the
+library that owns the type or the format specializes it, in encoding only,
+decoding only, or both. It states what the encoding is made of,
+`output_kind::bytes` or `output_kind::text`, optionally `secret`, which
+makes every operation on a value secret, and a static `max_encoded_size`, which
+makes the default result a `bytes<M>` or `text<M>` in place. Its `encode` writes a
+`std::span<std::uint8_t>` (a `std::span<char>` for a text), and its `decode`
+returns `result<Value>` from `std::span<std::uint8_t const>` (or a
+`std::string_view`). Its errors reach the caller unchanged, whatever their
+category.
+
+[source,cpp]
+----
+include::{examples}/own_format.cpp[tag=value_codec,indent=0]
+----
+
+A value codec's format works with `over` as an inner link: `over{nibbles, big_endian}`
+encodes a `temperature` to bytes and then to letters.
+
+=== is_secret and fixed_byte_storage
+
+`codecs::is_secret<T>` is false unless a library specializes it. A library
+specializes it for its own secret types, and every operation on a value of the
+type is then secret (<<codecs-secrecy>>): the result is a secret type, the timing
+guard is held, and the core wipes its temporaries. A type that is a byte input
+of a known size, as `secure::secret<N>` is, has a static constexpr `size()` and
+converts to `std::span<std::uint8_t const, size()>`.
+
+`codecs::fixed_byte_storage<T>` lets a library's fixed type be the target of a
+typed decode: it has `static constexpr std::size_t size` and
+`static std::span<std::uint8_t, size> writable(T&) noexcept`, and
+`decode<T>` fills exactly `size` bytes. The core specializes both for
+`secure::secret<N>`. The type that wipes itself, and a move that leaves the
+source zero, are the type's job.
+
+[source,cpp]
+----
+include::{examples}/own_format.cpp[tag=secret_type,indent=0]
+----
+
+=== stream_codec
+
+`codecs::stream_codec<Format>` is declared and never defined, and the format's
+header specializes it when the format streams natively. It has two class
+templates over the stream's options, `encoder<stream_options Options>` of
+`std::uint8_t` to `char` and `decoder<stream_options Options>` of `char` to
+`std::uint8_t`, each a `stream_transformer` constructed from the format's value,
+every call `noexcept`. They keep the minimal state the format needs and nothing
+else, and the protocol of <<codecs-streams>>:
+
+* `send` borrows what it accepts and accepts nothing outside `needs_input`;
+  `receive` writes into the caller's span;
+* a fault of the data is reported after `flush`, by the first call that has
+  processed the whole input, and is the error the one-shot form gives for the
+  same input; that call writes nothing, the verdict having run over everything
+  still borrowed, and every call after it returns the error until `reset`;
+* a fault of the configuration is not the stream codec's to find: the core asks
+  `configuration_fault` and never builds the stream with it;
+* a moved-from encoder or decoder is in the state `reset` leaves;
+* with `Options.secret`, the stream wipes its own pending state by
+  `secure::erase_secret` on `reset`, on destruction and in the moved-from object,
+  and need not be copyable. The core's class holds the engaged guard around
+  each call and runs the format's secret arithmetic in the one-shot form.
+
+A decoder that holds its input until its verdict, as bech32's does, declares
+`static constexpr bool holds = true` and holds `Options.capacity` elements, or
+its default when that is 0; `decoder(format, codecs::capacity<N>)` of a format
+that does not hold stops the build. The stream codec may state
+`static constexpr std::size_t maximum_hold`, the longest hold: a larger `N`
+stops the build before the decoder type is named. A decoder that gives a part of
+its input after a successful `flush` has `human_readable_part()` or `label()`,
+which the core's decoder forwards.
+
+[source,cpp]
+----
+include::{examples}/own_format.cpp[tag=stream_codec,indent=0]
+----
+
+=== Checklist
+
+* The codec, the value codec and the stream codec are specialized in
+  `webcpp::codecs`, in the header that defines the format, and a program that
+  does not include that header does not see the name.
+* Every function that can fail returns `result`; none throws.
+* Test the format as codecs tests its own: every byte value as a character, with
+  `char` signed (the alphabet's neighbours and the bytes from `0x80` up each
+  `invalid_character`); sizes that overflow `std::size_t` on a 32-bit target;
+  the empty input in every form; a stream equal to the one-shot form for every
+  chunking; a moved-from stream used again.
+* A format that claims `constant_time` indexes no table by a data byte and
+  branches on none: use the blocks of `secure::constant_time` and declassify the
+  verdict once.

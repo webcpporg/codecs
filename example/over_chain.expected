@@ -1,0 +1,6 @@
+name: hex over base64
+text: 41414543417751464267634943516f4c4441304f44773d3d
+back: 16 bytes, equal: yes
+odd length: the length is one no encoding of the format has
+base64url over hex: MDAwMTAyMDM
+a secret chain: 48 characters, no heap

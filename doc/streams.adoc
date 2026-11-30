@@ -1,0 +1,229 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#codecs-streams]
+== Streams and transformers
+
+A file, a socket or a decoder of video does not give its input in one piece.
+codecs has two concepts for converting a whole input at once and a stream, over
+elements of any type: a byte, a character, a compressed packet, a decoded frame.
+`codecs::encoder(format)` and `codecs::decoder(format)` give a format's
+transformer: a one-shot transformer always, and a stream transformer where the
+format's header says it streams natively.
+
+=== The two concepts
+
+A `codecs::one_shot_transformer` is movable, has `input_type` and `output_type`
+that are cv-unqualified object types, and has
+`transform(std::span<input_type const>, std::span<output_type>)` returning
+`result<std::size_t>`. It writes all of its output or nothing, and a short output
+is `output_too_small`. It may state, and the compositions read, a static
+`max_output_size(std::size_t)` (a bound, constexpr where it can be) and
+`output_size(input)` (the exact size), and `static constexpr bool constant_time`,
+read through `codecs::is_constant_time_v`.
+
+A `codecs::stream_transformer` has the same types and `send`, `receive`, `flush`
+and a `noexcept` `reset`. Neither concept requires bytes, characters, constant
+time, secrecy, a category tag or a virtual function.
+
+=== The flow
+
+`send` and `receive` return a `step`, a count and a `flow`, and `flush` a
+`flow`. The flow is the state of the stream after the call, never an error:
+"receive again" and "send more" are the normal course of a stream.
+
+[cols="2,5",options="header"]
+|===
+| `flow` | What the caller does
+
+| `needs_input`
+| everything accepted is processed: send more, or `flush`
+
+| `output_pending`
+| output is waiting: `receive` it
+
+| `finished`
+| flushed and every output received: `reset` to start again
+|===
+
+A stream starts in `needs_input`. `send` accepts input only in `needs_input`,
+and in another state returns `{0, state}`. `receive` writes at most the span's
+size and returns the count and the state, and an empty span returns
+`{0, state}`. `flush` ends the input, returns `output_pending` while output
+remains and `finished` when none does, and after it nothing is accepted until
+`reset`. `reset` returns the stream to `needs_input` with nothing borrowed or
+pending, and a moved-from transformer is in that state, so that the caller
+converts a new input with it. A fault is an error of the result of a call, and
+every later call returns it until `reset`.
+
+[source,cpp]
+----
+include::{examples}/stream_flow.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/stream_flow.expected[]
+----
+
+=== The input is borrowed
+
+What `send` accepts stays the caller's, alive and unchanged, until the
+transformer next reports `needs_input` or `finished`, or is reset or
+destroyed. The transformer reads it during `receive`, from the caller's input
+straight into the caller's output, and does not copy it: a program that sends a
+buffer, receives, and reuses the buffer before the stream says `needs_input`
+reads garbage. The loop of a stream is *send, receive until `needs_input`, send
+again*, and the end is *flush, receive until `finished`*.
+
+=== Where the error is
+
+A fault of the data is reported once, after `flush`, by the first call that has
+processed the whole input: `flush` itself when nothing is still borrowed,
+otherwise the `receive` that reaches the end. It is the error the one-shot form
+gives for the same input, and the call that reports it writes nothing, the
+verdict having run over everything still borrowed before the tail is written.
+
+*The bytes delivered before the error are not a result.* A decoder delivers the
+bytes of valid groups as it reads them, and the verdict comes after `flush`, so
+that the time does not depend on where the text is invalid (the constant-time
+formats report their fault only then). A caller that gets an error discards
+everything the stream wrote: the last lines of the program above show a byte
+delivered from `0g12`, and the error that comes after `flush`. A decoder that must not
+deliver a byte before the text is whole is bech32's, which holds its characters
+(<<codecs-bech32>>).
+
+A fault of the format's configuration is not a fault of the data: it is checked
+when the transformer is made, and reported by the first call of the stream,
+whatever it is, and by every call after, also after `reset`, before any data
+and winning over every data error. A transformer of `formats::bech32` configured
+with a human-readable part of 84 characters, and the encoder of a bech32 or an
+armor with none, fail at their first `send`.
+
+=== A file through a stream
+
+[source,cpp]
+----
+include::{examples}/stream_file.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/stream_file.expected[]
+----
+
+`drain(transformer, sink)` is the loop of the receives: it calls
+`transformer.receive` into a buffer in place until the stream says it
+needs input or is finished, and calls `sink(std::span<output_type const>)` with
+each non-empty piece. The sink returns `void`, or a `result<void>` whose error
+stops the drain. It returns the state the drain stopped at or the first error,
+the transformer's or the sink's, and `output_too_small` when output is pending
+and the buffer takes none of it. The buffer is `codecs::default_capacity_v` of
+the output's elements, 512 bytes; `drain(transformer, sink, codecs::capacity<N>)`
+sets another size, and `drain(transformer, sink, span)` uses the caller's span,
+which the caller wipes. Of a secret transformer, a drain wipes its own buffer
+before it returns, by every path.
+
+=== Which formats stream natively
+
+[cols="2,5",options="header"]
+|===
+| Format | Its stream
+
+| `hex`
+| an encoder that holds the low digit of a byte, a decoder that holds one digit of a pair
+
+| `base32`, `base32hex`, `base64`, `base64url`
+| an encoder that holds the bytes of a group not yet whole, a decoder that holds the bits of a group; a padded decoder holds the bytes of the group's last places until the next character or `flush`
+
+| `percent`
+| an encoder that holds up to two characters of an escape, a decoder that holds the escape it has read
+
+| `armor`
+| an encoder that writes the BEGIN line with the first input and the END line at `flush`, a decoder that reads the lines as they come
+
+| `bech32`, `bech32m`
+| an encoder that writes the part and the data as it goes and the checksum at `flush`, a decoder that holds the raw characters in place and delivers nothing before `flush` has checked the checksum
+|===
+
+`base58` has no stream of its own: `codecs::buffered(codecs::encoder(format), capacity)`
+accumulates the input and converts at `flush`. A `drain` of `encoder(formats::base58)`
+does not compile, and says so. The hold of a bech32 decoder is
+`codecs::decoder(format, codecs::capacity<N>)`, at most the format's maximum
+length, which a larger `N` makes a compile-time error before the decoder type is
+named; a format whose decoder holds nothing stops the build when a hold is named.
+
+=== pipe
+
+`codecs::pipe(first, second)` is a stream transformer that sends its input
+through `first` and then through `second`, with an intermediate in place of
+`codecs::default_capacity_v` elements of the output of `first`, 512 bytes, or the
+`N` of a `codecs::capacity<N>` third argument. `pipe(a, b, c)` is
+`pipe(pipe(a, b), c)`. It compiles only when both are stream transformers and
+the first's `output_type` is the second's `input_type`, or both are one-byte
+types (`char`, `std::uint8_t`, `std::byte`); `pipe(encoder(hex), packets_to_frames)`
+stops the build with a message that names both element types. A one-shot
+transformer is made a stream first, by `each` or `buffered`.
+
+The pipe allocates nothing. It is constant time when both parts are, and each
+call is `noexcept` when the parts' calls are. It is secret when either part is:
+each call, `reset` included, holds an engaged timing guard, and the intermediate
+is wiped. The first error of either part is the pipe's, and a `receive` that has
+written output when it meets the error returns the output, and the next call the
+error, so that the call that reports an error writes nothing.
+
+*A pipe is not copyable, and it must not be moved in one window.* `second` may
+borrow the intermediate, so that a pipe must not be moved between a `receive`
+that reports `output_pending` and the next call that reports `needs_input` or
+`finished`, unless it has reported an error (it calls `second` no more until
+`reset`). A move takes the parts and the intermediate's elements `second` has
+not taken, and leaves the moved-from pipe as `reset` does. The stream of an
+`over` chain, `+encoder(over{...})+` and `+decoder(over{...})+`, is such a pipe of
+its links' streams, and keeps the same window: a transformer of a chain is not
+moved between a `receive` that reports `output_pending` and the next call that
+reports `needs_input` or `finished`, unless it has reported an error.
+
+=== each and buffered
+
+`codecs::each(transformer)` makes a stream of a one-shot transformer that
+converts each input element on its own, as a whole unit: a decoded video frame
+to an image, the stream of frames a stream of images, with nothing accumulated.
+`send` accepts one element, `receive` transforms it straight into the caller's
+span when the transformer states a static `max_output_size(1)` and the span has
+the room, and otherwise into its own storage, which it delivers over as many
+receives as the spans need. `completed_items()` counts the items fully
+delivered, so that a caller whose output is bytes sees each item's boundary. An
+item's error is reported with that item, by the `receive` that transforms it.
+
+`codecs::buffered(transformer)` accumulates the whole input and converts it at
+`flush`: a conversion that cannot stream has the whole input as its minimal
+state. `send` copies what it accepts, `receive` before `flush` gives nothing,
+and a fault, the transformer's or the input's length, is reported by `flush`.
+A fault of the configuration of a format's transformer they hold,
+`buffered(encoder(formats::armor(label)))` with a label outside RFC 7468's
+grammar, is not a fault of the data: both report it from their first call, as
+the transformer itself does, and keep it after `reset`.
+
+Both take their storage in place or from an allocator:
+`each(transformer, codecs::capacity<N>)` and `buffered(transformer, codecs::capacity<N>)`
+hold `N` elements in place, which needs the transformer's `max_output_size` as a
+constant expression and allocates nothing (an input past the `N` of `buffered` is
+reported at `flush` as `input_too_long`); `each(transformer, allocator)` and
+`buffered(transformer, allocator)` take the storage from the allocator, grown to
+the exact `output_size` when the transformer states one, else to its static
+bound, else by doubling while `transform` says `output_too_small`
+(<<codecs-allocators>>). Without either argument the allocator is
+`std::allocator`. A secret transformer makes a secret adapter, which wipes its
+storage.
+
+=== Pitfalls
+
+* Drain before you send again. A `send` while output is pending accepts nothing,
+  which a loop that ignores the count sends again forever.
+* The error of a decoder is not at the character that caused it, and the bytes
+  before it are not a result.
+* A stream of a configured format carries the configuration: `encoder(formats::armor("X"))`
+  writes the label of the value it was made from, and `reset` keeps it.
