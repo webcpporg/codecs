@@ -9,8 +9,9 @@
 // split_seed_size bytes, and a text, the bytes after them; the seed starts a xorshift stream that
 // draws each chunk the stream decoder is sent and each span its output is received into, so that
 // the splits are the fuzzer's to choose, whatever the text holds. check_decoder decodes the text
-// through the format's buffer form, with no heap counted, and through its stream decoder, split as
-// the seed draws, and asserts that both give the same bytes or the same error; what decodes is
+// through the format's buffer form, with no heap counted, and through its public and its secret
+// stream decoders, each split as the seed draws, and asserts that the three give the same bytes or
+// the same error; what decodes is
 // encoded again, with no heap counted, and decodes back to the same bytes, and its text equals the
 // input where the format's decode is canonical (pre-flight F8), encoded in the format a policy of
 // the target gives for the text (same_encoding: the format itself; bech32's: the human-readable
@@ -504,34 +505,43 @@ template <class Format>
 
 /**
  Decodes `text` in `format`, one-shot through the buffer form, with no heap counted, and through
- `decoder`, a stream split as `draws` chooses; checks that both give the same bytes, or the same
- error. A text that decodes is encoded again, in the format `encoding` gives for it, with no heap
- counted: its bytes decode back to themselves, and its text is `text` as `expected` says.
+ `decoder` and `secret_decoder`, streams split alike as `draws` chooses; checks that the three give
+ the same bytes, or the same error. A text that decodes is encoded again, in the format `encoding`
+ gives for it, with no heap counted: its bytes decode back to themselves, and its text is `text` as
+ `expected` says.
 
  @param format The format.
  @param decoder The format's stream decoder, in the state `reset` leaves.
+ @param secret_decoder The format's secret stream decoder, in the state `reset` leaves.
  @param text The text.
  @param draws The splits of the stream.
  @param expected What the bytes of a text that decodes encode to.
  @param encoding How the target makes its texts.
  @return The bytes decoded, or the error.
 */
-template <class Format, class Decoder, class Encoding>
+template <class Format, class Decoder, class SecretDecoder, class Encoding>
 [[nodiscard]] result<std::vector<std::uint8_t>> check_text(Format const& format, Decoder& decoder,
+                                                           SecretDecoder& secret_decoder,
                                                            std::string_view text, splits& draws,
                                                            round_trip expected,
                                                            Encoding const& encoding) {
     std::vector<std::uint8_t> decoded;
     auto const written = decode_counted(format, text, decoded);
+    splits secret_draws = draws;
     auto streamed = stream_decode(decoder, text, draws);
+    auto const secretly_streamed = stream_decode(secret_decoder, text, secret_draws);
     if (!written) {
         expect(!streamed && streamed.error() == written.error(),
                "the stream's verdict differs from the one-shot form's error");
+        expect(!secretly_streamed && secretly_streamed.error() == written.error(),
+               "the secret stream's verdict differs from the one-shot form's error");
         return written.error();
     }
     std::span<std::uint8_t const> const bytes = std::span{decoded}.first(written.value());
     expect(streamed.has_value() && std::ranges::equal(streamed.value(), bytes),
            "the stream's bytes differ from the one-shot form's");
+    expect(secretly_streamed.has_value() && std::ranges::equal(secretly_streamed.value(), bytes),
+           "the secret stream's bytes differ from the one-shot form's");
     std::vector<char> const encoded = encode_counted(encoding.reencoding(text), bytes);
     std::string_view const encoded_text{encoded.data(), encoded.size()};
     switch (expected) {
@@ -572,14 +582,18 @@ template <class Format, class Decoder, class Encoding>
  @param format The format.
  @param decoder The format's stream decoder, as `codecs::decoder(format)` makes it, in the state
  `reset` leaves; reset again between the passes.
+ @param secret_decoder The format's secret stream decoder, as
+ `codecs::decoder(format, codecs::secret_operation)` makes it, split as `decoder` is, which must
+ give the same bytes or the same error; reset again between the passes.
  @param input The fuzzer's input.
  @param expected What the bytes of a text of the input that decodes encode to.
  @param encoding How the target makes its texts: the format that encodes a decoded text's bytes,
  and the format and the bytes of the input's valid text.
 */
-template <class Format, class Decoder, class Encoding>
-void check_decoder(Format const& format, Decoder decoder, std::span<std::uint8_t const> input,
-                   round_trip expected, Encoding const& encoding) {
+template <class Format, class Decoder, class SecretDecoder, class Encoding>
+void check_decoder(Format const& format, Decoder decoder, SecretDecoder secret_decoder,
+                   std::span<std::uint8_t const> input, round_trip expected,
+                   Encoding const& encoding) {
     using fuzz_detail::expect;
     std::size_t const seed_size = std::min(input.size(), split_seed_size);
     std::span<std::uint8_t const> const seed = input.first(seed_size);
@@ -589,16 +603,17 @@ void check_decoder(Format const& format, Decoder decoder, std::span<std::uint8_t
     std::string_view const text{reinterpret_cast<char const*>(text_bytes.data()),
                                 text_bytes.size()};
     fuzz_detail::splits text_draws{seed};
-    static_cast<void>(
-        fuzz_detail::check_text(format, decoder, text, text_draws, expected, encoding));
+    static_cast<void>(fuzz_detail::check_text(format, decoder, secret_decoder, text, text_draws,
+                                              expected, encoding));
     decoder.reset();
+    secret_decoder.reset();
     std::vector<std::uint8_t> storage;
     std::span<std::uint8_t const> const valid_bytes = encoding.valid_bytes(text_bytes, storage);
     std::vector<char> const valid = fuzz_detail::encode_counted(encoding.generating(), valid_bytes);
     fuzz_detail::splits valid_draws{seed};
-    auto const decoded =
-        fuzz_detail::check_text(format, decoder, std::string_view{valid.data(), valid.size()},
-                                valid_draws, round_trip::same_text, encoding);
+    auto const decoded = fuzz_detail::check_text(format, decoder, secret_decoder,
+                                                 std::string_view{valid.data(), valid.size()},
+                                                 valid_draws, round_trip::same_text, encoding);
     expect(decoded.has_value() && std::ranges::equal(decoded.value(), valid_bytes),
            "the text of the input's bytes does not decode to them");
 }
@@ -608,18 +623,20 @@ void check_decoder(Format const& format, Decoder decoder, std::span<std::uint8_t
 
  @param format The format.
  @param decoder The format's stream decoder, in the state `reset` leaves.
+ @param secret_decoder The format's secret stream decoder, in the state `reset` leaves.
  @param input The fuzzer's input.
  @param expected What the bytes of a text of the input that decodes encode to.
 */
-template <class Format, class Decoder>
-void check_decoder(Format const& format, Decoder decoder, std::span<std::uint8_t const> input,
-                   round_trip expected) {
-    check_decoder(format, std::move(decoder), input, expected,
+template <class Format, class Decoder, class SecretDecoder>
+void check_decoder(Format const& format, Decoder decoder, SecretDecoder secret_decoder,
+                   std::span<std::uint8_t const> input, round_trip expected) {
+    check_decoder(format, std::move(decoder), std::move(secret_decoder), input, expected,
                   same_encoding<Format>{.format = format});
 }
 
 /**
- As the overload above, with `codecs::decoder(format)` as the stream.
+ As the overload above, with `codecs::decoder(format)` and
+ `codecs::decoder(format, codecs::secret_operation)` as the streams.
 
  @param format The format.
  @param input The fuzzer's input.
@@ -627,7 +644,8 @@ void check_decoder(Format const& format, Decoder decoder, std::span<std::uint8_t
 */
 template <class Format>
 void check_decoder(Format const& format, std::span<std::uint8_t const> input, round_trip expected) {
-    check_decoder(format, codecs::decoder(format), input, expected);
+    check_decoder(format, codecs::decoder(format),
+                  codecs::decoder(format, codecs::secret_operation), input, expected);
 }
 
 }  // namespace webcpp::codecs::test

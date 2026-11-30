@@ -97,8 +97,9 @@ struct bech32_encoding {
 */
 template <class Format>
 void check_bech32_decoder(Format const& format, std::span<std::uint8_t const> input) {
-    check_decoder(format, codecs::decoder(format), input, round_trip::same_text_any_case,
-                  bech32_encoding<Format>{.format = format});
+    check_decoder(format, codecs::decoder(format),
+                  codecs::decoder(format, codecs::secret_operation), input,
+                  round_trip::same_text_any_case, bech32_encoding<Format>{.format = format});
 }
 
 }  // namespace webcpp::codecs::test

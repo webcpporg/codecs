@@ -5,10 +5,10 @@
 // https://www.boost.org/LICENSE_1_0.txt)
 
 // The fuzz target of hex (D15): every input is a text decoded in formats::hex, through the buffer
-// form with no heap and through its stream split where the input's seed chooses, which give the
-// same bytes or the same error; what decodes encodes back to the same text with its letters folded
-// to one case, since decode takes either case and encode writes lower case; the input's bytes are
-// also encoded, and their text checked alike (target.hpp).
+// form with no heap and through its public and secret streams, each split where the input's seed
+// chooses, which give the same bytes or the same error; what decodes encodes back to the same text
+// with its letters folded to one case, since decode takes either case and encode writes lower case;
+// the input's bytes are also encoded, and their text checked alike (target.hpp).
 
 #include "target.hpp"
 

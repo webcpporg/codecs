@@ -5,11 +5,11 @@
 // https://www.boost.org/LICENSE_1_0.txt)
 
 // The fuzz target of base64url (D15): every input is a text decoded in formats::base64url, through
-// the buffer form with no heap and through its stream split where the input's seed chooses, which
-// give the same bytes or the same error; what decodes encodes back to the same text, since decode
-// is canonical; the input's bytes are also encoded, and their text checked alike (target.hpp). The
-// same input is checked in base64url with its padding written, so that both paddings are run by the
-// one target.
+// the buffer form with no heap and through its public and secret streams, each split where the
+// input's seed chooses, which give the same bytes or the same error; what decodes encodes back to
+// the same text, since decode is canonical; the input's bytes are also encoded, and their text
+// checked alike (target.hpp). The same input is checked in base64url with its padding written, so
+// that both paddings are run by the one target.
 
 #include "target.hpp"
 

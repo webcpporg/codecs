@@ -134,6 +134,8 @@ void check_base58_decoder(Format const& format, std::span<std::uint8_t const> in
     check_decoder(
         format,
         codecs::buffered(codecs::decoder(format), codecs::capacity<Format::maximum_characters>),
+        codecs::buffered(codecs::decoder(format, codecs::secret_operation),
+                         codecs::capacity<Format::maximum_characters>),
         input, round_trip::same_text, base58_encoding<Format>{.format = format});
     check_base58_secret_conversion(format, input);
 }

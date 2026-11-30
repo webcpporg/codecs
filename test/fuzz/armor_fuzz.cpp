@@ -5,12 +5,12 @@
 // https://www.boost.org/LICENSE_1_0.txt)
 
 // The fuzz target of the armor (D15): every input is a text decoded in formats::armor, which
-// accepts any label, through the buffer form with no heap and through its stream decoder, split
-// where the input's seed chooses, which give the same bytes or the same error; what decodes encodes
-// back, under the label its parts decode returned, to the same text, its lines ended by a line feed
-// alone and the last one by one (pre-flight F8: decode takes a carriage return before each line
-// feed and no final line ending, encode writes neither); the input's bytes are also armored under
-// "FUZZ", and their text checked alike (target.hpp).
+// accepts any label, through the buffer form with no heap and through its public and secret stream
+// decoders, each split where the input's seed chooses, which give the same bytes or the same error;
+// what decodes encodes back, under the label its parts decode returned, to the same text, its lines
+// ended by a line feed alone and the last one by one (pre-flight F8: decode takes a carriage return
+// before each line feed and no final line ending, encode writes neither); the input's bytes are
+// also armored under "FUZZ", and their text checked alike (target.hpp).
 
 #include "target.hpp"
 
@@ -74,6 +74,7 @@ struct armor_encoding {
 // NOLINTNEXTLINE(readability-identifier-naming): libFuzzer's name for the target
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const* data, std::size_t size) {
     codecs::test::check_decoder(formats::armor, codecs::decoder(formats::armor),
+                                codecs::decoder(formats::armor, codecs::secret_operation),
                                 std::span{data, size}, codecs::test::round_trip::same_lines,
                                 armor_encoding{.format = formats::armor});
     return 0;

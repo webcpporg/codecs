@@ -5,11 +5,11 @@
 // https://www.boost.org/LICENSE_1_0.txt)
 
 // The fuzz target of bech32m (D15): every input is a text decoded in formats::bech32m, which
-// accepts any human-readable part, through the buffer form with no heap and through its stream
-// decoder, which holds the text, split where the input's seed chooses, which give the same bytes
-// or the same error; what decodes encodes back, under the part its parts decode returned, to the
-// same text case folded (pre-flight F8); the input's first bytes are also encoded under "fuzz",
-// and their text checked alike (bech32_target.hpp, target.hpp).
+// accepts any human-readable part, through the buffer form with no heap and through its public and
+// secret stream decoders, which hold the text, each split where the input's seed chooses, which
+// give the same bytes or the same error; what decodes encodes back, under the part its parts
+// decode returned, to the same text case folded (pre-flight F8); the input's first bytes are also
+// encoded under "fuzz", and their text checked alike (bech32_target.hpp, target.hpp).
 
 #include "bech32_target.hpp"
 

@@ -5,14 +5,15 @@
 // https://www.boost.org/LICENSE_1_0.txt)
 
 // The fuzz target of percent (D15): every input is a text decoded in formats::percent, through the
-// buffer form with no heap and through its stream split where the input's seed chooses, which give
-// the same bytes or the same error; the bytes are Boost.URL's own decode of the text, its error
-// mapped as percent maps it, and a plain reading's (support/percent_oracle.hpp); what decodes
-// encodes to a text that decodes to the same bytes, and no more, since decode is not canonical
-// (`%41` and `A` both give `A`, `%2f` is written again as `%2F`; pre-flight F8); the input's bytes
-// are also encoded, and their text checked alike (target.hpp). The same input is checked in percent
-// with pchars and a plus for a space, and with a set of everything but the unreserved characters
-// and lower-case digits, so that each option and set the format takes is run by the one target.
+// buffer form with no heap and through its public and secret streams, each split where the input's
+// seed chooses, which give the same bytes or the same error; the bytes are Boost.URL's own decode
+// of the text, its error mapped as percent maps it, and a plain reading's
+// (support/percent_oracle.hpp); what decodes encodes to a text that decodes to the same bytes, and
+// no more, since decode is not canonical (`%41` and `A` both give `A`, `%2f` is written again as
+// `%2F`; pre-flight F8); the input's bytes are also encoded, and their text checked alike
+// (target.hpp). The same input is checked in percent with pchars and a plus for a space, and with
+// a set of everything but the unreserved characters and lower-case digits, so that each option and
+// set the format takes is run by the one target.
 
 #include "target.hpp"
 
