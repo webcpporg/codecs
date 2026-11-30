@@ -368,7 +368,6 @@ private:
     /** The scratch, which `prepare` made: the core calls `prepare` before every other member. */
     [[nodiscard]] Container& scratch() noexcept {
         BOOST_ASSERT(scratch_.has_value());
-        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): prepare ran first, by the contract
         return *scratch_;
     }
 
