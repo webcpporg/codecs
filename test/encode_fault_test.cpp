@@ -346,6 +346,35 @@ void a_heap_intermediate_puts_codecs_tokens_back() {
     BOOST_TEST_EQ(codecs::encoded_size(chain, input), 0U);
 }
 
+void a_link_refusing_the_intermediate_for_size_is_input_too_long() {
+    // The outer link refuses the intermediate for its length (a 10-character part and 48 bytes of
+    // hexadecimal, within the chain's bound): the size is the sentinel, which the core reads back
+    // as input_too_long before any capacity check, prepare or allocation, in every form.
+    auto const chain = codecs::over{formats::bech32("abcdefghij"), formats::hex};
+    std::vector<std::uint8_t> const input = zeros(24);
+    BOOST_TEST_EQ(codecs::encoded_size(chain, input), size_maximum);
+    std::array<char, 200> buffer{};
+    buffer.fill('~');
+    BOOST_TEST(codecs::encode(chain, input, std::span{buffer}).error() ==
+               codecs::error::input_too_long);
+    BOOST_TEST(std::ranges::all_of(buffer, [](char character) { return character == '~'; }));
+    std::string appended = "kept";
+    BOOST_TEST(codecs::encode(chain, input, tokens::append_to(appended)).error() ==
+               codecs::error::input_too_long);
+    BOOST_TEST_EQ(appended, "kept");
+    BOOST_TEST(codecs::encode(chain, input).error() == codecs::error::input_too_long);
+    // A value inner link: the part leaves no room for the two bytes of a number.
+    auto const value_chain = codecs::over{formats::bech32(std::string(83, 'a')), test::be16};
+    test::number const value{0x1234};
+    BOOST_TEST_EQ(codecs::encoded_size(value_chain, value), size_maximum);
+    BOOST_TEST(codecs::encode(value_chain, value, tokens::append_to(appended)).error() ==
+               codecs::error::input_too_long);
+    BOOST_TEST_EQ(appended, "kept");
+    BOOST_TEST(codecs::encode(value_chain, value).error() == codecs::error::input_too_long);
+    BOOST_TEST(codecs::encode(value_chain, value, std::span{buffer}).error() ==
+               codecs::error::input_too_long);
+}
+
 void transformers_keep_the_rule() {
     // A one-shot transformer: transform refuses, output_size keeps the one rule of every size.
     std::vector<std::uint8_t> const few = zeros(3);
@@ -385,6 +414,7 @@ int main() {
     the_core_order_is_the_formats();
     a_chain_refuses_for_its_links();
     a_heap_intermediate_puts_codecs_tokens_back();
+    a_link_refusing_the_intermediate_for_size_is_input_too_long();
     transformers_keep_the_rule();
     return boost::report_errors();
 }

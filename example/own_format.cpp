@@ -74,9 +74,10 @@ struct codec<nibbles_t> {
 
     // A bound that holds for every option of the format; SIZE_MAX says "does not fit".
     static constexpr std::size_t max_encoded_size(std::size_t input_size) noexcept {
-        return input_size > std::numeric_limits<std::size_t>::max() / 2
-                   ? std::numeric_limits<std::size_t>::max()
-                   : input_size * 2;
+        // The parentheses around max keep <windows.h>'s macro max from expanding it.
+        // NOLINTNEXTLINE(readability-redundant-parentheses): they stop <windows.h>'s macro max
+        constexpr std::size_t largest = (std::numeric_limits<std::size_t>::max)();
+        return input_size > largest / 2 ? largest : input_size * 2;
     }
 
     static constexpr std::size_t max_decoded_size(std::size_t text_size) noexcept {

@@ -650,7 +650,9 @@ struct codec<over<Outer, Inner, Allocator>> {
     /**
      The fault an encode of `input_bytes` has, which the core asks before its size check: the
      inner link's, else the outer link's on the intermediate when that is in place (over.hpp's
-     `encode_probe`); a `std::span` states no bound, so only the inner link's here.
+     `encode_probe`); a `std::span` states no bound, so only the inner link's here. The core
+     calls `encode_probe<over>`, which is secret-aware; this function probes with `Secret` false,
+     so a direct caller with secret bytes must not use it.
 
      @param chain The chain.
      @param input_bytes The bytes.

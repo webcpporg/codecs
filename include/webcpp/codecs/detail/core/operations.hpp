@@ -286,6 +286,9 @@ template <class Result, bool Secret, class F, class Input, class... Allocators>
         }
         output_size = codec_encoded_size<Secret>(format_value, input_view);
     }
+    if (output_size == size_maximum) {
+        return error::input_too_long;  // the sentinel: a link refused the size
+    }
     if constexpr (is_fixed_result<Result>) {
         if (output_size > Result::capacity()) {
             return error::output_too_small;
@@ -501,6 +504,9 @@ template <bool Secret, class Token, class F, class Input>
             return *size_fault;
         }
         output_size = codec_encoded_size<Secret>(format_value, input_view);
+    }
+    if (output_size == size_maximum) {
+        return error::input_too_long;  // the sentinel: a link refused the size
     }
     if constexpr (has_token_capacity<Token>) {
         if (output_size > Token::capacity) {

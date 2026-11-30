@@ -175,6 +175,9 @@ template <bool Secret, format F, byte_input Input>
         return *size_fault;
     }
     std::size_t const text_size = codec_encoded_size<Secret>(format_value, input_view);
+    if (text_size == size_maximum) {
+        return error::input_too_long;  // the sentinel: a link refused the size
+    }
     if (output_buffer.size() < text_size) {
         return error::output_too_small;
     }
