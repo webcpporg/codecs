@@ -18,7 +18,9 @@
 // nothing (B44). expect_every_chunking streams every chunking through a transformer, reset before
 // each, and compares the output with the one-shot form's; error_after_flush sends a chunking of an
 // invalid input and returns the error that flush, or the receive after it, reports, which writes
-// nothing (B44): the helpers every format's stream test runs.
+// nothing (B44); expect_the_one_shot_verdict checks that every chunking of a text decodes as the
+// one-shot form does, bytes or error, through the public and the secret decoders: the helpers
+// every format's stream test runs.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_CHUNKINGS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_CHUNKINGS_HPP
@@ -33,6 +35,7 @@
 #include <cstdint>
 #include <random>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace webcpp::codecs::test {
@@ -301,6 +304,52 @@ boost::system::error_code error_after_flush(
         return element == static_cast<output_type>(0x5a);
     }));
     return received ? boost::system::error_code{} : received.error();
+}
+
+/** What @ref expect_the_one_shot_verdict checks of a decoder after an error: nothing. */
+struct no_check_after_error {
+    /** Checks nothing of `decoder`. */
+    template <class Decoder>
+    void operator()(Decoder const& /*decoder*/) const noexcept {}
+};
+
+/**
+ Every chunking of `text` decodes in `format` as the one-shot form does: the same bytes, through the
+ public decoder and, when `with_secret`, the secret one; or the same error, reported after flush by
+ the call that reads the end, which writes nothing (B44), by error_after_flush and by stream_whole
+ with spans of one element and of 1024, and through the secret decoder by error_after_flush when
+ `with_secret`. `after_error` is given the public decoder after each error, to check what it gives
+ of a part (bech32's human-readable part, the armor's label: empty).
+*/
+template <class Format, class AfterError = no_check_after_error>
+void expect_the_one_shot_verdict(Format const& format, std::string_view text,
+                                 bool with_secret = true, AfterError after_error = {}) {
+    auto const one_shot = codecs::decode(format, text);
+    std::span<char const> const characters{text.data(), text.size()};
+    auto decoder = codecs::decoder(format);
+    auto secret_decoder = codecs::decoder(format, codecs::secret_operation);
+    if (one_shot.has_value()) {
+        expect_every_chunking(decoder, characters, one_shot.value());
+        if (with_secret) {
+            expect_every_chunking(secret_decoder, characters, one_shot.value());
+        }
+        return;
+    }
+    for_each_chunking(characters, [&](std::span<std::span<char const> const> chunks) {
+        for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
+            decoder.reset();
+            BOOST_TEST(error_after_flush(decoder, chunks, span_size) == one_shot.error());
+            after_error(decoder);
+            decoder.reset();
+            auto const streamed = stream_whole(decoder, chunks, span_size);
+            BOOST_TEST(!streamed.has_value() && streamed.error() == one_shot.error());
+            if (with_secret) {
+                secret_decoder.reset();
+                BOOST_TEST(error_after_flush(secret_decoder, chunks, span_size) ==
+                           one_shot.error());
+            }
+        }
+    });
 }
 
 }  // namespace webcpp::codecs::test

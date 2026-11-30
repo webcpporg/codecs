@@ -108,9 +108,7 @@ struct value_codec<over_test::seal_t, over_test::sealed_number> {
     static result<std::size_t> encode(over_test::seal_t const& /*format*/,
                                       over_test::sealed_number const& held_value,
                                       std::span<std::uint8_t> output_bytes) noexcept {
-        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
-        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
-        return std::size_t{2};
+        return test::write_be16(held_value.value, output_bytes);
     }
 
     /** Reads two bytes. */
@@ -119,8 +117,7 @@ struct value_codec<over_test::seal_t, over_test::sealed_number> {
         if (input_bytes.size() != 2) {
             return error::invalid_length;
         }
-        unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
-        return over_test::sealed_number{static_cast<std::uint16_t>(bits)};
+        return over_test::sealed_number{test::read_be16(input_bytes)};
     }
 };
 
@@ -136,21 +133,6 @@ std::array<std::uint8_t, 16> bytes_16() {
         held_bytes[index] = static_cast<std::uint8_t>((index * 17U) + 3U);
     }
     return held_bytes;
-}
-
-/** The letters of `bytes_value`. */
-std::string letters_of(std::span<std::uint8_t const> bytes_value) {
-    return codecs::encode(test::letters, bytes_value, tokens::return_string).value();
-}
-
-/** The letters of the characters of `text_value`, read as bytes. */
-std::string letters_of(std::string_view text_value) {
-    return codecs::encode(test::letters, text_value, tokens::return_string).value();
-}
-
-/** The letters of the letters of `bytes_value`, made link by link. */
-std::string letters_of_letters(std::span<std::uint8_t const> bytes_value) {
-    return letters_of(std::string_view{letters_of(bytes_value)});
 }
 
 // The name, joined in a static array, and the format's own requirements.
@@ -193,7 +175,7 @@ void a_chain_of_codecs() {
     auto const encoded = codecs::encode(letters_over_letters, input);
     static_assert(std::is_same_v<decltype(encoded), codecs::result<codecs::text<64>> const>);
     BOOST_TEST(encoded.has_value());
-    BOOST_TEST(encoded.value().view() == letters_of_letters(input));
+    BOOST_TEST(encoded.value().view() == test::letters_of_letters(input));
     BOOST_TEST_EQ(encoded.value().size(), 64U);
     auto const decoded = codecs::decode(letters_over_letters, encoded.value());
     static_assert(std::is_same_v<decltype(decoded), codecs::result<codecs::bytes<16>> const>);
@@ -206,7 +188,7 @@ void a_chain_of_codecs() {
     std::vector<std::uint8_t> const bytes_vector(input.begin(), input.end());
     auto const heap_encoded = codecs::encode(letters_over_letters, bytes_vector);
     static_assert(std::is_same_v<decltype(heap_encoded), codecs::result<std::string> const>);
-    BOOST_TEST(heap_encoded.value() == letters_of_letters(input));
+    BOOST_TEST(heap_encoded.value() == test::letters_of_letters(input));
     auto const heap_decoded = codecs::decode(letters_over_letters, heap_encoded.value());
     static_assert(
         std::is_same_v<decltype(heap_decoded), codecs::result<std::vector<std::uint8_t>> const>);
@@ -218,7 +200,7 @@ void a_chain_of_codecs() {
     BOOST_TEST(codecs::decode<std::string>(letters_over_letters, heap_encoded.value()).value() ==
                std::string(input.begin(), input.end()));
     BOOST_TEST(codecs::encode(letters_over_letters, bytes_vector, tokens::return_string).value() ==
-               letters_of_letters(input));
+               test::letters_of_letters(input));
     BOOST_TEST_EQ(codecs::encode(letters_over_letters, input, tokens::fixed<64>{}).value().size(),
                   64U);
     // Empty, in every form.
@@ -281,7 +263,7 @@ void the_buffer_forms() {
     auto const written = codecs::encode(letters_over_letters, input, std::span<char>{text_buffer});
     BOOST_TEST(written.has_value());
     BOOST_TEST_EQ(written.value(), 64U);
-    BOOST_TEST((std::string_view{text_buffer.data(), 64} == letters_of_letters(input)));
+    BOOST_TEST((std::string_view{text_buffer.data(), 64} == test::letters_of_letters(input)));
     // A buffer too short is refused, nothing is written.
     std::array<char, 63> short_buffer{};
     BOOST_TEST(codecs::encode(letters_over_letters, input, std::span<char>{short_buffer}).error() ==
@@ -298,7 +280,7 @@ void the_buffer_forms() {
     BOOST_TEST_EQ(decoded.value(), 16U);
     BOOST_TEST(std::equal(input.begin(), input.end(), in_place.begin()));
     std::array<std::uint8_t, 15> short_bytes{};
-    BOOST_TEST(codecs::decode(letters_over_letters, letters_of_letters(input),
+    BOOST_TEST(codecs::decode(letters_over_letters, test::letters_of_letters(input),
                               std::span<std::uint8_t>{short_bytes})
                    .error() == codecs::error::output_too_small);
 }
@@ -320,8 +302,9 @@ void the_errors_and_their_order() {
                codecs::error::invalid_character);
     // An odd count of letters in the inner text: the outer link decodes "abc" and the inner link
     // finds it odd.
-    BOOST_TEST(codecs::decode(letters_over_letters, letters_of(std::string_view{"abc"})).error() ==
-               codecs::error::invalid_length);
+    BOOST_TEST(
+        codecs::decode(letters_over_letters, test::letters_of(std::string_view{"abc"})).error() ==
+        codecs::error::invalid_length);
     // A character outside the inner link's alphabet: the outer link decodes the text to "aq", and
     // the inner link finds 'q', past 'p'.
     std::string const invalid_inner =
@@ -423,7 +406,8 @@ void a_chain_of_chains() {
     auto const input = bytes_16();
     auto const encoded = codecs::encode(three, input);
     static_assert(std::is_same_v<decltype(encoded), codecs::result<codecs::text<128>> const>);
-    BOOST_TEST(encoded.value().view() == letters_of(std::string_view{letters_of_letters(input)}));
+    BOOST_TEST(encoded.value().view() ==
+               test::letters_of(std::string_view{test::letters_of_letters(input)}));
     auto const decoded = codecs::decode(three, encoded.value());
     BOOST_TEST(std::ranges::equal(decoded.value().view(), input));
     // The heap, through three links.
@@ -444,18 +428,6 @@ void constant_time_follows_the_links() {
     static_assert(steady_chain::constant_time);
 }
 
-/** Whether a wipe of `size` bytes, all zero, was recorded. */
-bool wiped_of_size(std::size_t size) {
-    for (std::size_t index = 0; index < test::wipes.count && index < test::wipes.entries.size();
-         ++index) {
-        test::wipe_entry const& entry = test::wipes.entries[index];
-        if (entry.size == size && entry.zero) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /** 32 secret bytes. */
 secure::secret<32> make_key() {
     secure::secret<32> made;
@@ -469,7 +441,7 @@ void a_secret_chain_wipes_its_intermediate() {
     constexpr auto chain = codecs::over{test::letters, test::letters};
     auto const key = make_key();
     auto const public_input = bytes_16();
-    std::string const expected = letters_of_letters(key.bytes());
+    std::string const expected = test::letters_of_letters(key.bytes());
     // A secret input: a secret result of the bound, in place, and the intermediate (the 64 letters
     // of the inner link) wiped.
     test::clear_wipes();
@@ -477,7 +449,7 @@ void a_secret_chain_wipes_its_intermediate() {
     static_assert(
         std::is_same_v<decltype(encoded), codecs::result<codecs::secret_text<128>> const>);
     BOOST_TEST(encoded.value().view() == expected);
-    BOOST_TEST(wiped_of_size(64));
+    BOOST_TEST(test::wiped_of_size(64));
     // A public input wipes nothing.
     test::clear_wipes();
     BOOST_TEST(codecs::encode(chain, public_input).has_value());
@@ -488,7 +460,7 @@ void a_secret_chain_wipes_its_intermediate() {
     auto const decoded = codecs::decode<codecs::secret_bytes<32>>(chain, expected);
     BOOST_TEST(decoded.has_value());
     BOOST_TEST(std::ranges::equal(decoded.value().view(), key.bytes()));
-    BOOST_TEST(wiped_of_size(64));
+    BOOST_TEST(test::wiped_of_size(64));
     // And through a secret token, with the text of a size known at compile time.
     test::clear_wipes();
     auto const public_text = codecs::encode(chain, public_input);
@@ -498,30 +470,30 @@ void a_secret_chain_wipes_its_intermediate() {
         std::is_same_v<decltype(through_token), codecs::result<codecs::secret_bytes<16>> const>);
     BOOST_TEST(std::ranges::equal(through_token.value().view(), public_input));
     // The 64 letters decode to 32 bytes between the links.
-    BOOST_TEST(wiped_of_size(32));
+    BOOST_TEST(test::wiped_of_size(32));
     // The buffer form of a secret input.
     std::array<char, 128> buffer{};
     test::clear_wipes();
     BOOST_TEST(codecs::encode(chain, key, std::span<char>{buffer}).has_value());
     BOOST_TEST((std::string_view{buffer.data(), 128} == expected));
-    BOOST_TEST(wiped_of_size(64));
+    BOOST_TEST(test::wiped_of_size(64));
 }
 
 void a_secret_chain_on_the_heap_wipes_too() {
     constexpr auto chain = codecs::over{test::letters, test::letters};
     std::vector<std::uint8_t> const input(40, 0x5a);
-    std::string const expected = letters_of_letters(input);
+    std::string const expected = test::letters_of_letters(input);
     test::clear_wipes();
     auto const encoded = codecs::encode(chain, input, tokens::secret);
     static_assert(std::is_same_v<decltype(encoded), codecs::result<codecs::secret_string> const>);
     BOOST_TEST(encoded.value().view() == expected);
     // The intermediate, 80 letters on the heap, was wiped before the allocator got it back.
-    BOOST_TEST(wiped_of_size(80));
+    BOOST_TEST(test::wiped_of_size(80));
     test::clear_wipes();
     auto const decoded = codecs::decode<codecs::secret_byte_vector>(chain, expected);
     BOOST_TEST(decoded.has_value());
     BOOST_TEST_EQ(decoded.value().size(), 40U);
-    BOOST_TEST(wiped_of_size(80));
+    BOOST_TEST(test::wiped_of_size(80));
     // A public operation on the heap wipes nothing.
     test::clear_wipes();
     BOOST_TEST(codecs::encode(chain, input).has_value());
@@ -536,11 +508,11 @@ void a_secret_value_makes_the_chain_secret() {
     static_assert(std::is_same_v<decltype(encoded), codecs::result<codecs::secret_text<4>> const>);
     BOOST_TEST(encoded.value().view() == "bcde");
     // The two bytes of the value codec, between the links, wiped.
-    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST(test::wiped_of_size(2));
     test::clear_wipes();
     auto const decoded = codecs::decode<sealed_number>(chain, std::string_view{"bcde"});
     BOOST_TEST(decoded.value() == sealed_number{0x1234});
-    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST(test::wiped_of_size(2));
 }
 
 void the_links_secret_overloads_run_in_a_secret_chain() {
@@ -567,7 +539,7 @@ void the_links_secret_overloads_run_in_a_secret_chain() {
     BOOST_TEST_EQ(test::tagged_calls.encode, 4U);
     BOOST_TEST_EQ(test::tagged_calls.decoded_size, 0U);
     BOOST_TEST_EQ(test::tagged_calls.decode, 0U);
-    BOOST_TEST(secret_text.value().view() == letters_of_letters(key.bytes()));
+    BOOST_TEST(secret_text.value().view() == test::letters_of_letters(key.bytes()));
     // The decode into a secret type: the exact size runs the outer link's size and decode and the
     // inner link's size; the decode runs the outer link's size and decode and the inner link's
     // decode.
@@ -604,7 +576,7 @@ void a_secret_token_makes_a_value_chain_secret() {
     static_assert(std::is_same_v<decltype(encoded), codecs::result<codecs::secret_text<4>> const>);
     BOOST_TEST(encoded.value().view() == "bcde");
     // The two bytes of be16, in place between the links, wiped.
-    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST(test::wiped_of_size(2));
     // The same value in a public operation wipes nothing.
     test::clear_wipes();
     BOOST_TEST(codecs::encode(chain, test::number{0x1234}).has_value());
@@ -615,8 +587,8 @@ void a_secret_token_makes_a_value_chain_secret() {
     auto const heap_encoded = codecs::encode(chain, test::hex_number{0x1234}, tokens::secret);
     static_assert(
         std::is_same_v<decltype(heap_encoded), codecs::result<codecs::secret_string> const>);
-    BOOST_TEST(heap_encoded.value().view() == letters_of(std::string_view{"1234"}));
-    BOOST_TEST(wiped_of_size(4));
+    BOOST_TEST(heap_encoded.value().view() == test::letters_of(std::string_view{"1234"}));
+    BOOST_TEST(test::wiped_of_size(4));
     // tagged_letters as the outer link: a public operation runs none of its secret overloads, the
     // secret token its encoded_size once (the exact size) and its encode once.
     constexpr auto tagged_chain = codecs::over{test::tagged_letters, test::be16};
@@ -636,7 +608,7 @@ void a_secret_token_makes_a_value_chain_secret() {
     auto const own = codecs::encode(tagged_chain, test::number{0x1234}, test::secret_text_token{});
     static_assert(std::is_same_v<decltype(own), codecs::result<std::string> const>);
     BOOST_TEST(own.value() == "bcde");
-    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST(test::wiped_of_size(2));
     BOOST_TEST_EQ(test::tagged_calls.encoded_size, 1U);
     BOOST_TEST_EQ(test::tagged_calls.encode, 1U);
     BOOST_TEST_EQ(test::tagged_calls.total(), 2U);
@@ -645,8 +617,8 @@ void a_secret_token_makes_a_value_chain_secret() {
     test::tagged_calls.reset();
     test::secret_text_token text_token;
     BOOST_TEST(codecs::encode(tagged_chain, test::hex_number{0x1234}, text_token).value() ==
-               letters_of(std::string_view{"1234"}));
-    BOOST_TEST(wiped_of_size(4));
+               test::letters_of(std::string_view{"1234"}));
+    BOOST_TEST(test::wiped_of_size(4));
     BOOST_TEST_EQ(test::tagged_calls.total(), 2U);
 }
 
@@ -661,7 +633,7 @@ void a_secret_value_chain_runs_the_outer_links_secret_decode() {
     BOOST_TEST_EQ(test::tagged_calls.decoded_size, 1U);
     BOOST_TEST_EQ(test::tagged_calls.decode, 1U);
     BOOST_TEST_EQ(test::tagged_calls.total(), 2U);
-    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST(test::wiped_of_size(2));
 }
 
 }  // namespace

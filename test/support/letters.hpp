@@ -17,7 +17,8 @@
 // whole_letters is letters' codec under another name, with no stream codec and no configuration, so
 // that its transformers are one-shot alone. holding_letters is whole_letters' codec with letters'
 // streams, its decoder declaring that it holds its input and giving what it read, as bech32's and
-// the armor's do.
+// the armor's do. letters_of and letters_of_letters are the one-shot texts the tests compare a
+// stream's or a chain's output with.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_LETTERS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_LETTERS_HPP
@@ -31,6 +32,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace webcpp::codecs::test {
@@ -659,5 +661,24 @@ struct stream_codec<test::holding_letters_t> {
 };
 
 }  // namespace webcpp::codecs
+
+namespace webcpp::codecs::test {
+
+/** letters' text of `input`, by the one-shot form: the oracle of the tests that stream it. */
+inline std::string letters_of(std::span<std::uint8_t const> input) {
+    return codecs::encode(letters, input, tokens::return_string).value();
+}
+
+/** letters' text of the characters of `text`, read as bytes. */
+inline std::string letters_of(std::string_view text) {
+    return codecs::encode(letters, text, tokens::return_string).value();
+}
+
+/** The letters of the letters of `input`, made link by link: over's and a pipe's oracle. */
+inline std::string letters_of_letters(std::span<std::uint8_t const> input) {
+    return letters_of(std::string_view{letters_of(input)});
+}
+
+}  // namespace webcpp::codecs::test
 
 #endif  // WEBCPP_CODECS_TEST_SUPPORT_LETTERS_HPP

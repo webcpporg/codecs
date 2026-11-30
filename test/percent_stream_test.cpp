@@ -589,18 +589,6 @@ void a_file_with_no_heap() {
     BOOST_TEST(decoded == file);
 }
 
-/** How many wipes of `size` bytes the seam recorded, every byte zero when reported. */
-std::size_t wipes_of_size(std::size_t size) {
-    std::size_t found = 0;
-    for (std::size_t index = 0; index < test::wipes.count && index < test::wipes.entries.size();
-         ++index) {
-        if (test::wipes.entries[index].size == size && test::wipes.entries[index].zero) {
-            ++found;
-        }
-    }
-    return found;
-}
-
 /**
  A secret stream wipes its pending state (D21): the encoder's waiting characters, two bytes, and
  the decoder's held escape and fault, three bytes, in the source after a move, at reset and at
@@ -642,15 +630,15 @@ void a_secret_streams_pending_state_is_wiped() {
         test::clear_wipes();
         BOOST_TEST(fresh_encoder.send(bytes).has_value());
         BOOST_TEST(fresh_encoder.receive(room).has_value());
-        BOOST_TEST_EQ(wipes_of_size(1), 2U);
-        BOOST_TEST_EQ(wipes_of_size(3), 2U);
+        BOOST_TEST_EQ(test::wipes_of_size(1), 2U);
+        BOOST_TEST_EQ(test::wipes_of_size(3), 2U);
         secret_stream_decoder fresh_decoder{formats::percent};
         std::array<std::uint8_t, 4> room_bytes{};
         BOOST_TEST(fresh_decoder.send(test::characters_of("a%4")).has_value());
         BOOST_TEST(fresh_decoder.flush().has_value());
         test::clear_wipes();
         BOOST_TEST(!fresh_decoder.receive(room_bytes).has_value());
-        BOOST_TEST_EQ(wipes_of_size(3), 1U);
+        BOOST_TEST_EQ(test::wipes_of_size(3), 1U);
     }
 
     // A public stream wipes nothing.

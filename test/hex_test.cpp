@@ -18,6 +18,7 @@
 #include "support/counting.hpp"
 
 #include "support/arena.hpp"
+#include "support/decode_checks.hpp"
 #include "support/letter_cases.hpp"
 #include "support/samples.hpp"
 
@@ -156,12 +157,6 @@ constexpr std::array<base16_vector, 7> rfc4648_base16{
     base16_vector{.input = "foobar", .upper = "666F6F626172"},
 };
 
-/** Whether `decoded` holds the bytes of `expected`. */
-bool decodes_to(codecs::result<std::vector<std::uint8_t>> const& decoded,
-                std::string_view expected) {
-    return decoded.has_value() && std::ranges::equal(decoded.value(), test::bytes_of(expected));
-}
-
 /**
  The spec's "RFC 4648's base16": each input in upper case is the RFC's text, in lower case by
  default, and each text decodes back from upper, lower and mixed case.
@@ -176,21 +171,22 @@ void rfc4648_base16_vectors() {
         auto const chosen_lower =
             codecs::encode(formats::hex(formats::letter_case::lower), vector.input);
         BOOST_TEST(chosen_lower.has_value() && chosen_lower.value() == lower);
-        BOOST_TEST(decodes_to(codecs::decode(formats::hex, vector.upper), vector.input));
-        BOOST_TEST(decodes_to(codecs::decode(formats::hex, lower), vector.input));
-        BOOST_TEST(
-            decodes_to(codecs::decode(formats::hex, test::mixed_case(vector.upper)), vector.input));
+        BOOST_TEST(test::decodes_to(codecs::decode(formats::hex, vector.upper), vector.input));
+        BOOST_TEST(test::decodes_to(codecs::decode(formats::hex, lower), vector.input));
+        BOOST_TEST(test::decodes_to(codecs::decode(formats::hex, test::mixed_case(vector.upper)),
+                                    vector.input));
         // The case of the format is what it writes: either decodes any case.
-        BOOST_TEST(decodes_to(codecs::decode(formats::hex(formats::letter_case::upper), lower),
-                              vector.input));
+        BOOST_TEST(test::decodes_to(
+            codecs::decode(formats::hex(formats::letter_case::upper), lower), vector.input));
         BOOST_TEST_EQ(codecs::encoded_size(formats::hex, vector.input), vector.upper.size());
         BOOST_TEST_EQ(codecs::max_decoded_size(formats::hex, vector.upper), vector.input.size());
     }
     // Mixed case within a pair, too.
+    BOOST_TEST(test::decodes_to(codecs::decode(formats::hex, std::string_view{"DeAdbEeF"}),
+                                "\xde\xad\xbe\xef"));
     BOOST_TEST(
-        decodes_to(codecs::decode(formats::hex, std::string_view{"DeAdbEeF"}), "\xde\xad\xbe\xef"));
-    BOOST_TEST(decodes_to(codecs::decode(formats::hex, std::string_view{"0123456789abcdefABCDEF"}),
-                          "\x01\x23\x45\x67\x89\xab\xcd\xef\xab\xcd\xef"));
+        test::decodes_to(codecs::decode(formats::hex, std::string_view{"0123456789abcdefABCDEF"}),
+                         "\x01\x23\x45\x67\x89\xab\xcd\xef\xab\xcd\xef"));
 }
 
 /** The spec's "A short buffer": 32 bytes in 63 characters are refused, the buffer unchanged. */

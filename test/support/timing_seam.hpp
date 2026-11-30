@@ -7,8 +7,9 @@
 // Copied from webcpp::secure's test/support/timing_seam.hpp at 951401a (pre-flight F27, the
 // design's O5: codecs keeps its own test support, as secure does, until webcpp::core holds it),
 // with its namespace webcpp::secure::test renamed webcpp::codecs::test, its include guard renamed,
-// timing_library set to "codecs" and the seam's macro calling codecs' recorder; nothing else
-// differs. What follows is secure's comment, "the library" being codecs.
+// timing_library set to "codecs" and the seam's macro calling codecs' recorder, and with codecs'
+// own reset_guards added, which every test of the seam calls; nothing else differs. What follows
+// is secure's comment, "the library" being codecs.
 //
 // The seam of webcpp::secure::timing_guard, recorded for secure's tests: a test includes this
 // header before any webcpp header, so that the seam is defined before
@@ -127,6 +128,13 @@ inline void timing_entered(std::source_location const& where) noexcept {
         timing_first_entry = where.function_name();
     }
     timing_last_entry = where.function_name();
+}
+
+/** Forgets the guards entered so far: codecs' own, not secure's. */
+inline void reset_guards() noexcept {
+    timing_entries = 0;
+    timing_all_entries = 0;
+    timing_first_entry = nullptr;
 }
 
 }  // namespace webcpp::codecs::test

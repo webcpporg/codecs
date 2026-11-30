@@ -130,33 +130,6 @@ void every_chunking_equals_the_one_shot_form() {
 }
 
 /**
- Every chunking of `text` decodes as the one-shot form does: the same bytes, or the same error,
- reported after flush by the call that reads the end, which writes nothing (B44).
-*/
-void expect_the_one_shot_verdict(std::string_view text) {
-    auto const one_shot = codecs::decode(formats::hex, text);
-    auto decoder = codecs::decoder(formats::hex);
-    if (one_shot.has_value()) {
-        test::expect_every_chunking(decoder, test::characters_of(text), one_shot.value());
-        return;
-    }
-    auto secret_decoder = codecs::decoder(formats::hex, codecs::secret_operation);
-    test::for_each_chunking(
-        test::characters_of(text), [&](std::span<std::span<char const> const> chunks) {
-            for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
-                decoder.reset();
-                BOOST_TEST(test::error_after_flush(decoder, chunks, span_size) == one_shot.error());
-                decoder.reset();
-                auto const streamed = test::stream_whole(decoder, chunks, span_size);
-                BOOST_TEST(!streamed.has_value() && streamed.error() == one_shot.error());
-                secret_decoder.reset();
-                BOOST_TEST(test::error_after_flush(secret_decoder, chunks, span_size) ==
-                           one_shot.error());
-            }
-        });
-}
-
-/**
  Invalid texts give the one-shot form's error after flush, for every chunking: a character that is
  no digit is invalid_character wherever it is, an odd length invalid_length, and both
  invalid_character (B23). Every byte value as a character, `char` signed, at the first and the
@@ -176,16 +149,18 @@ void invalid_texts_give_the_one_shot_error_after_flush() {
              std::string_view{high_character},
          }) {
         BOOST_TEST(!codecs::decode(formats::hex, text).has_value());
-        expect_the_one_shot_verdict(text);
+        test::expect_the_one_shot_verdict(formats::hex, text);
     }
     for (unsigned value = 0; value < 256; ++value) {
         auto const character = static_cast<char>(static_cast<unsigned char>(value));
         std::array<char, 2> const first{character, '0'};
         std::array<char, 2> const second{'0', character};
         std::array<char, 3> const lone{'a', 'B', character};
-        expect_the_one_shot_verdict(std::string_view{first.data(), first.size()});
-        expect_the_one_shot_verdict(std::string_view{second.data(), second.size()});
-        expect_the_one_shot_verdict(std::string_view{lone.data(), lone.size()});
+        test::expect_the_one_shot_verdict(formats::hex,
+                                          std::string_view{first.data(), first.size()});
+        test::expect_the_one_shot_verdict(formats::hex,
+                                          std::string_view{second.data(), second.size()});
+        test::expect_the_one_shot_verdict(formats::hex, std::string_view{lone.data(), lone.size()});
     }
 }
 

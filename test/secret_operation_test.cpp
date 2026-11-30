@@ -22,6 +22,7 @@
 #include "support/counting.hpp"
 
 #include "support/be16.hpp"
+#include "support/key32.hpp"
 #include "support/letters.hpp"
 #include "support/secret_tokens.hpp"
 #include "support/shrinking.hpp"
@@ -56,19 +57,8 @@ namespace tokens = webcpp::codecs::tokens;
 namespace secret_operation {
 namespace {
 
-/** A secret type of the test's own: 32 bytes of a constant size, a byte input. */
-class key32 {
-public:
-    /** The size. */
-    static constexpr std::size_t size() noexcept { return 32; }
-
-    /** The bytes. */
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
-    operator std::span<std::uint8_t const, 32>() const& noexcept { return held_bytes; }
-
-    /** The bytes, written by the test. */
-    std::array<std::uint8_t, 32> held_bytes{};
-};
+/** The tests' secret type of 32 bytes. */
+using test::key32;
 
 /** A library's fixed secret type whose move does not wipe: a typed decode's target. */
 struct plain_key {
@@ -150,8 +140,7 @@ struct failing_value_codec {
     static codecs::result<std::size_t> encode(secret_values_t const& /*format*/,
                                               Failing const& held_value,
                                               std::span<std::uint8_t> output_bytes) noexcept {
-        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
-        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
+        static_cast<void>(test::write_be16(held_value.value, output_bytes));
         return codecs::error::checksum_mismatch;
     }
 };
@@ -228,9 +217,7 @@ struct tagged_value_codec {
     static codecs::result<std::size_t> encode(tagged_values_t const& /*format*/,
                                               Number const& held_value,
                                               std::span<std::uint8_t> output_bytes) noexcept {
-        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
-        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
-        return std::size_t{2};
+        return test::write_be16(held_value.value, output_bytes);
     }
 
     /** Reads two bytes, big endian. */
@@ -239,8 +226,7 @@ struct tagged_value_codec {
         if (input_bytes.size() != 2) {
             return codecs::error::invalid_length;
         }
-        unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
-        return Number{static_cast<std::uint16_t>(bits)};
+        return Number{test::read_be16(input_bytes)};
     }
 
     /** The secret operation's `encoded_size`: counted, then the public one. */
@@ -310,10 +296,6 @@ struct value_codec<secret_operation::tagged_values_t, secret_operation::misread_
 template <>
 struct is_secret<secret_operation::tagged_secret_number> : std::true_type {};
 
-/** key32 is secret. */
-template <>
-struct is_secret<secret_operation::key32> : std::true_type {};
-
 /** plain_key is secret. */
 template <>
 struct is_secret<secret_operation::plain_key> : std::true_type {};
@@ -356,9 +338,7 @@ struct value_codec<secret_operation::secret_values_t, secret_operation::secret_n
     static result<std::size_t> encode(secret_operation::secret_values_t const& /*format*/,
                                       secret_operation::secret_number const& held_value,
                                       std::span<std::uint8_t> output_bytes) noexcept {
-        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
-        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
-        return std::size_t{2};
+        return test::write_be16(held_value.value, output_bytes);
     }
 
     /** Reads two bytes, big endian. */
@@ -368,8 +348,7 @@ struct value_codec<secret_operation::secret_values_t, secret_operation::secret_n
         if (input_bytes.size() != 2) {
             return error::invalid_length;
         }
-        unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
-        return secret_operation::secret_number{static_cast<std::uint16_t>(bits)};
+        return secret_operation::secret_number{test::read_be16(input_bytes)};
     }
 };
 
@@ -565,23 +544,6 @@ secure::secret<32> make_secret() {
     return made;
 }
 
-/** Whether a wipe of `size` bytes, all zero, was recorded somewhere other than `kept`. */
-bool wiped_elsewhere(void const* kept, std::size_t size) {
-    for (std::size_t index = 0; index < test::wipes.count && index < test::wipes.entries.size();
-         ++index) {
-        test::wipe_entry const& entry = test::wipes.entries[index];
-        if (entry.address != kept && entry.size == size && entry.zero) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/** Whether a wipe of `size` bytes, all zero, was recorded. */
-bool wiped_of_size(std::size_t size) {
-    return wiped_elsewhere(nullptr, size);
-}
-
 void a_secret_type_encodes_to_a_wiped_text() {
     key32 const key = make_key32();
     void const* storage = nullptr;
@@ -606,7 +568,7 @@ void secures_secret_is_secret() {
     BOOST_TEST(decoded.has_value());
     auto const& decoded_secret = decoded.value();
     BOOST_TEST(std::ranges::equal(decoded_secret.bytes(), key_bytes()));
-    BOOST_TEST(wiped_elsewhere(decoded_secret.bytes().data(), 32));
+    BOOST_TEST(test::wiped_elsewhere(decoded_secret.bytes().data(), 32));
     // The errors reach the caller.
     BOOST_TEST(codecs::decode<secure::secret<32>>(test::letters, "abq").error() ==
                codecs::error::invalid_character);
@@ -622,12 +584,12 @@ void a_libraries_secret_type_has_its_temporary_wiped() {
     auto const decoded = codecs::decode<plain_key>(test::letters, text_value);
     BOOST_TEST(decoded.has_value());
     BOOST_TEST(decoded.value().held_bytes == key_bytes());
-    BOOST_TEST(wiped_elsewhere(decoded.value().held_bytes.data(), 32));
+    BOOST_TEST(test::wiped_elsewhere(decoded.value().held_bytes.data(), 32));
     // Also when the decode fails after the temporary is made.
     test::clear_wipes();
     BOOST_TEST(codecs::decode<plain_key>(test::letters, "abab").error() ==
                codecs::error::invalid_length);
-    BOOST_TEST(wiped_of_size(32));
+    BOOST_TEST(test::wiped_of_size(32));
 }
 
 void a_secret_result_type_is_secret() {
@@ -640,7 +602,7 @@ void a_secret_result_type_is_secret() {
     // A secret operation: the format's secret arithmetic ran, and the temporary was wiped.
     BOOST_TEST_EQ(test::tagged_calls.decoded_size, 1U);
     BOOST_TEST_EQ(test::tagged_calls.decode, 1U);
-    BOOST_TEST(wiped_elsewhere(decoded.value().data(), 32));
+    BOOST_TEST(test::wiped_elsewhere(decoded.value().data(), 32));
     // Up to N bytes, as bytes<N>.
     auto const too_small = codecs::decode<codecs::secret_bytes<4>>(test::letters, text_value);
     BOOST_TEST(too_small.error() == codecs::error::output_too_small);
@@ -702,20 +664,20 @@ void a_failed_secret_operation_into_assign_to() {
         codecs::encode(secret_values, secret_failing_number{0x1234}, tokens::assign_to(kept));
     BOOST_TEST(failed.error() == codecs::error::checksum_mismatch);
     BOOST_TEST((kept == std::vector<std::uint8_t>{9, 8, 7}));
-    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST(test::wiped_of_size(2));
     test::clear_wipes();
     auto const bounded = codecs::encode(secret_values, bounded_secret_failing_number{0x1234},
                                         tokens::assign_to(kept));
     BOOST_TEST(bounded.error() == codecs::error::checksum_mismatch);
     BOOST_TEST((kept == std::vector<std::uint8_t>{9, 8, 7}));
-    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST(test::wiped_of_size(2));
     // On success the scratch in place is wiped too, once its bytes are in the target.
     std::string text_target = "kept";
     test::clear_wipes();
     BOOST_TEST(
         codecs::encode(test::letters, make_key32(), tokens::assign_to(text_target)).has_value());
     BOOST_TEST(text_target == key_text());
-    BOOST_TEST(wiped_of_size(64));
+    BOOST_TEST(test::wiped_of_size(64));
 }
 
 void a_programs_own_secret_token_makes_the_operation_secret() {
@@ -763,24 +725,24 @@ void the_core_tokens_wipe_what_they_do_not_give() {
     test::clear_wipes();
     BOOST_TEST(codecs::encode(secret_values, failing, tokens::return_string).error() ==
                codecs::error::checksum_mismatch);
-    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST(test::wiped_of_size(2));
     test::clear_wipes();
     BOOST_TEST(codecs::encode(secret_values, failing, tokens::fixed<8>{}).error() ==
                codecs::error::checksum_mismatch);
-    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST(test::wiped_of_size(2));
     std::string appended = "kept";
     test::clear_wipes();
     BOOST_TEST(codecs::encode(secret_values, failing, tokens::append_to(appended)).error() ==
                codecs::error::checksum_mismatch);
     BOOST_TEST(appended == "kept");
-    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST(test::wiped_of_size(2));
     std::vector<std::uint8_t> appended_bytes{9};
     test::clear_wipes();
     BOOST_TEST(codecs::encode(secret_values, secret_failing_number{0x1234},
                               tokens::append_to(appended_bytes))
                    .error() == codecs::error::checksum_mismatch);
     BOOST_TEST((appended_bytes == std::vector<std::uint8_t>{9}));
-    BOOST_TEST(wiped_of_size(2));
+    BOOST_TEST(test::wiped_of_size(2));
 }
 
 void an_assigning_tokens_copy_and_move_take_the_target_alone() {
@@ -822,25 +784,25 @@ void a_secret_shrink_wipes_the_tail() {
     test::clear_wipes();
     auto const returned = codecs::encode(test::shrinking, secret_input, tokens::return_string);
     BOOST_TEST(returned.value() == "abpp");
-    BOOST_TEST(wiped_of_size(1));
+    BOOST_TEST(test::wiped_of_size(1));
     test::clear_wipes();
     auto const fixed_text = codecs::encode(test::shrinking, secret_input, tokens::fixed<8>{});
     BOOST_TEST(fixed_text.value().view() == "abpp");
-    BOOST_TEST(wiped_of_size(1));
+    BOOST_TEST(test::wiped_of_size(1));
     // The fixed token's own copy of the text is wiped once the result has it.
-    BOOST_TEST(wiped_of_size(4));
+    BOOST_TEST(test::wiped_of_size(4));
     std::string appended = "kept";
     test::clear_wipes();
     BOOST_TEST(
         codecs::encode(test::shrinking, secret_input, tokens::append_to(appended)).has_value());
     BOOST_TEST(appended == "keptabpp");
-    BOOST_TEST(wiped_of_size(1));
+    BOOST_TEST(test::wiped_of_size(1));
     std::string assigned = "kept";
     test::clear_wipes();
     BOOST_TEST(
         codecs::encode(test::shrinking, secret_input, tokens::assign_to(assigned)).has_value());
     BOOST_TEST(assigned == "abpp");
-    BOOST_TEST(wiped_of_size(5));
+    BOOST_TEST(test::wiped_of_size(5));
 }
 
 void a_public_operation_wipes_nothing() {
@@ -1043,7 +1005,7 @@ void the_spec_scenarios_on_hex() {
             decoded.has_value() ? decoded.value().bytes() : std::span<std::uint8_t const>{};
         verdict = encoded.has_value() && encoded.value().view() == expected &&
                   std::ranges::equal(decoded_bytes, key_bytes()) &&
-                  wiped_elsewhere(decoded_bytes.data(), 32);
+                  test::wiped_elsewhere(decoded_bytes.data(), 32);
     });
     BOOST_TEST(verdict);
 
@@ -1052,7 +1014,7 @@ void the_spec_scenarios_on_hex() {
         test::clear_wipes();
         auto const decoded = codecs::decode<codecs::secret_bytes<32>>(formats::hex, expected);
         verdict = decoded.has_value() && std::ranges::equal(decoded.value().view(), key_bytes()) &&
-                  wiped_elsewhere(decoded.value().data(), 32);
+                  test::wiped_elsewhere(decoded.value().data(), 32);
     });
     BOOST_TEST(verdict);
     // The errors reach the caller, from a secret operation too.

@@ -277,27 +277,6 @@ std::array<std::uint8_t, 31> thirty_one_bytes() {
     return bytes;
 }
 
-/** The letters of `bytes`, by the one-shot form. */
-std::string letters_of(std::span<std::uint8_t const> bytes) {
-    return codecs::encode(test::letters, bytes, codecs::tokens::return_string).value();
-}
-
-/** The letters of the letters of `bytes`: a pipe of two letters encoders, as over's one-shot. */
-std::string letters_of_letters(std::span<std::uint8_t const> bytes) {
-    return codecs::encode(codecs::over{test::letters, test::letters}, bytes,
-                          codecs::tokens::return_string)
-        .value();
-}
-
-/** Whether DIT reads set inside a guard here: the guard acts and the CPU has DIT. */
-bool dit_applies() {
-#ifdef WEBCPP_SECURE_TIMING_COVERED
-    return secure::cpu_has_dit();
-#else
-    return false;
-#endif
-}
-
 /**
  Checks the guards a call entered, from `before`: at least one of codecs' for a call of a secret
  transformer (`Secret`), none at all for a public one; and DIT clear after it, the guards having
@@ -402,19 +381,6 @@ std::vector<std::uint8_t> bytes_of(Stream& stream, std::span<std::uint8_t const>
     return output;
 }
 
-/** The wipes of `size` bytes, every byte zero when reported, wherever they were. */
-std::size_t wipes_of_size(std::size_t size) {
-    std::size_t found = 0;
-    for (std::size_t index = 0; index < test::wipes.count && index < test::wipes.entries.size();
-         ++index) {
-        test::wipe_entry const& entry = test::wipes.entries[index];
-        if (entry.size == size && entry.zero) {
-            ++found;
-        }
-    }
-    return found;
-}
-
 /**
  Every call of a secret pipe of two secret letters encoders over 31 bytes enters a guard of
  codecs' and leaves DIT clear, `reset` included, and the pipe is move-only; each and buffered over
@@ -427,29 +393,29 @@ void every_call_of_a_secret_composition_is_guarded() {
         auto piped = codecs::pipe(codecs::encoder(test::letters, codecs::secret_operation),
                                   codecs::encoder(test::letters, codecs::secret_operation));
         static_assert(std::same_as<decltype(piped), secret_pipe>);
-        BOOST_TEST_EQ(text_of(piped, input, span_size), letters_of_letters(input));
+        BOOST_TEST_EQ(text_of(piped, input, span_size), test::letters_of_letters(input));
         guarded([&] { piped.reset(); });
-        BOOST_TEST_EQ(text_of(piped, input, span_size), letters_of_letters(input));
+        BOOST_TEST_EQ(text_of(piped, input, span_size), test::letters_of_letters(input));
 
         // One secret part makes the pipe secret: its own guard covers the public part's calls.
         auto mixed = codecs::pipe(codecs::encoder(test::letters),
                                   codecs::encoder(test::letters, codecs::secret_operation));
-        BOOST_TEST_EQ(text_of(mixed, input, span_size), letters_of_letters(input));
+        BOOST_TEST_EQ(text_of(mixed, input, span_size), test::letters_of_letters(input));
 
         auto each = codecs::each(codecs::encoder(test::letters, codecs::secret_operation),
                                  codecs::capacity<2>);
-        BOOST_TEST_EQ(text_of(each, input, span_size), letters_of(input));
+        BOOST_TEST_EQ(text_of(each, input, span_size), test::letters_of(input));
         guarded([&] { each.reset(); });
         auto heap_each = codecs::each(codecs::encoder(test::letters, codecs::secret_operation));
-        BOOST_TEST_EQ(text_of(heap_each, input, span_size), letters_of(input));
+        BOOST_TEST_EQ(text_of(heap_each, input, span_size), test::letters_of(input));
 
         auto buffered = codecs::buffered(codecs::encoder(test::letters, codecs::secret_operation),
                                          codecs::capacity<31>);
-        BOOST_TEST_EQ(text_of(buffered, input, span_size), letters_of(input));
+        BOOST_TEST_EQ(text_of(buffered, input, span_size), test::letters_of(input));
         guarded([&] { buffered.reset(); });
         auto heap_buffered =
             codecs::buffered(codecs::encoder(test::letters, codecs::secret_operation));
-        BOOST_TEST_EQ(text_of(heap_buffered, input, span_size), letters_of(input));
+        BOOST_TEST_EQ(text_of(heap_buffered, input, span_size), test::letters_of(input));
     }
 }
 
@@ -459,7 +425,7 @@ void every_call_of_a_secret_composition_is_guarded() {
 */
 void every_call_of_a_secret_format_transformer_is_guarded() {
     std::array<std::uint8_t, 31> const input = thirty_one_bytes();
-    std::string const text = letters_of(input);
+    std::string const text = test::letters_of(input);
     test::force_dit(false);
     auto encoder = codecs::encoder(test::letters, codecs::secret_operation);
     BOOST_TEST_EQ(text_of(encoder, input, 5), text);
@@ -502,7 +468,7 @@ void every_call_of_a_secret_format_transformer_is_guarded() {
 void dit_is_set_in_every_call_of_a_secret_composition() {
     std::array<std::uint8_t, 31> const input = thirty_one_bytes();
     std::vector<std::uint8_t> const expected(input.begin(), input.end());
-    bool const applies = dit_applies();
+    bool const applies = test::dit_applies();
     test::force_dit(false);
     BOOST_TEST(!secure::dit_is_set());
 
@@ -540,7 +506,7 @@ void dit_is_set_in_every_call_of_a_secret_composition() {
 */
 void a_secret_encoders_pending_state_is_wiped() {
     std::array<std::uint8_t, 31> const input = thirty_one_bytes();
-    std::string const text = letters_of(input);
+    std::string const text = test::letters_of(input);
     std::optional<secret_encoder> source;
     source.emplace(test::letters);
     auto const sent = source->send(input);
@@ -597,7 +563,7 @@ void a_secret_encoders_pending_state_is_wiped() {
 void a_secret_decoders_pending_state_is_wiped() {
     std::array<std::uint8_t, 31> const input = thirty_one_bytes();
     std::vector<std::uint8_t> const expected(input.begin(), input.end());
-    std::string const text = letters_of(input);
+    std::string const text = test::letters_of(input);
     std::optional<secret_decoder> source;
     source.emplace(test::letters);
     // Three letters: a byte of the first two, the third held.
@@ -689,7 +655,7 @@ void base64_guards_nest_in_a_secret_pipe() {
     BOOST_TEST(std::ranges::equal(back, input));
 
     // Where DIT applies, a probe after a secret base64 link finds it set.
-    bool const applies = dit_applies();
+    bool const applies = test::dit_applies();
     dit_seen = dit_record{};
     auto probed = codecs::pipe(codecs::encoder(formats::base64, codecs::secret_operation),
                                dit_probe{}, codecs::capacity<8>);
@@ -797,7 +763,7 @@ void a_secret_base64_streams_state_is_wiped() {
 */
 void a_secret_pipes_intermediate_is_wiped() {
     std::array<std::uint8_t, 31> const input = thirty_one_bytes();
-    std::string const text = letters_of_letters(input);
+    std::string const text = test::letters_of_letters(input);
     constexpr std::size_t intermediate_size = codecs::default_capacity_v<char>;
     std::optional<secret_pipe> source;
     source.emplace(codecs::encoder(test::letters, codecs::secret_operation),
@@ -841,7 +807,7 @@ void a_secret_pipes_intermediate_is_wiped() {
 */
 void a_secret_buffereds_storage_is_wiped() {
     std::array<std::uint8_t, 31> const input = thirty_one_bytes();
-    std::string const text = letters_of(input);
+    std::string const text = test::letters_of(input);
     std::optional<secret_buffered> source;
     source.emplace(codecs::encoder(test::letters, codecs::secret_operation), codecs::capacity<31>);
     BOOST_TEST(source->send(input).has_value());
@@ -878,7 +844,7 @@ void a_secret_buffereds_storage_is_wiped() {
 */
 void a_secret_eachs_storage_is_wiped() {
     std::array<std::uint8_t, 31> const input = thirty_one_bytes();
-    std::string const text = letters_of(input);
+    std::string const text = test::letters_of(input);
     std::optional<secret_each> source;
     source.emplace(codecs::encoder(test::letters, codecs::secret_operation), codecs::capacity<2>);
     auto const sent = source->send(input);
@@ -914,7 +880,7 @@ void a_secret_eachs_storage_is_wiped() {
 */
 void a_secret_streams_heap_storage_goes_back_wiped() {
     std::array<std::uint8_t, 31> const input = thirty_one_bytes();
-    std::string const text = letters_of(input);
+    std::string const text = test::letters_of(input);
     test::wipe_checking_allocator<std::uint8_t> const allocator;
     {
         auto buffered =
@@ -960,7 +926,7 @@ void a_secret_streams_heap_storage_goes_back_wiped() {
 */
 void a_move_assignment_wipes_what_the_target_held() {
     std::array<std::uint8_t, 31> const input = thirty_one_bytes();
-    std::string const text = letters_of(input);
+    std::string const text = test::letters_of(input);
     {
         constexpr std::size_t intermediate_size = codecs::default_capacity_v<char>;
         secret_pipe source{codecs::encoder(test::letters, codecs::secret_operation),
@@ -974,7 +940,7 @@ void a_move_assignment_wipes_what_the_target_held() {
         test::clear_wipes();
         target = std::move(source);
         BOOST_TEST_EQ(test::wipes_in(target, intermediate_size), 1U);
-        BOOST_TEST_EQ(text_of(target, input, 64), letters_of_letters(input));
+        BOOST_TEST_EQ(text_of(target, input, 64), test::letters_of_letters(input));
     }
     {
         secret_buffered source{codecs::encoder(test::letters, codecs::secret_operation),
@@ -1054,7 +1020,7 @@ void a_secret_heap_output_wipes_the_block_it_outgrows() {
 */
 void a_drain_of_a_secret_stream_wipes_its_buffer() {
     std::array<std::uint8_t, 31> const input = thirty_one_bytes();
-    std::string const text = letters_of(input);
+    std::string const text = test::letters_of(input);
     std::string drained;
     auto sink = [&](std::span<char const> piece) { drained.append(piece.begin(), piece.end()); };
 
@@ -1064,7 +1030,7 @@ void a_drain_of_a_secret_stream_wipes_its_buffer() {
     auto const named = codecs::drain(encoder, sink, codecs::capacity<37>);
     BOOST_TEST(named.has_value() && named.value() == codecs::flow::needs_input);
     BOOST_TEST_EQ(drained, text);
-    BOOST_TEST_EQ(wipes_of_size(37), 1U);
+    BOOST_TEST_EQ(test::wipes_of_size(37), 1U);
 
     drained.clear();
     encoder.reset();
@@ -1074,7 +1040,7 @@ void a_drain_of_a_secret_stream_wipes_its_buffer() {
     auto const by_default = codecs::drain(encoder, sink);
     BOOST_TEST(by_default.has_value() && by_default.value() == codecs::flow::finished);
     BOOST_TEST_EQ(drained, text);
-    BOOST_TEST_EQ(wipes_of_size(codecs::default_capacity_v<char>), 1U);
+    BOOST_TEST_EQ(test::wipes_of_size(codecs::default_capacity_v<char>), 1U);
 
     drained.clear();
     auto public_letters = codecs::encoder(test::letters);

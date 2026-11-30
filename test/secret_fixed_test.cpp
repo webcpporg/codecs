@@ -12,6 +12,8 @@
 
 #include "support/wipe_recorder.hpp"
 
+#include "support/allocators.hpp"
+
 #include <webcpp/codecs.hpp>
 
 #include <boost/core/lightweight_test.hpp>
@@ -100,22 +102,15 @@ secret_bytes_32 filled_bytes() {
     return filled;
 }
 
-/** Whether every one of the `count` bytes from `first` reads zero. */
-bool all_zero(void const* first, std::size_t count) {
-    auto const* const first_byte = static_cast<unsigned char const*>(first);
-    return std::all_of(first_byte, first_byte + count,
-                       [](unsigned char byte_value) { return byte_value == 0; });
-}
-
 void default_constructed_is_empty_and_zero() {
     secret_text_64 const empty_text;
     BOOST_TEST_EQ(empty_text.size(), 0U);
     BOOST_TEST(empty_text.view().empty());
-    BOOST_TEST(all_zero(empty_text.data(), secret_text_64::capacity()));
+    BOOST_TEST(test::reads_zero(empty_text.data(), secret_text_64::capacity()));
     secret_bytes_32 const empty_bytes;
     BOOST_TEST_EQ(empty_bytes.size(), 0U);
     BOOST_TEST(empty_bytes.view().empty());
-    BOOST_TEST(all_zero(empty_bytes.data(), secret_bytes_32::capacity()));
+    BOOST_TEST(test::reads_zero(empty_bytes.data(), secret_bytes_32::capacity()));
     // A capacity of 0 is a valid secret too: an encoding of nothing.
     codecs::secret_text<0> const nothing;
     BOOST_TEST(nothing.view().empty());
@@ -217,7 +212,7 @@ void check_destruction_wipes(Fill fill, std::size_t capacity) {
     BOOST_TEST_EQ(test::wipes.entries[0].size, capacity);
     BOOST_TEST(test::wipes.entries[0].zero);
     // The characters, which start the object, read zero after it.
-    BOOST_TEST(all_zero(storage.data(), capacity));
+    BOOST_TEST(test::reads_zero(storage.data(), capacity));
 }
 
 void destruction_wipes_the_storage() {

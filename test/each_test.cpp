@@ -86,15 +86,6 @@ struct copy_bytes {
 static_assert(codecs::one_shot_transformer<refusing_frame_three>);
 static_assert(codecs::one_shot_transformer<copy_bytes>);
 
-/** The frames 0 to 4, whose bytes number 2, 3, 4, 2 and 3. */
-std::array<test::frame, 5> five_frames() {
-    std::array<test::frame, 5> frames{};
-    for (std::size_t index = 0; index < frames.size(); ++index) {
-        frames[index] = test::make_frame(static_cast<std::uint32_t>(index));
-    }
-    return frames;
-}
-
 /**
  The bytes of up to eight items, each of up to eight bytes, held in place, so that a test that
  counts the heap's allocations sees none of the test's own.
@@ -242,7 +233,7 @@ void types() {
 */
 template <class Adapter>
 void images_one_a_receive(Adapter& adapter) {
-    std::array<test::frame, 5> const frames = five_frames();
+    std::array<test::frame, 5> const frames = test::five_frames();
     std::array<test::image, 1> received_image{};
     for (std::size_t index = 0; index < frames.size(); ++index) {
         BOOST_TEST(test::is_step(adapter.send(std::span{frames}.subspan(index)), 1,
@@ -280,7 +271,7 @@ void per_item_images() {
  and so does a storage of exactly the bound.
 */
 void per_item_bytes() {
-    std::array<test::frame, 5> const frames = five_frames();
+    std::array<test::frame, 5> const frames = test::five_frames();
     auto const expected = expected_items(frames);
     for (std::size_t const span_size :
          {std::size_t{3}, std::size_t{1}, std::size_t{4}, std::size_t{64}}) {
@@ -308,7 +299,7 @@ void per_item_bytes() {
  with nothing sent finishes at once (Review Focus 3).
 */
 void protocol_edges() {
-    std::array<test::frame, 5> const frames = five_frames();
+    std::array<test::frame, 5> const frames = test::five_frames();
     auto adapter = codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<8>);
     std::array<std::uint8_t, 8> output{};
     BOOST_TEST(test::is_step(adapter.receive(output), 0, codecs::flow::needs_input));
@@ -338,7 +329,7 @@ void protocol_edges() {
 */
 template <class Adapter>
 void refuses_frame_three(Adapter& adapter, std::size_t span_size) {
-    std::array<test::frame, 5> const frames = five_frames();
+    std::array<test::frame, 5> const frames = test::five_frames();
     auto const delivered = items_through(adapter, std::span{frames}.first(3), span_size);
     BOOST_TEST(delivered == expected_items(std::span{frames}.first(3)));
     BOOST_TEST(
@@ -374,7 +365,7 @@ void item_errors() {
  reset keeps the storage, so that the same frames again allocate nothing more.
 */
 void heap_form() {
-    std::array<test::frame, 5> const frames = five_frames();
+    std::array<test::frame, 5> const frames = test::five_frames();
     auto const expected = expected_items(frames);
     test::recording_resource arena;
     std::pmr::polymorphic_allocator<std::uint8_t> const allocator{&arena};
@@ -444,7 +435,7 @@ void heap_limits() {
 */
 template <class Adapter>
 void moved_mid_item(Adapter source, Adapter target) {
-    std::array<test::frame, 5> const frames = five_frames();
+    std::array<test::frame, 5> const frames = test::five_frames();
     auto const expected = expected_items(frames);
     std::array<std::uint8_t, 2> output{};
     // Frame 2's four bytes, two delivered.
@@ -479,7 +470,7 @@ void moved_from() {
                    codecs::each(test::frame_to_bytes_bounded(), codecs::capacity<8>));
     moved_mid_item(codecs::each(test::frame_to_bytes{}), codecs::each(test::frame_to_bytes{}));
     // An each that has reported an error: the moved-to one keeps it, the moved-from starts again.
-    std::array<test::frame, 5> const frames = five_frames();
+    std::array<test::frame, 5> const frames = test::five_frames();
     auto refusing = codecs::each(refusing_frame_three(), codecs::capacity<4>);
     std::array<std::uint8_t, 4> output{};
     BOOST_TEST(test::is_step(refusing.send(std::span{frames}.subspan(3)), 1,

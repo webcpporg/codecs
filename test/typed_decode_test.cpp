@@ -66,8 +66,7 @@ struct value_codec<test::be16_t, heap_number> {
             return error::invalid_length;
 #endif
         }
-        unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
-        return heap_number{static_cast<std::uint16_t>(bits)};
+        return heap_number{test::read_be16(input_bytes)};
     }
 };
 

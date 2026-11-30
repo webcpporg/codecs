@@ -64,6 +64,34 @@ inline bool wiped(void const* address, std::size_t size) noexcept {
     return false;
 }
 
+/** The wipes of `size` bytes, every byte zero when reported, wherever they were. */
+inline std::size_t wipes_of_size(std::size_t size) noexcept {
+    std::size_t found = 0;
+    for (std::size_t index = 0; index < wipes.count && index < wipes.entries.size(); ++index) {
+        wipe_entry const& entry = wipes.entries[index];
+        if (entry.size == size && entry.zero) {
+            ++found;
+        }
+    }
+    return found;
+}
+
+/** Whether a wipe of `size` bytes, all zero, was reported somewhere other than `kept`. */
+inline bool wiped_elsewhere(void const* kept, std::size_t size) noexcept {
+    for (std::size_t index = 0; index < wipes.count && index < wipes.entries.size(); ++index) {
+        wipe_entry const& entry = wipes.entries[index];
+        if (entry.address != kept && entry.size == size && entry.zero) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Whether a wipe of `size` bytes, all zero, was reported, wherever it was. */
+inline bool wiped_of_size(std::size_t size) noexcept {
+    return wipes_of_size(size) != 0;
+}
+
 /**
  The wipes of `size` bytes, every byte zero when reported, whose first byte is inside the
  `object_size` bytes at `object`: an object's own storage, alive or destroyed.

@@ -168,18 +168,6 @@ static_assert(codecs::decodable<formats::armor_parts, formats::armor_t>);
 static_assert(!codecs::encodable<formats::armor_parts, formats::armor_t>);
 static_assert(decltype(formats::armor_parts{}.label)::capacity() == 64);
 
-/** `text` with every line feed after a carriage return. */
-std::string with_carriage_returns(std::string_view text) {
-    std::string lines;
-    for (char const character : text) {
-        if (character == '\n') {
-            lines += '\r';
-        }
-        lines += character;
-    }
-    return lines;
-}
-
 /** `text` with `inserted` at `place`. */
 std::string inserted_at(std::string_view text, std::size_t place, std::string_view inserted) {
     std::string changed{text};
@@ -361,7 +349,7 @@ void rfc7468_examples_and_openssl_files() {
 void the_line_endings() {
     std::vector<std::uint8_t> const bytes = test::random_bytes(100);
     std::string const text = test::reference_armor_encode("PUBLIC KEY", bytes);
-    std::string const crlf = with_carriage_returns(text);
+    std::string const crlf = test::with_carriage_returns(text);
     auto const format = formats::armor("PUBLIC KEY");
     expect_decodes(format, crlf, bytes, "PUBLIC KEY");
     expect_decodes(format, std::string_view{text}.substr(0, text.size() - 1), bytes, "PUBLIC KEY");
@@ -594,7 +582,7 @@ void random_armors() {
             expect_decodes(formats::armor(label), text, bytes, label);
         }
         expect_decodes(formats::armor, text, bytes, label);
-        std::string near = iteration % 2 == 0 ? text : with_carriage_returns(text);
+        std::string near = iteration % 2 == 0 ? text : test::with_carriage_returns(text);
         for (std::size_t change = generator() % 4; change > 0; --change) {
             std::size_t const place = generator() % (near.size() + 1);
             char const character = pool[generator() % pool.size()];
@@ -632,7 +620,7 @@ void empty_input_in_every_form() {
     BOOST_TEST(secret.has_value() && secret->view() == empty_armor);
     expect_decodes(formats::armor("A B"), empty_armor, {}, "A B");
     expect_decodes(formats::armor, empty_armor, {}, "A B");
-    expect_decodes(formats::armor, with_carriage_returns(empty_armor), {}, "A B");
+    expect_decodes(formats::armor, test::with_carriage_returns(empty_armor), {}, "A B");
     expect_decodes(formats::armor, empty_armor.substr(0, empty_armor.size() - 1), {}, "A B");
     auto const fixed_back = codecs::decode(formats::armor, fixed.value());
     BOOST_TEST(fixed_back.has_value() && fixed_back->size() == 0);

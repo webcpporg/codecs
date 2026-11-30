@@ -104,13 +104,6 @@ std::string changed_at(std::string_view text, std::size_t index) {
     return changed;
 }
 
-/** Forgets the guards entered so far. */
-void reset_guards() {
-    test::timing_entries = 0;
-    test::timing_all_entries = 0;
-    test::timing_first_entry = nullptr;
-}
-
 /**
  The spec's "A checksum as the third parameter", public: each payload's text is basic_base58<104>'s
  encoding of the payload and its checksum, decoding back to the payload alone, in every form; an
@@ -198,12 +191,12 @@ void a_secret_payload_with_a_checksum() {
     std::vector<std::uint8_t> const payload(key.bytes().begin(), key.bytes().end());
     std::string const expected = codecs::encode(test::base58_with_checksum, payload).value();
 
-    reset_guards();
+    test::reset_guards();
     auto const encoded = codecs::encode(test::base58_with_checksum, key, tokens::secret);
     BOOST_TEST_EQ(test::timing_entries, 1U);
     BOOST_TEST(encoded.has_value() && test::text_of(encoded.value()) == expected);
 
-    reset_guards();
+    test::reset_guards();
     auto const decoded = codecs::decode(test::base58_with_checksum, expected, tokens::secret);
     BOOST_TEST_EQ(test::timing_entries, 1U);
     // codecs' guard is the first entered; secure's comparison guard nests inside it, one for each
@@ -212,12 +205,12 @@ void a_secret_payload_with_a_checksum() {
     BOOST_TEST(test::first_guard_in("webcpp::codecs::decode"));
     BOOST_TEST(decoded.has_value() && std::ranges::equal(test::bytes_in(decoded.value()), payload));
 
-    reset_guards();
+    test::reset_guards();
     auto const typed = codecs::decode<secure::secret<32>>(test::base58_with_checksum, expected);
     BOOST_TEST_EQ(test::timing_entries, 1U);
     BOOST_TEST(typed.has_value() && std::ranges::equal(typed->bytes(), payload));
 
-    reset_guards();
+    test::reset_guards();
     std::string const changed = changed_at(expected, 7);
     BOOST_TEST(
         test::failed_with(codecs::decode(test::base58_with_checksum, changed, tokens::secret),
@@ -225,10 +218,10 @@ void a_secret_payload_with_a_checksum() {
     BOOST_TEST_EQ(test::timing_entries, 1U);
 
     // A public operation holds no guard of codecs'.
-    reset_guards();
+    test::reset_guards();
     BOOST_TEST(codecs::decode(test::base58_with_checksum, expected).has_value());
     BOOST_TEST_EQ(test::timing_entries, 0U);
-    reset_guards();
+    test::reset_guards();
     BOOST_TEST(codecs::encode(test::base58_with_checksum, payload).has_value());
     BOOST_TEST_EQ(test::timing_entries, 0U);
 }

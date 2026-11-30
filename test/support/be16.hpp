@@ -9,7 +9,8 @@
 // one. Decoding any other length is invalid_length. A `hex_number` is written as four hexadecimal
 // digits by a value codec of text that states no bound, so that the default result is a string.
 // A `failing_number` and a `bounded_failing_number` write their two bytes and then fail, the
-// second with a stated bound.
+// second with a stated bound. write_be16 and read_be16 are the two bytes every value codec of
+// sixteen bits in the tests writes and reads.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_BE16_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_BE16_HPP
@@ -62,6 +63,19 @@ struct bounded_failing_number {
     std::uint16_t value;
 };
 
+/** Writes `bits` into the two bytes of `output_bytes`, the high byte first, and returns 2. */
+inline std::size_t write_be16(std::uint16_t bits, std::span<std::uint8_t> output_bytes) noexcept {
+    output_bytes[0] = static_cast<std::uint8_t>(bits >> 8U);
+    output_bytes[1] = static_cast<std::uint8_t>(bits & 0xffU);
+    return 2;
+}
+
+/** The sixteen bits of the two bytes of `input_bytes`, the high byte first. */
+inline std::uint16_t read_be16(std::span<std::uint8_t const> input_bytes) noexcept {
+    unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
+    return static_cast<std::uint16_t>(bits);
+}
+
 }  // namespace webcpp::codecs::test
 
 namespace webcpp::codecs {
@@ -87,9 +101,7 @@ struct value_codec<test::be16_t, test::number> {
         if (output_bytes.size() < 2) {
             return error::output_too_small;
         }
-        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
-        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
-        return std::size_t{2};
+        return test::write_be16(held_value.value, output_bytes);
     }
 
     /** Reads two bytes, big endian; any other length is invalid_length. */
@@ -98,8 +110,7 @@ struct value_codec<test::be16_t, test::number> {
         if (input_bytes.size() != 2) {
             return error::invalid_length;
         }
-        unsigned const bits = (static_cast<unsigned>(input_bytes[0]) << 8U) | input_bytes[1];
-        return test::number{static_cast<std::uint16_t>(bits)};
+        return test::number{test::read_be16(input_bytes)};
     }
 };
 
@@ -119,8 +130,7 @@ struct value_codec<test::be16_t, test::failing_number> {
     static result<std::size_t> encode(test::be16_t const& /*format*/,
                                       test::failing_number const& held_value,
                                       std::span<std::uint8_t> output_bytes) noexcept {
-        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
-        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
+        static_cast<void>(test::write_be16(held_value.value, output_bytes));
         return error::checksum_mismatch;
     }
 };
@@ -143,8 +153,7 @@ struct value_codec<test::be16_t, test::bounded_failing_number> {
     static result<std::size_t> encode(test::be16_t const& /*format*/,
                                       test::bounded_failing_number const& held_value,
                                       std::span<std::uint8_t> output_bytes) noexcept {
-        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
-        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
+        static_cast<void>(test::write_be16(held_value.value, output_bytes));
         return error::checksum_mismatch;
     }
 };

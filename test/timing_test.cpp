@@ -18,6 +18,7 @@
 #include "support/guard_names.hpp"
 #include "support/timing_dit.hpp"
 
+#include "support/key32.hpp"
 #include "support/letters.hpp"
 #include "support/secret_tokens.hpp"
 
@@ -48,19 +49,8 @@ namespace tokens = webcpp::codecs::tokens;
 namespace timing {
 namespace {
 
-/** A secret type of the test's own: 32 bytes of a constant size, a byte input. */
-class key32 {
-public:
-    /** The size. */
-    static constexpr std::size_t size() noexcept { return 32; }
-
-    /** The bytes. */
-    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions,misc-explicit-constructor)
-    operator std::span<std::uint8_t const, 32>() const& noexcept { return held_bytes; }
-
-    /** The bytes. */
-    std::array<std::uint8_t, 32> held_bytes{};
-};
+/** The tests' secret type of 32 bytes. */
+using test::key32;
 
 /** A secret value whose value codec reads DIT while it encodes. */
 struct dit_probe {
@@ -85,10 +75,6 @@ bool dit_while_encoding = false;
 }  // namespace timing
 
 namespace webcpp::codecs {
-
-/** key32 is secret. */
-template <>
-struct is_secret<timing::key32> : std::true_type {};
 
 /** dit_probe's value codec: secret, one byte, which records DIT as it writes it. */
 template <>
@@ -121,17 +107,10 @@ struct value_codec<timing::probe_format_t, timing::dit_probe> {
 namespace timing {
 namespace {
 
-/** Forgets the guards entered so far. */
-void reset_guards() {
-    test::timing_entries = 0;
-    test::timing_all_entries = 0;
-    test::timing_first_entry = nullptr;
-}
-
 /** Checks that `operation` entered exactly one guard, codecs', held by `function`. */
 template <class Operation>
 void expect_one_guard(char const* function, Operation operation) {
-    reset_guards();
+    test::reset_guards();
     operation();
     BOOST_TEST_EQ(test::timing_entries, 1U);
     BOOST_TEST_EQ(test::timing_all_entries, 1U);
@@ -141,7 +120,7 @@ void expect_one_guard(char const* function, Operation operation) {
 /** Checks that `operation` entered no guard. */
 template <class Operation>
 void expect_no_guard(Operation operation) {
-    reset_guards();
+    test::reset_guards();
     operation();
     BOOST_TEST_EQ(test::timing_all_entries, 0U);
     BOOST_TEST(test::timing_first_entry == nullptr);
@@ -289,19 +268,10 @@ void the_scenario_on_base64() {
     });
 }
 
-/** Whether the guard acts here (WEBCPP_SECURE_TIMING_COVERED) and the CPU has DIT. */
-bool dit_applies() {
-#ifdef WEBCPP_SECURE_TIMING_COVERED
-    return secure::cpu_has_dit();
-#else
-    return false;
-#endif
-}
-
 void dit_is_set_while_a_secret_encodes() {
     // DIT reads set inside a secret encode where the guard acts and the CPU has DIT, and clear
     // after it; elsewhere it never reads set.
-    bool const applies = dit_applies();
+    bool const applies = test::dit_applies();
     test::force_dit(false);
     BOOST_TEST(!secure::dit_is_set());
     dit_while_encoding = !applies;

@@ -7,7 +7,8 @@
 // The armor's vectors of test/data/armor/ (its README.txt says where each comes from), read at run
 // time from the directory WEBCPP_TEST_CODECS_ARMOR_DATA names (test/Jamfile, which gives WASI the
 // directory through webcpp.data, as the fuzz corpus is): RFC 7468's examples with their DER, and
-// the PEM files OpenSSL wrote, each with its label.
+// the PEM files OpenSSL wrote, each with its label; and with_carriage_returns, a text's lines
+// ended by a carriage return and a line feed.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_ARMOR_FILES_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_ARMOR_FILES_HPP
@@ -99,6 +100,18 @@ inline std::vector<armor_vector> read_armor_vectors() {
         }
     }
     return vectors;
+}
+
+/** `text` with every line feed after a carriage return. */
+inline std::string with_carriage_returns(std::string_view text) {
+    std::string lines;
+    for (char const character : text) {
+        if (character == '\n') {
+            lines += '\r';
+        }
+        lines += character;
+    }
+    return lines;
 }
 
 }  // namespace webcpp::codecs::test

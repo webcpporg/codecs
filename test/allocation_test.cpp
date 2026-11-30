@@ -627,15 +627,6 @@ void check_format_transformers() {
     BOOST_TEST(verdict);
 }
 
-/** Frames 0 to 4, whose bytes number 2, 3, 4, 2 and 3. */
-std::array<test::frame, 5> five_frames() {
-    std::array<test::frame, 5> frames{};
-    for (std::size_t index = 0; index < frames.size(); ++index) {
-        frames[index] = test::make_frame(static_cast<std::uint32_t>(index));
-    }
-    return frames;
-}
-
 /**
  Receives the item `adapter` holds into spans of `span_size` of `output` from `total` on, adding
  what it receives to `total`; false when a call fails.
@@ -661,7 +652,7 @@ bool receive_item(Adapter& adapter, std::span<std::uint8_t> output, std::size_t 
  chunks, flushed, received, moved and reset.
 */
 void check_each_and_buffered() {
-    std::array<test::frame, 5> const frames = five_frames();
+    std::array<test::frame, 5> const frames = test::five_frames();
     std::array<std::uint8_t, 32> frame_bytes{};
     std::array<test::image, 8> images{};
     bool volatile verdict = false;
@@ -912,28 +903,9 @@ void check_hex_streams() {
     test::expect_no_allocation(
         "1 MiB through pipe(encoder(hex), decoder(hex)) in random chunks", [&] {
             auto piped = codecs::pipe(codecs::encoder(formats::hex), codecs::decoder(formats::hex));
-            std::size_t compared = 0;
-            bool same = true;
-            auto const sink = [&](std::span<std::uint8_t const> piece) noexcept {
-                same = same && compared + piece.size() <= input.size() &&
-                       std::ranges::equal(piece, std::span{input}.subspan(compared, piece.size()));
-                compared += piece.size();
-            };
-            bool streamed = true;
-            std::array<std::uint8_t, 777> fixed_span{};
-            for (std::size_t position = 0; position < input.size() && streamed;) {
-                // The engine's output modulo the sizes, through no distribution, whose output is
-                // each standard library's own.
-                auto const drawn = static_cast<std::size_t>(generator() % 3001U);
-                std::size_t const size = std::min(drawn, input.size() - position);
-                auto const sent = piped.send(std::span{input}.subspan(position, size));
-                streamed = sent.has_value() &&
-                           codecs::drain(piped, sink, std::span{fixed_span}).has_value();
-                position += sent.has_value() ? sent->count : 0;
-            }
-            streamed = streamed && piped.flush().has_value() &&
-                       codecs::drain(piped, sink, std::span{fixed_span}).has_value();
-            verdict = streamed && same && compared == input.size();
+            verdict =
+                test::stream_in_random_chunks<777>(piped, std::span<std::uint8_t const>{input},
+                                                   std::span<std::uint8_t const>{input}, generator);
         });
     BOOST_TEST(verdict);
 

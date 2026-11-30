@@ -55,9 +55,7 @@ struct value_codec<test::be16_t, encode_only_number> {
     static result<std::size_t> encode(test::be16_t const& /*format*/,
                                       encode_only_number const& held_value,
                                       std::span<std::uint8_t> output_bytes) noexcept {
-        output_bytes[0] = static_cast<std::uint8_t>(held_value.value >> 8U);
-        output_bytes[1] = static_cast<std::uint8_t>(held_value.value & 0xffU);
-        return std::size_t{2};
+        return test::write_be16(held_value.value, output_bytes);
     }
 };
 

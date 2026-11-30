@@ -139,29 +139,9 @@ void expect_every_chunking_of(Format const& format, std::string_view text,
 template <class Format>
 void expect_the_one_shot_verdict(Format const& format, std::string_view text,
                                  bool with_secret = true) {
-    auto const one_shot = codecs::decode(format, text);
-    auto decoder = codecs::decoder(format);
-    if (one_shot.has_value()) {
-        test::expect_every_chunking(decoder, test::characters_of(text), one_shot.value());
-        return;
-    }
-    auto secret_decoder = codecs::decoder(format, codecs::secret_operation);
-    test::for_each_chunking(
-        test::characters_of(text), [&](std::span<std::span<char const> const> chunks) {
-            for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
-                decoder.reset();
-                BOOST_TEST(test::error_after_flush(decoder, chunks, span_size) == one_shot.error());
-                BOOST_TEST(decoder.human_readable_part().empty());
-                decoder.reset();
-                auto const streamed = test::stream_whole(decoder, chunks, span_size);
-                BOOST_TEST(!streamed.has_value() && streamed.error() == one_shot.error());
-                if (with_secret) {
-                    secret_decoder.reset();
-                    BOOST_TEST(test::error_after_flush(secret_decoder, chunks, span_size) ==
-                               one_shot.error());
-                }
-            }
-        });
+    test::expect_the_one_shot_verdict(format, text, with_secret, [](auto const& decoder) {
+        BOOST_TEST(decoder.human_readable_part().empty());
+    });
 }
 
 /**

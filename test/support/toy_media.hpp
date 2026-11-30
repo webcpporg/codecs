@@ -254,6 +254,15 @@ struct frame_to_image {
     }
 };
 
+/** The frames 0 to 4, whose bytes number 2, 3, 4, 2 and 3. */
+inline std::array<frame, 5> five_frames() {
+    std::array<frame, 5> frames{};
+    for (std::size_t index = 0; index < frames.size(); ++index) {
+        frames[index] = make_frame(static_cast<std::uint32_t>(index));
+    }
+    return frames;
+}
+
 }  // namespace webcpp::codecs::test
 
 #endif  // WEBCPP_CODECS_TEST_SUPPORT_TOY_MEDIA_HPP

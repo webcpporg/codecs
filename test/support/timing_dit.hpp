@@ -7,7 +7,8 @@
 // Copied from webcpp::secure's test/support/timing_dit.hpp at 951401a (pre-flight F27, the
 // design's O5), with its namespace webcpp::secure::test renamed webcpp::codecs::test and its
 // include guard renamed; secure's names it calls are qualified with secure::, which its own
-// namespace made unneeded. Nothing else differs. What follows is secure's comment.
+// namespace made unneeded, and with codecs' own dit_applies added, which its tests share. Nothing
+// else differs. What follows is secure's comment.
 //
 // A test's control of the thread's DIT: force_dit sets or clears it, as a program can, so that a
 // check starts from a known state. A test that defines the seam of webcpp::secure::timing_guard
@@ -31,6 +32,15 @@ inline void force_dit([[maybe_unused]] bool set) noexcept {
     if (secure::cpu_has_dit()) {
         secure::detail::write_dit(set ? secure::detail::dit_bit : 0);
     }
+#endif
+}
+
+/** Whether DIT reads set inside a guard here: the guard acts and the CPU has DIT. */
+inline bool dit_applies() noexcept {
+#ifdef WEBCPP_SECURE_TIMING_COVERED
+    return secure::cpu_has_dit();
+#else
+    return false;
 #endif
 }
 

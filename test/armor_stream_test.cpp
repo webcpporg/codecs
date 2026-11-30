@@ -94,18 +94,6 @@ static_assert(std::is_nothrow_move_assignable_v<secret_stream_encoder>);
 static_assert(codecs::is_secret_v<secret_armor_encoder>);
 static_assert(codecs::is_secret_v<secret_armor_decoder>);
 
-/** `text` with every line feed after a carriage return. */
-std::string with_carriage_returns(std::string_view text) {
-    std::string lines;
-    for (char const character : text) {
-        if (character == '\n') {
-            lines += '\r';
-        }
-        lines += character;
-    }
-    return lines;
-}
-
 /**
  A valid `text` of `bytes` under `label`, through every chunking of the decoder of a format with no
  label and of one with its label, and of the secret one when `with_secret`, equal to the bytes, the
@@ -163,7 +151,7 @@ void every_file_through_every_chunking() {
     for (std::size_t index = 0; index < vectors.size(); ++index) {
         test::armor_vector const& vector = vectors[index];
         expect_every_chunking_of(vector.text, vector.der, vector.file.label, index < 3);
-        std::string const crlf = with_carriage_returns(vector.text);
+        std::string const crlf = test::with_carriage_returns(vector.text);
         for (std::string_view const variant : {
                  std::string_view{crlf},
                  std::string_view{crlf}.substr(0, crlf.size() - 2),
@@ -191,7 +179,7 @@ void a_thousand_random_inputs() {
         std::string text = test::reference_armor_encode(label, bytes);
         bool const crlf = iteration % 3 == 1;
         if (crlf) {
-            text = with_carriage_returns(text);
+            text = test::with_carriage_returns(text);
         }
         if (iteration % 5 == 2) {
             text.resize(text.size() - (crlf ? 2 : 1));
@@ -223,29 +211,9 @@ void a_thousand_random_inputs() {
 */
 void expect_the_one_shot_verdict(formats::armor_t const& format, std::string_view text,
                                  bool with_secret = true) {
-    auto const one_shot = codecs::decode(format, text);
-    auto decoder = codecs::decoder(format);
-    if (one_shot.has_value()) {
-        test::expect_every_chunking(decoder, test::characters_of(text), one_shot.value());
-        return;
-    }
-    auto secret_decoder = codecs::decoder(format, codecs::secret_operation);
-    test::for_each_chunking(
-        test::characters_of(text), [&](std::span<std::span<char const> const> chunks) {
-            for (std::size_t const span_size : {std::size_t{1}, std::size_t{1024}}) {
-                decoder.reset();
-                BOOST_TEST(test::error_after_flush(decoder, chunks, span_size) == one_shot.error());
-                BOOST_TEST(decoder.label().empty());
-                decoder.reset();
-                auto const streamed = test::stream_whole(decoder, chunks, span_size);
-                BOOST_TEST(!streamed.has_value() && streamed.error() == one_shot.error());
-                if (with_secret) {
-                    secret_decoder.reset();
-                    BOOST_TEST(test::error_after_flush(secret_decoder, chunks, span_size) ==
-                               one_shot.error());
-                }
-            }
-        });
+    test::expect_the_one_shot_verdict(format, text, with_secret, [](auto const& decoder) {
+        BOOST_TEST(decoder.label().empty());
+    });
 }
 
 /**
