@@ -193,7 +193,7 @@ constexpr void base32_encode_bytes(std::span<std::uint8_t const> input_bytes,
  @return The characters, `SIZE_MAX` when they do not fit in `std::size_t`.
 */
 [[nodiscard]] constexpr std::size_t base32_text_size(std::size_t byte_count, bool padded) noexcept {
-    constexpr std::size_t size_maximum = std::numeric_limits<std::size_t>::max();
+    constexpr std::size_t size_maximum = (std::numeric_limits<std::size_t>::max)();
     std::size_t const whole_groups = byte_count / base32_group_bytes;
     std::size_t const rest = byte_count % base32_group_bytes;
     std::size_t last_group = 0;

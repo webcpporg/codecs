@@ -86,7 +86,7 @@ inline constexpr std::uint64_t base58_largest_counted = std::uint64_t{1} << 23U;
 */
 [[nodiscard]] constexpr std::size_t base58_encoded_length(std::size_t byte_count) noexcept {
     if (byte_count > base58_largest_counted) {
-        return std::numeric_limits<std::size_t>::max();
+        return (std::numeric_limits<std::size_t>::max)();
     }
     return static_cast<std::size_t>(base58_ceiling(byte_count, base58_ratio_above));
 }
@@ -260,7 +260,7 @@ struct base58_bytes {
 [[nodiscard]] inline std::size_t base58_secret_digits(base58_bytes input,
                                                       std::span<std::uint8_t> digits) noexcept {
     namespace constant_time = secure::constant_time;
-    std::size_t leading_mask = std::numeric_limits<std::size_t>::max();
+    std::size_t leading_mask = (std::numeric_limits<std::size_t>::max)();
     std::size_t zeroes = 0;
     for (std::size_t position = 0; position < input.size(); ++position) {
         std::uint8_t const input_byte = input[position];
@@ -273,7 +273,7 @@ struct base58_bytes {
             digits[index - 1] = static_cast<std::uint8_t>(value - (58U * carry));
         }
     }
-    std::size_t zero_mask = std::numeric_limits<std::size_t>::max();
+    std::size_t zero_mask = (std::numeric_limits<std::size_t>::max)();
     std::size_t zero_digits = 0;
     for (std::uint8_t const digit : digits) {
         zero_mask &= constant_time::is_zero_mask<std::size_t>(digit);
@@ -370,7 +370,7 @@ template <class Alphabet>
     std::string_view text_characters, std::span<std::uint8_t> limbs) noexcept {
     namespace constant_time = secure::constant_time;
     std::uint32_t invalid_mask = 0;
-    std::size_t leading_mask = std::numeric_limits<std::size_t>::max();
+    std::size_t leading_mask = (std::numeric_limits<std::size_t>::max)();
     std::size_t zeroes = 0;
     for (char const text_character : text_characters) {
         // The byte value first, then the unsigned mask word of secure's.
@@ -395,7 +395,7 @@ template <class Alphabet>
             carry >>= 8U;
         }
     }
-    std::size_t zero_mask = std::numeric_limits<std::size_t>::max();
+    std::size_t zero_mask = (std::numeric_limits<std::size_t>::max)();
     std::size_t zero_limbs = 0;
     for (std::uint8_t const limb : limbs) {
         zero_mask &= constant_time::is_zero_mask<std::size_t>(limb);

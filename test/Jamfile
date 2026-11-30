@@ -247,6 +247,15 @@ codecs-run allocation : allocation_test.cpp ;
 # Boost.URL, which allocation's program does not.
 codecs-run allocation_percent : allocation_percent_test.cpp
   : <library>/webcpp/codecs//percent ;
+# <windows.h> before and after every public header (CODING-GUIDELINES.md's
+# rule): on MSVC the headers beside a bare <windows.h>, whose min and max macros
+# every header survives by (std::min)(...), (std::max)(...) and
+# (std::numeric_limits<T>::max)(); elsewhere the headers alone. Native; links
+# Boost.URL, which percent's target brings.
+codecs-run windows_h_before : windows_h_before_test.cpp
+  : <library>/webcpp/codecs//percent : native ;
+codecs-run windows_h_after : windows_h_after_test.cpp
+  : <library>/webcpp/codecs//percent : native ;
 # Every form that allocates nothing is noexcept, and one that allocates is not.
 codecs-compile noexcept : noexcept_test.cpp ;
 

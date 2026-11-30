@@ -166,7 +166,7 @@ concept holding_decoder = requires { requires static_cast<bool>(Decoder::holds);
  decoder type.
 */
 template <class F>
-inline constexpr std::size_t hold_limit = std::numeric_limits<std::size_t>::max();
+inline constexpr std::size_t hold_limit = (std::numeric_limits<std::size_t>::max)();
 
 /** The hold limit of a format whose stream codec publishes `maximum_hold`. */
 template <class F>

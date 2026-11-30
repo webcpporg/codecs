@@ -76,7 +76,7 @@ concept item_fits_in_place = has_constant_max_output_size<T> && (T::max_output_s
 template <class T, std::size_t N>
 concept output_bound_within_capacity =
     !has_constant_max_output_size<T, N> ||
-    (T::max_output_size(N) != std::numeric_limits<std::size_t>::max());
+    (T::max_output_size(N) != (std::numeric_limits<std::size_t>::max)());
 
 /**
  The output elements `buffered<T, capacity_t<N>>` holds in place: `T::max_output_size(N)`, or none
@@ -87,7 +87,7 @@ template <class T, std::size_t N>
 constexpr std::size_t in_place_output_size() noexcept {
     if constexpr (has_constant_max_output_size<T, N>) {
         constexpr std::size_t bound = T::max_output_size(N);
-        return bound == std::numeric_limits<std::size_t>::max() ? 0 : bound;
+        return bound == (std::numeric_limits<std::size_t>::max)() ? 0 : bound;
     } else {
         return 0;
     }
@@ -192,7 +192,7 @@ public:
                 return error::input_too_long;
             }
             // Doubling, an output between half of the largest and the largest tried at the largest.
-            wanted = held == 0 ? 1 : std::min(saturating_multiply(held, 2), largest);
+            wanted = held == 0 ? 1 : (std::min)(saturating_multiply(held, 2), largest);
         }
     }
 
@@ -336,8 +336,8 @@ public:
             // Geometric growth, so that many small sends copy each element a bounded number of
             // times; reserve keeps the elements as they were when it throws.
             std::size_t const doubled =
-                std::min(saturating_multiply(elements_.capacity(), 2), elements_.max_size());
-            std::size_t const grown_capacity = std::max(kept + input.size(), doubled);
+                (std::min)(saturating_multiply(elements_.capacity(), 2), elements_.max_size());
+            std::size_t const grown_capacity = (std::max)(kept + input.size(), doubled);
             if constexpr (Wiped) {
                 // The elements are copied into the new memory, and the old memory goes back
                 // wiped; when the allocation throws, the elements are as they were.
@@ -681,7 +681,7 @@ public:
         }
         std::span<output_type const> const pending =
             output_.elements().subspan(delivered_, stored_ - delivered_);
-        std::size_t const count = std::min(pending.size(), output.size());
+        std::size_t const count = (std::min)(pending.size(), output.size());
         std::ranges::copy(pending.first(count), output.begin());
         delivered_ += count;
         if (delivered_ == stored_) {
@@ -1056,7 +1056,7 @@ public:
         }
         std::span<output_type const> const pending =
             output_.elements().subspan(delivered_, stored_ - delivered_);
-        std::size_t const count = std::min(pending.size(), output.size());
+        std::size_t const count = (std::min)(pending.size(), output.size());
         std::ranges::copy(pending.first(count), output.begin());
         delivered_ += count;
         return step{.count = count, .flow = state()};

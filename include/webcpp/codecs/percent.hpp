@@ -532,7 +532,7 @@ struct stream_codec<formats::percent_t> {
                 std::array<char, 3> escape{};
                 std::size_t const count = detail::percent_encode_byte<Options.secret>(
                     borrowed_[position_++], allowed_, options_, escape);
-                std::size_t const fitting = std::min(count, output.size() - written);
+                std::size_t const fitting = (std::min)(count, output.size() - written);
                 std::copy_n(escape.begin(), fitting,
                             output.begin() + static_cast<std::ptrdiff_t>(written));
                 written += fitting;

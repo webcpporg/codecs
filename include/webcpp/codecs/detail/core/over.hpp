@@ -292,7 +292,7 @@ template <class Link, std::size_t Bound>
 template <std::size_t Bound>
 [[nodiscard]] constexpr bool past_bound(std::size_t size) noexcept {
     if constexpr (Bound == std::dynamic_extent) {
-        return size == std::numeric_limits<std::size_t>::max();
+        return size == (std::numeric_limits<std::size_t>::max)();
     } else {
         return size > Bound;
     }
@@ -411,7 +411,7 @@ template <std::size_t Bound, class Intermediate>
 [[nodiscard]] intermediate_bytes<Bound> next_bytes(Intermediate& intermediate,
                                                    std::size_t count) noexcept {
     std::span<std::uint8_t const> const written =
-        intermediate.bytes().first(std::min(count, intermediate.bytes().size()));
+        intermediate.bytes().first((std::min)(count, intermediate.bytes().size()));
     return intermediate_bytes<Bound>{written};
 }
 
@@ -425,7 +425,7 @@ template <std::size_t Bound, class Intermediate>
     std::span<std::uint8_t> const written = intermediate.bytes();
     // A byte is read through a char, which may alias any object.
     auto const* const first_character = reinterpret_cast<char const*>(written.data());
-    std::string_view const characters{first_character, std::min(count, written.size())};
+    std::string_view const characters{first_character, (std::min)(count, written.size())};
     return intermediate_text<Bound>{characters};
 }
 
@@ -471,7 +471,7 @@ template <bool Secret, class Outer, class Inner, class View>
 */
 [[nodiscard]] inline std::size_t refused_link_size(
     boost::system::error_code const& refusal) noexcept {
-    return refusal == error::input_too_long ? std::numeric_limits<std::size_t>::max() : 0;
+    return refusal == error::input_too_long ? (std::numeric_limits<std::size_t>::max)() : 0;
 }
 
 /**
@@ -492,7 +492,7 @@ template <bool Secret, class Outer, class Inner, class Allocator, byte_view View
     std::size_t const middle_size = codec_encoded_size<Secret>(chain.inner, input_view);
     if (past_bound<middle_bound>(middle_size)) {
         // The input is past the bound its type stated, or its encoding does not fit: no size.
-        return std::numeric_limits<std::size_t>::max();
+        return (std::numeric_limits<std::size_t>::max)();
     }
     over_intermediate<middle_bound, Secret, Allocator> middle{middle_size, chain.allocator};
     result<std::size_t> const written =
@@ -618,7 +618,7 @@ struct codec<over<Outer, Inner, Allocator>> {
     */
     static constexpr std::size_t max_encoded_size(std::size_t input_byte_count) noexcept {
         std::size_t const middle_size = codec<Inner>::max_encoded_size(input_byte_count);
-        return middle_size == std::numeric_limits<std::size_t>::max()
+        return middle_size == (std::numeric_limits<std::size_t>::max)()
                    ? middle_size
                    : codec<Outer>::max_encoded_size(middle_size);
     }
@@ -631,7 +631,7 @@ struct codec<over<Outer, Inner, Allocator>> {
     */
     static constexpr std::size_t max_decoded_size(std::size_t text_character_count) noexcept {
         std::size_t const middle_size = codec<Outer>::max_decoded_size(text_character_count);
-        return middle_size == std::numeric_limits<std::size_t>::max()
+        return middle_size == (std::numeric_limits<std::size_t>::max)()
                    ? middle_size
                    : codec<Inner>::max_decoded_size(middle_size);
     }
@@ -881,7 +881,7 @@ template <bool Secret, class Outer, class Inner, class Allocator, class Value>
     constexpr std::size_t middle_bound = inner_value_bound<Inner, Value>();
     std::size_t const middle_size = value_encoded_size<Secret>(chain.inner, held_value);
     if (past_bound<middle_bound>(middle_size)) {
-        return std::numeric_limits<std::size_t>::max();
+        return (std::numeric_limits<std::size_t>::max)();
     }
     over_intermediate<middle_bound, Secret, Allocator> middle{middle_size, chain.allocator};
     result<std::size_t> const written = encode_value_into<Secret>(chain.inner, held_value, middle);
@@ -956,7 +956,7 @@ struct over_value_bound {};
 template <class Outer, class Inner, class Value>
     requires(inner_value_bound<Inner, Value>() != std::dynamic_extent &&
              codec<Outer>::max_encoded_size(inner_value_bound<Inner, Value>()) !=
-                 std::numeric_limits<std::size_t>::max())
+                 (std::numeric_limits<std::size_t>::max)())
 struct over_value_bound<Outer, Inner, Value> {
     /** The most characters the text has. */
     static constexpr std::size_t max_encoded_size =

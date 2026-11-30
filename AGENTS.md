@@ -28,6 +28,10 @@ specific to codecs.
   `secure::erase_secret`), and no constant-time primitive; its secret results (`secret_text`,
   `secret_bytes` and the heap secret types) are built on them.
 - `detail` is not API: another library's header never includes it.
+- Every header survives a bare `<windows.h>` before it (CODING-GUIDELINES.md's rule): it writes
+  `(std::min)(...)`, `(std::max)(...)` and `(std::numeric_limits<T>::max)()`, and names none of
+  `<windows.h>`'s other macros; `test/windows_h_before_test.cpp` and
+  `test/windows_h_after_test.cpp` check it on the MSVC lanes.
 
 ## The page and the examples
 

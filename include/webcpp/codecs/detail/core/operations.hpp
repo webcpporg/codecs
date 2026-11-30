@@ -91,7 +91,7 @@ constexpr std::size_t static_encoded_bound() noexcept {
     } else if constexpr (byte_input<Input> && has_codec<F> &&
                          static_input_size_v<Input> != std::dynamic_extent) {
         constexpr std::size_t bound = codec<F>::max_encoded_size(static_input_size_v<Input>);
-        if constexpr (bound != std::numeric_limits<std::size_t>::max()) {
+        if constexpr (bound != (std::numeric_limits<std::size_t>::max)()) {
             return bound;
         } else {
             return std::dynamic_extent;
@@ -109,7 +109,7 @@ template <class F, class Text>
 constexpr std::size_t static_decoded_bound() noexcept {
     if constexpr (has_codec<F> && static_input_size_v<Text> != std::dynamic_extent) {
         constexpr std::size_t bound = codec<F>::max_decoded_size(static_input_size_v<Text>);
-        if constexpr (bound != std::numeric_limits<std::size_t>::max()) {
+        if constexpr (bound != (std::numeric_limits<std::size_t>::max)()) {
             return bound;
         } else {
             return std::dynamic_extent;

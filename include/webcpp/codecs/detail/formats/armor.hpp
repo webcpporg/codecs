@@ -120,7 +120,7 @@ inline constexpr std::size_t armor_line_bytes = 48;
 */
 [[nodiscard]] constexpr std::size_t armor_text_size(std::size_t label_size,
                                                     std::size_t byte_count) noexcept {
-    constexpr std::size_t size_maximum = std::numeric_limits<std::size_t>::max();
+    constexpr std::size_t size_maximum = (std::numeric_limits<std::size_t>::max)();
     std::size_t const symbols = base64_text_size(byte_count, true);
     if (symbols == size_maximum) {
         return size_maximum;
@@ -194,7 +194,7 @@ constexpr void armor_encode_text(std::string_view label, std::span<std::uint8_t 
     for (std::size_t byte_index = 0; byte_index < input_bytes.size();
          byte_index += armor_line_bytes) {
         std::span<std::uint8_t const> const line_bytes = input_bytes.subspan(
-            byte_index, std::min(armor_line_bytes, input_bytes.size() - byte_index));
+            byte_index, (std::min)(armor_line_bytes, input_bytes.size() - byte_index));
         std::size_t const line_size = base64_text_size(line_bytes.size(), true);
         base64_encode_bytes<false>(line_bytes, output_characters.subspan(position, line_size),
                                    true);

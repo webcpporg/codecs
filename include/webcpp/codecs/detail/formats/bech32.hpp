@@ -215,8 +215,8 @@ struct bech32_reading {
     if (words) {
         return count;
     }
-    if (count > std::numeric_limits<std::size_t>::max() / 8) {
-        return std::numeric_limits<std::size_t>::max();
+    if (count > (std::numeric_limits<std::size_t>::max)() / 8) {
+        return (std::numeric_limits<std::size_t>::max)();
     }
     return ((count * 8) + 4) / 5;
 }
@@ -265,7 +265,7 @@ struct bech32_reading {
 [[nodiscard]] constexpr std::size_t bech32_max_text_size(std::size_t count, bool words,
                                                          std::size_t maximum_length) noexcept {
     if (bech32_text_size(1, count, words) > maximum_length) {
-        return std::numeric_limits<std::size_t>::max();
+        return (std::numeric_limits<std::size_t>::max)();
     }
     std::size_t const longest = bech32_text_size(bech32_longest_part, count, words);
     return longest < maximum_length ? longest : maximum_length;
@@ -284,7 +284,7 @@ struct bech32_reading {
 [[nodiscard]] constexpr std::size_t bech32_max_data_size(std::size_t text_size, bool words,
                                                          std::size_t maximum_length) noexcept {
     if (text_size > maximum_length) {
-        return std::numeric_limits<std::size_t>::max();
+        return (std::numeric_limits<std::size_t>::max)();
     }
     if (text_size < bech32_shortest_text) {
         return 0;

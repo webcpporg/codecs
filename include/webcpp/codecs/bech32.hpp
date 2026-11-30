@@ -462,7 +462,7 @@ struct codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
         std::size_t const text_size =
             detail::bech32_text_size(part.size(), input_bytes.size(), words);
         if (text_size > MaximumLength) {
-            return std::numeric_limits<std::size_t>::max();
+            return (std::numeric_limits<std::size_t>::max)();
         }
         return text_size;
     }
@@ -1126,7 +1126,7 @@ struct stream_codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
                 return step{.count = 0, .flow = state()};
             }
             std::size_t const held = held_size();
-            std::size_t const kept = std::min(input.size(), hold_size - held);
+            std::size_t const kept = (std::min)(input.size(), hold_size - held);
             for (std::size_t index = 0; index < kept; ++index) {
                 hold_[held + index] = input[index];
             }
@@ -1144,7 +1144,7 @@ struct stream_codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
             if (failed()) {
                 return error_;
             }
-            std::size_t const room = std::min(output.size(), pending());
+            std::size_t const room = (std::min)(output.size(), pending());
             std::span<char const> const data = data_characters().subspan(delivered_, room);
             for (std::size_t index = 0; index < room; ++index) {
                 output[index] = static_cast<std::uint8_t>(data[index]);
@@ -1211,7 +1211,7 @@ struct stream_codec<formats::basic_bech32<Variant, MaximumLength, Data>> {
 
         /** The characters held: those received, up to the hold. */
         [[nodiscard]] std::size_t held_size() const noexcept {
-            return std::min(received_, hold_size);
+            return (std::min)(received_, hold_size);
         }
 
         /** The regrouped data in the hold, from the separator's next place. */

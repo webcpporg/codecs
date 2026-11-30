@@ -34,14 +34,14 @@ namespace detail {
 
 /** The sum of two sizes, or `SIZE_MAX` when it does not fit in `std::size_t`. */
 constexpr std::size_t saturating_add(std::size_t first_size, std::size_t second_size) noexcept {
-    constexpr std::size_t size_maximum = std::numeric_limits<std::size_t>::max();
+    constexpr std::size_t size_maximum = (std::numeric_limits<std::size_t>::max)();
     return first_size > size_maximum - second_size ? size_maximum : first_size + second_size;
 }
 
 /** The product of two sizes, or `SIZE_MAX` when it does not fit in `std::size_t`. */
 constexpr std::size_t saturating_multiply(std::size_t first_size,
                                           std::size_t second_size) noexcept {
-    constexpr std::size_t size_maximum = std::numeric_limits<std::size_t>::max();
+    constexpr std::size_t size_maximum = (std::numeric_limits<std::size_t>::max)();
     if (first_size != 0 && second_size > size_maximum / first_size) {
         return size_maximum;
     }
@@ -56,7 +56,7 @@ template <format F>
     requires has_codec<F>
 [[nodiscard]] constexpr std::optional<error> input_size_fault(F const& /*format*/,
                                                               std::size_t input_size) noexcept {
-    if (codec<F>::max_encoded_size(input_size) == std::numeric_limits<std::size_t>::max()) {
+    if (codec<F>::max_encoded_size(input_size) == (std::numeric_limits<std::size_t>::max)()) {
         return error::input_too_long;
     }
     return std::nullopt;
@@ -70,7 +70,7 @@ template <format F>
     requires has_codec<F>
 [[nodiscard]] constexpr std::optional<error> text_size_fault(F const& /*format*/,
                                                              std::size_t text_size) noexcept {
-    if (codec<F>::max_decoded_size(text_size) == std::numeric_limits<std::size_t>::max()) {
+    if (codec<F>::max_decoded_size(text_size) == (std::numeric_limits<std::size_t>::max)()) {
         return error::input_too_long;
     }
     return std::nullopt;
@@ -138,7 +138,7 @@ template <bool Secret, format F, class Input>
     } else {
         auto const input_view = bounded_input_bytes(input_value);
         if (input_size_fault(format_value, input_view.size())) {
-            return std::numeric_limits<std::size_t>::max();
+            return (std::numeric_limits<std::size_t>::max)();
         }
         return codec_encoded_size<Secret>(format_value, input_view);
     }

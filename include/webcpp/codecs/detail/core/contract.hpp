@@ -874,7 +874,7 @@ template <bool Secret, class F, class Input>
  @return `SIZE_MAX`, or 0.
 */
 [[nodiscard]] constexpr std::size_t refused_size(error refusal) noexcept {
-    return refusal == error::input_too_long ? std::numeric_limits<std::size_t>::max() : 0;
+    return refusal == error::input_too_long ? (std::numeric_limits<std::size_t>::max)() : 0;
 }
 
 }  // namespace detail

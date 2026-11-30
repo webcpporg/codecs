@@ -236,7 +236,7 @@ struct codec<formats::basic_base58<MaximumBytes, Alphabet, Checksum>> {
     */
     static constexpr std::size_t max_encoded_size(std::size_t input_size) noexcept {
         if (input_size > MaximumBytes) {
-            return std::numeric_limits<std::size_t>::max();
+            return (std::numeric_limits<std::size_t>::max)();
         }
         return detail::base58_encoded_length(input_size + format_type::checksum_size);
     }
@@ -251,11 +251,11 @@ struct codec<formats::basic_base58<MaximumBytes, Alphabet, Checksum>> {
     */
     static constexpr std::size_t max_decoded_size(std::size_t text_size) noexcept {
         if (text_size > format_type::maximum_characters) {
-            return std::numeric_limits<std::size_t>::max();
+            return (std::numeric_limits<std::size_t>::max)();
         }
         std::size_t const payload_size =
             text_size > format_type::checksum_size ? text_size - format_type::checksum_size : 0;
-        return std::min(payload_size, MaximumBytes);
+        return (std::min)(payload_size, MaximumBytes);
     }
 
     /**
@@ -269,7 +269,7 @@ struct codec<formats::basic_base58<MaximumBytes, Alphabet, Checksum>> {
                                               std::span<std::uint8_t const> input_bytes) noexcept {
         static_cast<void>(format_value);
         if (input_bytes.size() > MaximumBytes) {
-            return std::numeric_limits<std::size_t>::max();
+            return (std::numeric_limits<std::size_t>::max)();
         }
         scratch_type scratch{};
         checksum_bytes checksum{};
@@ -290,7 +290,7 @@ struct codec<formats::basic_base58<MaximumBytes, Alphabet, Checksum>> {
         static_cast<void>(secret);
         static_cast<void>(format_value);
         if (input_bytes.size() > MaximumBytes) {
-            return std::numeric_limits<std::size_t>::max();
+            return (std::numeric_limits<std::size_t>::max)();
         }
         scratch_type scratch{};
         checksum_bytes checksum{};
@@ -416,7 +416,7 @@ private:
      The bytes of the scratch every operation converts in, in place: the larger of the two bounds,
      the longest text, a digit a byte, and the longest payload with its checksum.
     */
-    static constexpr std::size_t scratch_size = std::max({
+    static constexpr std::size_t scratch_size = (std::max)({
         format_type::maximum_characters,
         MaximumBytes + format_type::checksum_size,
         std::size_t{1},

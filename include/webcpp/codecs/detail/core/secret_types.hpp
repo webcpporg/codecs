@@ -444,7 +444,7 @@ private:
     [[nodiscard]] std::size_t grown_capacity(std::size_t needed) const noexcept {
         std::size_t const doubled =
             element_capacity_ <= traits::max_size(allocator_) / 2 ? element_capacity_ * 2 : needed;
-        return std::max(needed, doubled);
+        return (std::max)(needed, doubled);
     }
 
     /**
