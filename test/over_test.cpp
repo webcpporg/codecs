@@ -44,7 +44,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <limits>
 #include <memory>
 #include <memory_resource>
@@ -724,9 +723,10 @@ void a_value_from_a_run_time_text_has_no_heap() {
     static_assert(noexcept(codecs::decode<test::short_record>(hex_chain(), std::string{})));
     auto const hex_link = hex_chain();
     auto const armor_link = armor_chain();
-    for (std::span<std::uint8_t const> const form :
-         {std::span<std::uint8_t const>{test::record_version_1_example},
-          std::span<std::uint8_t const>{test::record_version_2_example}}) {
+    for (std::span<std::uint8_t const> const form : {
+             std::span<std::uint8_t const>{test::record_version_1_example},
+             std::span<std::uint8_t const>{test::record_version_2_example},
+         }) {
         std::string const hex_text = hex_of(form);
         std::string const armor_text = armor_of(form);
         std::string const crlf_text = with_crlf(armor_text);
@@ -764,18 +764,15 @@ void a_payload_past_the_bound_is_refused_before_the_intermediate() {
                                              codecs::error::input_too_long);
     refused_with_no_call<test::short_record>("armor, 17 bytes", armor_chain(), armor_text,
                                              codecs::error::input_too_long);
-    // No byte: the value codec's own invalid_length.
+    // No byte: the value codec's own invalid_length, the value codec called.
     std::string const empty_armor = armor_of({});
-    for (auto const& [what, decoded] :
-         {std::pair{"hex, no byte",
-                    codecs::decode<test::short_record>(hex_chain(), std::string_view{})},
-          std::pair{"armor, no byte", codecs::decode<test::short_record>(
-                                          armor_chain(), std::string_view{empty_armor})}}) {
-        if (decoded.has_value() || decoded.error() != codecs::error::invalid_length) {
-            std::printf("not invalid_length: %s\n", what);
-        }
-        BOOST_TEST(!decoded.has_value() && decoded.error() == codecs::error::invalid_length);
-    }
+    test::decode_calls<test::short_record> = 0;
+    auto const hex_empty = codecs::decode<test::short_record>(hex_chain(), std::string_view{});
+    BOOST_TEST(!hex_empty.has_value() && hex_empty.error() == codecs::error::invalid_length);
+    auto const armor_empty =
+        codecs::decode<test::short_record>(armor_chain(), std::string_view{empty_armor});
+    BOOST_TEST(!armor_empty.has_value() && armor_empty.error() == codecs::error::invalid_length);
+    BOOST_TEST_EQ(test::decode_calls<test::short_record>, 2U);
 }
 
 void the_outer_link_errs_first() {

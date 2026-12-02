@@ -472,9 +472,10 @@ void check_over() {
 void check_over_value_decode_bound() {
     constexpr codecs::over hex_chain{codecs::formats::hex, test::bounded};
     codecs::over const armor_chain{codecs::formats::armor("RECORD"), test::bounded};
-    for (std::span<std::uint8_t const> const form :
-         {std::span<std::uint8_t const>{test::record_version_1_example},
-          std::span<std::uint8_t const>{test::record_version_2_example}}) {
+    for (std::span<std::uint8_t const> const form : {
+             std::span<std::uint8_t const>{test::record_version_1_example},
+             std::span<std::uint8_t const>{test::record_version_2_example},
+         }) {
         std::string const hex_text =
             codecs::encode(codecs::formats::hex, form, codecs::tokens::return_string).value();
         std::string const armor_text =
