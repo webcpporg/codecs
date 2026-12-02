@@ -27,6 +27,11 @@ namespace formats = webcpp::codecs::formats;
 
 namespace {
 
+// The label of a public key follows from what the bytes are: it is in a type of the program's own.
+struct public_key_label {
+    static constexpr std::string_view value = "PUBLIC KEY";
+};
+
 // The 91 bytes of a P-256 public key's SubjectPublicKeyInfo: its fixed header, then the
 // uncompressed point's tag and 64 bytes (here 1 to 64, so that the example needs no key).
 std::array<std::uint8_t, 91> subject_public_key_info() {
@@ -63,6 +68,16 @@ int main() {
     }
     std::cout << "decoded: " << bytes->size()
               << " DER bytes, equal: " << (std::ranges::equal(*bytes, der) ? "yes" : "no") << '\n';
+
+    // tag::fixed_label[]
+    // When the label follows from what the bytes are, it is in the type: no value of the format
+    // holds another, and the text is the same.
+    auto const fixed_text = codecs::encode(formats::basic_armor<public_key_label>{}, der);
+    if (!fixed_text) {
+        return 1;
+    }
+    std::cout << fixed_text->view();
+    // end::fixed_label[]
 
     // A label other than the format's is refused; a format with no label takes any.
     auto const certificate = codecs::decode(formats::armor("CERTIFICATE"), text);

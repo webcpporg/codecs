@@ -42,14 +42,37 @@ The intermediate, the bytes between the two links, is held:
   stack, an array of the middle bound, the inner link's bound on the input's size
   for an encode and the outer link's bound on the text's size for a decode, in
   every level of a chain of chains;
-* *on the heap*, from the allocator of `over`, for any other input. The third
+* *in place, under a decode bound*, when the inner link is a value codec that
+  states `max_decode_input_size`, the longest input its `decode` accepts, and it
+  is at most 4096 bytes: the decode of a value then holds its intermediate in
+  place whatever the text's type, a `std::string_view` included, and allocates
+  nothing. The intermediate is an array of the smaller of that bound and the
+  outer link's bound on a text of a static size, when the text has one, and it
+  is refused past the bound with `input_too_long` before it is made (see
+  "Errors"). The program below is a record whose value codec states 12 bytes
+  encoded and 16 accepted, through the armor, decoded from a `std::string`;
+* *on the heap*, from the allocator of `over`, for any other input: a decode
+  whose value codec states no decode bound, or one above 4096 bytes, takes the
+  exact size it wrote. The third
   template parameter of `over` is that allocator, `std::allocator<std::uint8_t>` by default,
   deduced from `over{outer, inner, allocator}`. A program that passes an input of a
   static size and wants the intermediate on the heap passes it as a view of a
-  dynamic extent, a `std::span<std::uint8_t const>` or a `std::string_view`.
+  dynamic extent, a `std::span<std::uint8_t const>` or a `std::string_view`,
+  unless a decode bound of at most 4096 bytes holds it in place.
+
+[source,cpp]
+----
+include::{examples}/over_value.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/over_value.expected[]
+----
 
 The allocator of a result or a token is not the intermediate's, and the
-allocator of `over` is used for nothing else. A heap intermediate makes the exact
+allocator of `over` is used for nothing else, and not for a decode under a
+decode bound of at most 4096 bytes. A heap intermediate makes the exact
 `encoded_size` and `decoded_size`, which run the inner link into it, and
 `encode` and `decode` allocate: those forms are not `noexcept`, an allocator's
 exception reaches the caller, and on a secret chain every buffer is wiped
@@ -71,6 +94,17 @@ every form reports it before it reads any data, in either link: a chain with
 refuses every form with `invalid_prefix`. A data error of either link is the chain's:
 the decode of `414` in the program is the outer link's, hex, odd length.
 
+A decode of a value reports its first error in this order: a fault of a link's
+configuration; the outer link's own error, found over the whole text before
+anything is written; then, for an exact size of the intermediate past the value
+codec's `max_decode_input_size`, `input_too_long`, the error a direct decode of
+that input gives, with nothing written, allocated or wiped and the value codec
+not called; then the value codec's own error. A text whose payload is 17 bytes,
+under a bound of 16, is `input_too_long` when its characters are valid, and the
+outer link's `invalid_character` when one is not. `input_too_long` is the error of an
+input past a value codec's bound whatever the path, the typed decode of bytes, the
+typed decode of text and the call `over` makes of the value codec alike.
+
 A fault a link's encode has (bech32 with no human-readable part, the armor with
 no label, the format's `encode_fault`) is the chain's too, before any token is
 prepared: the inner link's in every form, and the outer link's on the
@@ -86,6 +120,11 @@ own error.
   of chains has one in each level's frame. A program that puts a large array
   through `over` passes a view of a dynamic extent to move the intermediate to
   the heap.
+* A chain of chains is in place for a text of a dynamic size only at the level
+  whose inner link is a value codec that states a decode bound: the value codec
+  of `over` itself states none, because a link may accept a text longer than the
+  longest it writes (the armor's CRLF line ends), so the levels above it take
+  their intermediate from the allocator, unless the text's size is static.
 * The inner link's output is bytes, and the outer reads them as bytes, whatever
   the inner's text was. The armor over hex, as in the program of
   <<codecs-armor>>, armors the hex text; a program that wants the armor of

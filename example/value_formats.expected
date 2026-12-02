@@ -1,0 +1,7 @@
+raw: 0102030405060708
+spki: 300c03000102030405060708
+decoded: equal
+point in raw: encodable
+point in der: refused
+point in armor over spki: refused
+point in armor over raw: encodable

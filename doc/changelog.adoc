@@ -18,12 +18,12 @@ of every version are on webcpp's index page.
 // tag::unreleased[]
 * Added codecs.hpp and config.hpp: encode, decode, tokens, results, secrecy and over, errors as values.
 * Added the stream contract: one-shot and stream transformers, pipe, drain, each, buffered, encoder and decoder.
-* Added hex.hpp: hex, constant time, streaming natively and decoding in place.
-* Added base32.hpp: base32 and base32hex of RFC 4648, padding an option, constant time, streaming natively and decoding in place.
-* Added base64.hpp: base64 and base64url of RFC 4648, canonical on decode, constant time, streaming natively and decoding in place.
-* Added base58.hpp: basic_base58 with a bound, an alphabet and a checksum as parameters, constant time when secret, streaming through buffered.
-* Added bech32.hpp: bech32 and bech32m with a maximum length, words and bytes data, constant time and streaming natively.
-* Added percent.hpp: percent-encoding over Boost.URL with any CharSet, and the target percent, streaming natively.
+* Added hex.hpp, base32.hpp, base64.hpp, base58.hpp, bech32.hpp and percent.hpp: the formats of RFC 4648, Bitcoin, BIP 173 and RFC 3986, constant time when secret, streaming.
 * Added armor.hpp: RFC 7468's strict armor, composing over any bytes format, its payload constant time, streaming natively.
+* Added value_formats: a library declares its value types' formats and reasons, and codecs' verbs refuse a pair with the type's list or the library's sentence.
+* Added basic_armor: the armor whose label is in its type.
+* Added max_decode_input_size to value codecs: a longer input is input_too_long on every path.
+* Changed over: a value decodes in place under its value codec's max_decode_input_size, with no heap.
+* Changed the typed decode's message for an input its value codec does not read.
 * Added the guide, with its examples built and run on every target.
 // end::unreleased[]
