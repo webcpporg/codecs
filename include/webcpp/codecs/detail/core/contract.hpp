@@ -729,13 +729,39 @@ template <direction Direction, class Value, class Format>
 }
 
 /**
+ Whether `Declaration`, a @ref value_formats, states `has_format<Format>`. A partial specialization
+ over `std::void_t`, where MSVC 14.3 finds no member variable template through a requires
+ expression.
+*/
+template <class Declaration, class Format, class = void>
+inline constexpr bool states_has_format = false;
+
+/** A declaration that states `has_format<Format>`. */
+template <class Declaration, class Format>
+inline constexpr bool states_has_format<
+    Declaration, Format,
+    std::void_t<std::bool_constant<static_cast<bool>(Declaration::template has_format<Format>)>>> =
+    true;
+
+/** Whether `Declaration`, a @ref value_formats, states `has_reason<Format, Direction>`. */
+template <class Declaration, class Format, direction Direction, class = void>
+inline constexpr bool states_has_reason = false;
+
+/** A declaration that states `has_reason<Format, Direction>`. */
+template <class Declaration, class Format, direction Direction>
+inline constexpr bool
+    states_has_reason<Declaration, Format, Direction,
+                      std::void_t<std::bool_constant<static_cast<bool>(
+                          Declaration::template has_reason<Format, Direction>)>>> = true;
+
+/**
  Whether `Value`'s declaration has `Format`: its `has_format<Format>` when it has one, else
  `Format` in its `formats`.
 */
 template <class Format, class Value>
 [[nodiscard]] consteval bool declared_format() noexcept {
     using declaration = value_formats<Value>;
-    if constexpr (requires { declaration::template has_format<Format>; }) {
+    if constexpr (states_has_format<declaration, Format>) {
         return static_cast<bool>(declaration::template has_format<Format>);
     } else {
         return in_format_list<Format, typename declaration::formats>;
@@ -746,7 +772,7 @@ template <class Format, class Value>
 template <direction Direction, class Format, class Value>
 [[nodiscard]] consteval bool declared_reason() noexcept {
     using declaration = value_formats<Value>;
-    if constexpr (requires { declaration::template has_reason<Format, Direction>; }) {
+    if constexpr (states_has_reason<declaration, Format, Direction>) {
         return static_cast<bool>(declaration::template has_reason<Format, Direction>);
     } else {
         return false;
