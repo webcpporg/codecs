@@ -1497,7 +1497,7 @@ inline constexpr std::string_view over_value_label = "TEST SECRET";
  */
 inline std::string over_value_text(std::size_t size, bool crlf) {
     std::array<std::uint8_t, 64> const plain = hex_plain_bytes();
-    std::string const text = reference_armor_encode(over_value_label, std::span{plain}.first(size));
+    std::string text = reference_armor_encode(over_value_label, std::span{plain}.first(size));
     if (!crlf) {
         return text;
     }
