@@ -148,7 +148,9 @@ struct armor_parts {
 
 /**
  RFC 7468's armor with the label `Label::value`, fixed by the type: no value of it holds another
- label (D11). It is the armor to name when the label follows from what the bytes are, as crypto's
+ label (D11).
+
+ It is the armor to name when the label follows from what the bytes are, as crypto's
  PEM does: `codecs::over<formats::basic_armor<Label>, Inner>` writes and accepts that one label
  through every verb, with no label in a value to be wrong.
 
@@ -1120,8 +1122,6 @@ struct stream_codec<formats::armor_t> {
  bounds those of that label. It has no configuration fault and no encode fault; each of its members
  checks the label (`detail::check_armor_label`), which stops the build when it is not one of RFC
  7468's grammar of 1 to 64 characters.
-
- @tparam Label The label's type.
 */
 template <class Label>
 struct codec<formats::basic_armor<Label>> {
@@ -1213,8 +1213,6 @@ struct codec<formats::basic_armor<Label>> {
 /**
  The typed decode of the armor whose label is in its type into its parts: `Label::value` and the
  bytes. It decodes only, and allocates the bytes.
-
- @tparam Label The label's type.
 */
 template <class Label>
 struct value_codec<formats::basic_armor<Label>, formats::armor_parts> {
@@ -1238,8 +1236,6 @@ struct value_codec<formats::basic_armor<Label>, formats::armor_parts> {
 /**
  The stream codec of the armor whose label is in its type: `armor_t`'s encoder and decoder,
  configured with `Label::value`.
-
- @tparam Label The label's type.
 */
 template <class Label>
 struct stream_codec<formats::basic_armor<Label>> {
