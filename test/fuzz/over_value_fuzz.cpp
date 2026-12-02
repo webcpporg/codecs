@@ -143,14 +143,13 @@ template <class Outer, class Chain>
 void check_text(Outer const& outer, Chain const& chain, std::string_view text) {
     // The reference, outside the counted region.
     auto const outer_bytes = codecs::decode<std::vector<std::uint8_t>>(outer, text);
-    codecs::result<test::short_record> expected = codecs::error::invalid_length;
+    codecs::result<test::short_record> const expected =
+        outer_bytes.has_value() ? modeled_record(std::span<std::uint8_t const>{outer_bytes.value()})
+                                : codecs::result<test::short_record>{outer_bytes.error()};
     if (outer_bytes.has_value()) {
         std::span<std::uint8_t const> const bytes{outer_bytes.value()};
-        expected = modeled_record(bytes);
         expect(agrees(codecs::decode<test::short_record>(test::bounded, bytes), expected),
                "the direct decode differs from the model");
-    } else {
-        expected = outer_bytes.error();
     }
     // The chain's decodes, with no allocation.
     std::size_t const before = test::fuzz_allocations();
