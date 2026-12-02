@@ -79,13 +79,8 @@ struct spelled_t {
 /** The format of a letter run. */
 inline constexpr spelled_t spelled{};
 
-}  // namespace
-
-// Out of the anonymous namespace, so that its name, which no test reads, is not an unused variable.
-namespace typed_decode {
-
 /** A format whose configuration may be at fault, with a value codec of a short_record. */
-struct misconfigured_t : webcpp::codecs::test::whole_letters_t {
+struct misconfigured_t : test::whole_letters_t {
     /** The format's name. */
     static constexpr std::string_view name = "misconfigured";
 
@@ -93,11 +88,11 @@ struct misconfigured_t : webcpp::codecs::test::whole_letters_t {
     bool at_fault = true;
 };
 
-}  // namespace typed_decode
+// The format's name is its own, not whole_letters' it derives from.
+static_assert(misconfigured_t::name == "misconfigured");
 
-namespace {
-
-using typed_decode::misconfigured_t;
+/** misconfigured, its configuration at fault. */
+constexpr misconfigured_t faulty_format{};
 
 }  // namespace
 
@@ -159,7 +154,7 @@ struct value_codec<test::bounded_t, vaulted_record> {
         if (!decoded.has_value()) {
             return decoded.error();
         }
-        return vaulted_record{decoded.value()};
+        return vaulted_record{decoded.unsafe_value()};
     }
 };
 
@@ -259,7 +254,7 @@ static_assert(noexcept(codecs::decode<test::short_text>(test::bounded, std::stri
 static_assert(noexcept(codecs::decode<test::short_text>(test::bounded, codecs::text<21>{})));
 static_assert(noexcept(codecs::decode<test::wide_record>(test::bounded,
                                                          std::span<std::uint8_t const>{})));
-static_assert(noexcept(codecs::decode<test::short_record>(misconfigured_t{},
+static_assert(noexcept(codecs::decode<test::short_record>(faulty_format,
                                                           std::span<std::uint8_t const>{})));
 
 void into_an_array() {
@@ -399,17 +394,25 @@ void an_input_whose_bound_saturates_is_too_long() {
 }
 
 /** The 8 bytes of the records below. */
-constexpr std::array<std::uint8_t, 8> record_content{0x10, 0x11, 0x12, 0x13,
-                                                     0x14, 0x15, 0x16, 0x17};
+constexpr std::array<std::uint8_t, 8> record_content{
+    0x10, 0x11, 0x12, 0x13,  // the first half
+    0x14, 0x15, 0x16, 0x17,  // the second half
+};
 
 /** A record's form of version 2: 16 bytes, its largest valid input. */
-constexpr std::array<std::uint8_t, 16> version_2{0x30, 0x0e, 0x02, 0x01, 0x10, 0x11, 0x12, 0x13,
-                                                 0x14, 0x15, 0x16, 0x17, 0xa1, 0x02, 0x10, 0x11};
+constexpr std::array<std::uint8_t, 16> version_2{
+    0x30, 0x0e, 0x02, 0x01,                          // the prefix of version 2
+    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,  // the record
+    0xa1, 0x02, 0x10, 0x11,                          // a1 02 and the record's first 2 bytes
+};
 
 /** 17 bytes: the form of version 2 and one more, one past the bound. */
-constexpr std::array<std::uint8_t, 17> past_bound{0x30, 0x0e, 0x02, 0x01, 0x10, 0x11,
-                                                  0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
-                                                  0xa1, 0x02, 0x10, 0x11, 0x00};
+constexpr std::array<std::uint8_t, 17> past_bound{
+    0x30, 0x0e, 0x02, 0x01,                          // the prefix of version 2
+    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,  // the record
+    0xa1, 0x02, 0x10, 0x11,                          // a1 02 and the record's first 2 bytes
+    0x00,                                            // one byte past the bound
+};
 
 /** The 8 bytes of a decoded record, public or sealed. */
 std::span<std::uint8_t const, 8> content_of(test::short_record const& record) {
@@ -588,10 +591,10 @@ void a_wide_record_past_its_bound() {
 void the_configuration_fault_comes_first() {
     // 17 bytes in a format at fault: the configuration's error, the value codec not called.
     test::decode_calls<test::short_record> = 0;
-    auto const at_fault = codecs::decode<test::short_record>(misconfigured_t{}, past_bound);
+    auto const at_fault = codecs::decode<test::short_record>(faulty_format, past_bound);
     BOOST_TEST(!at_fault.has_value() && at_fault.error() == codecs::error::invalid_prefix);
     auto const dynamic_at_fault = codecs::decode<test::short_record>(
-        misconfigured_t{}, std::span<std::uint8_t const>{past_bound});
+        faulty_format, std::span<std::uint8_t const>{past_bound});
     BOOST_TEST(!dynamic_at_fault.has_value() &&
                dynamic_at_fault.error() == codecs::error::invalid_prefix);
     BOOST_TEST_EQ(test::decode_calls<test::short_record>, 0U);

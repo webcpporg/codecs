@@ -195,8 +195,10 @@ void the_round_trip() {
 }
 
 void a_record_decoded_encodes_back() {
-    constexpr std::array<std::uint8_t, 12> version_1{0x30, 0x0a, 0x02, 0x00, 0x10, 0x11,
-                                                     0x12, 0x13, 0x14, 0x15, 0x16, 0x17};
+    constexpr std::array<std::uint8_t, 12> version_1{
+        0x30, 0x0a, 0x02, 0x00,                          // the prefix of version 1
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,  // the record
+    };
     auto const decoded = codecs::decode<test::short_record>(test::bounded, version_1);
     BOOST_TEST(decoded.has_value());
     codecs::result<codecs::bytes<12>> const encoded =
@@ -204,9 +206,11 @@ void a_record_decoded_encodes_back() {
     BOOST_TEST(encoded.has_value());
     BOOST_TEST(std::ranges::equal(encoded.value().view(), version_1));
     // The form of version 2 decodes to the same record, which encodes as version 1.
-    constexpr std::array<std::uint8_t, 16> version_2{0x30, 0x0e, 0x02, 0x01, 0x10, 0x11,
-                                                     0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
-                                                     0xa1, 0x02, 0x10, 0x11};
+    constexpr std::array<std::uint8_t, 16> version_2{
+        0x30, 0x0e, 0x02, 0x01,                          // the prefix of version 2
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,  // the record
+        0xa1, 0x02, 0x10, 0x11,                          // a1 02 and the record's first 2 bytes
+    };
     auto const from_version_2 = codecs::decode<test::short_record>(test::bounded, version_2);
     BOOST_TEST(from_version_2.has_value());
     BOOST_TEST(from_version_2.value() == decoded.value());
