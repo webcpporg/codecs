@@ -150,32 +150,39 @@ inline constexpr std::size_t record_version_2_size = 16;
 /** The prefix of a record's form of version 2. */
 inline constexpr std::array<std::uint8_t, 4> record_version_2_prefix{0x30, 0x0e, 0x02, 0x01};
 
+/** The bytes after the record in a form of version 2, before its first 2 bytes again. */
+inline constexpr std::array<std::uint8_t, 2> record_version_2_marker{0xa1, 0x02};
+
 /** The 8 bytes of the tests' example record. */
 inline constexpr std::array<std::uint8_t, 8> record_example_content{
     0x10, 0x11, 0x12, 0x13,  // the first half
     0x14, 0x15, 0x16, 0x17,  // the second half
 };
 
+/** The bytes of `first` followed by those of `second`. */
+template <std::size_t First, std::size_t Second>
+constexpr std::array<std::uint8_t, First + Second> joined(
+    std::array<std::uint8_t, First> const& first,
+    std::array<std::uint8_t, Second> const& second) noexcept {
+    std::array<std::uint8_t, First + Second> both{};
+    std::ranges::copy(first, both.begin());
+    std::ranges::copy(second, both.begin() + First);
+    return both;
+}
+
 /** The example record's form of version 1: 12 bytes, its encoded form. */
-inline constexpr std::array<std::uint8_t, record_version_1_size> record_version_1_example{
-    0x30, 0x0a, 0x02, 0x00,                          // the prefix of version 1
-    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,  // the record
-};
+inline constexpr std::array<std::uint8_t, record_version_1_size> record_version_1_example =
+    joined(record_version_1_prefix, record_example_content);
 
 /** The example record's form of version 2: 16 bytes, its largest valid input. */
-inline constexpr std::array<std::uint8_t, record_version_2_size> record_version_2_example{
-    0x30, 0x0e, 0x02, 0x01,                          // the prefix of version 2
-    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,  // the record
-    0xa1, 0x02, 0x10, 0x11,                          // a1 02 and the record's first 2 bytes
-};
+inline constexpr std::array<std::uint8_t, record_version_2_size> record_version_2_example = joined(
+    joined(record_version_2_prefix, record_example_content),
+    joined(record_version_2_marker,
+           std::array<std::uint8_t, 2>{record_example_content[0], record_example_content[1]}));
 
 /** 17 bytes: the example record's form of version 2 and one more, one past the bound. */
-inline constexpr std::array<std::uint8_t, record_version_2_size + 1> record_past_bound_example{
-    0x30, 0x0e, 0x02, 0x01,                          // the prefix of version 2
-    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,  // the record
-    0xa1, 0x02, 0x10, 0x11,                          // a1 02 and the record's first 2 bytes
-    0x00,                                            // one byte past the bound
-};
+inline constexpr std::array<std::uint8_t, record_version_2_size + 1> record_past_bound_example =
+    joined(record_version_2_example, std::array<std::uint8_t, 1>{0x00});
 
 /**
  Reads a record's form of version 1 or 2 into `held_bytes`.
@@ -192,9 +199,9 @@ inline std::optional<error> read_record(std::span<std::uint8_t const> input_byte
             return error::invalid_prefix;
         }
     } else if (input_bytes.size() == record_version_2_size) {
-        if (!std::ranges::equal(prefix, record_version_2_prefix) || input_bytes[12] != 0xa1 ||
-            input_bytes[13] != 0x02 || input_bytes[14] != input_bytes[4] ||
-            input_bytes[15] != input_bytes[5]) {
+        if (!std::ranges::equal(prefix, record_version_2_prefix) ||
+            !std::ranges::equal(input_bytes.subspan(12, 2), record_version_2_marker) ||
+            input_bytes[14] != input_bytes[4] || input_bytes[15] != input_bytes[5]) {
             return error::invalid_prefix;
         }
     } else {

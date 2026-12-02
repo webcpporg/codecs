@@ -96,7 +96,10 @@ struct over_name {
  `error::input_too_long` before it is made, after the outer link's own error, as a direct decode
  refuses that input (owner decision 29): nothing is written, allocated or wiped; so a value codec
  with a bound of at most 4096 bytes is decoded from a `std::string_view` with no heap, and one with
- a bound above it from the allocator, of exactly the written size. The exact `encoded_size` and
+ a bound above it from the allocator, of exactly the written size. `over`'s own value codec states
+ no decode bound (design R8): a link may decode a text longer than the longest it writes, so in a
+ chain of chains only the level whose inner link is that value codec holds its intermediate in
+ place for a text of a dynamic size. The exact `encoded_size` and
  `decoded_size` run the inner link into the intermediate (ruling R3): with a heap intermediate they
  allocate, so those, `encode` and `decode` are not `noexcept` and an exception of the allocator
  reaches the caller, the buffer forms of the core among them (the one allocating buffer form),
@@ -952,8 +955,10 @@ template <bool Secret, class Outer, class Inner, class Allocator, class Value>
  first, and its error is the chain's; an exact size past the inner value codec's decode bound
  (`max_decode_input_size`) is then @ref error::input_too_long, the same error as a direct decode's
  (owner decision 29), before the intermediate is made: nothing is written, allocated or wiped. The
- intermediate is in place under over_value_middle_bound, else from the chain's allocator, of
- exactly the written size; when the chain is secret it is wiped on every path that makes it.
+ intermediate is in place under over_value_middle_bound (the smaller of the outer link's bound on a
+ text of a static size and the decode bound when that is at most `in_place_scratch_limit`, 4096
+ bytes), else from the chain's allocator, of exactly the written size; when the chain is secret it
+ is wiped on every path that makes it.
 */
 template <bool Secret, class Outer, class Inner, class Allocator, class Value, character_view View>
 [[nodiscard]] result<Value>

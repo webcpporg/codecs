@@ -263,6 +263,9 @@ static_assert(noexcept(codecs::decode<test::sealed_record>(std::declval<armor_ov
                                                            std::string_view{})));
 static_assert(noexcept(codecs::decode<test::short_record>(std::declval<hex_over_bounded>(),
                                                           codecs::text<64>{})));
+// A value codec of text: the intermediate is text, in place under its bound of 20.
+static_assert(noexcept(codecs::decode<test::short_text>(std::declval<hex_over_bounded>(),
+                                                        std::string_view{})));
 static_assert(noexcept(codecs::decode<test::edge_record>(std::declval<hex_over_bounded>(),
                                                          std::string_view{})));
 static_assert(!noexcept(codecs::decode<test::wide_record>(std::declval<hex_over_bounded>(),

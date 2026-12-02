@@ -828,6 +828,43 @@ void a_static_text_takes_the_smaller_bound() {
         BOOST_TEST(!refused.has_value() && refused.error() == codecs::error::input_too_long);
     });
     BOOST_TEST_EQ(test::decode_calls<test::short_record>, 0U);
+    // The armor's bound on a text of N characters is base64's, 3 N / 4: below 16 for a text<20>,
+    // which no armor of a record fits, and above it for every armor's text<N> (one of 12 bytes is
+    // already some 50 characters), which the value codec's bound then holds in place.
+    auto const armor_link = armor_chain();
+    static_assert(codecs::detail::over_value_middle_bound<formats::armor_t, test::bounded_t,
+                                                          test::short_record,
+                                                          codecs::detail::bounded_text<20>>() ==
+                  15);
+    auto const armor_short_text =
+        codecs::encode(formats::armor("RECORD"), test::record_version_1_example);
+    auto const armor_wide_text =
+        codecs::encode(formats::armor("RECORD"), held_in_bytes_32(test::record_version_2_example));
+    using armor_short_view = std::remove_cvref_t<decltype(armor_short_text.value())>;
+    using armor_wide_view = std::remove_cvref_t<decltype(armor_wide_text.value())>;
+    static_assert(codecs::detail::over_value_middle_bound<formats::armor_t, test::bounded_t,
+                                                          test::short_record, armor_short_view>() ==
+                  16);
+    static_assert(codecs::detail::over_value_middle_bound<formats::armor_t, test::bounded_t,
+                                                          test::short_record, armor_wide_view>() ==
+                  16);
+    static_assert(noexcept(codecs::decode<test::short_record>(armor_link, armor_short_view{})));
+    static_assert(noexcept(codecs::decode<test::short_record>(armor_link, armor_wide_view{})));
+    decodes_the_example_with_no_heap("armor, the text of 12 bytes", armor_link,
+                                     armor_short_text.value());
+    decodes_the_example_with_no_heap("armor, the text of a bytes<32> of 16", armor_link,
+                                     armor_wide_text.value());
+}
+
+/**
+ Whether the wipes since the last `clear_wipes` are one of the intermediate, of `intermediate_size`
+ bytes, and else only of the record's own `secure::secret<8>` (the value codec's local record and
+ the result's moved-from one), so that no stray wipe of another size passes.
+*/
+bool wiped_the_intermediate_once(std::size_t intermediate_size) {
+    constexpr std::size_t record_size = test::record_example_content.size();
+    return test::wipes_of_size(intermediate_size) == 1 &&
+           test::wipes.count == 1 + test::wipes_of_size(record_size);
 }
 
 /** Decodes `text` into a `Value` through the hex chain and reports what it wiped. */
@@ -844,18 +881,18 @@ void a_secret_intermediate_is_wiped_on_every_path() {
     BOOST_TEST(from_version_2.has_value() &&
                std::ranges::equal(from_version_2.value().held_bytes.bytes(),
                                   test::record_example_content));
-    BOOST_TEST_EQ(test::wipes_of_size(test::record_version_2_size), 1U);
+    BOOST_TEST(wiped_the_intermediate_once(test::record_version_2_size));
     std::string const version_1_text = hex_of(test::record_version_1_example);
     auto const from_version_1 = decoded_with_wipes<test::sealed_record>(version_1_text);
     BOOST_TEST(from_version_1.has_value());
-    BOOST_TEST_EQ(test::wipes_of_size(test::record_version_1_size), 1U);
+    BOOST_TEST(wiped_the_intermediate_once(test::record_version_1_size));
     // Refused by the value codec: the written intermediate wiped all the same.
     std::array<std::uint8_t, test::record_version_1_size> wrong_prefix =
         test::record_version_1_example;
     wrong_prefix[0] = 0x31;
     auto const refused = decoded_with_wipes<test::sealed_record>(hex_of(wrong_prefix));
     BOOST_TEST(!refused.has_value() && refused.error() == codecs::error::invalid_prefix);
-    BOOST_TEST_EQ(test::wipes_of_size(test::record_version_1_size), 1U);
+    BOOST_TEST(wiped_the_intermediate_once(test::record_version_1_size));
     // Refused by the outer link's decoded_size, and past the bound: no intermediate, no wipe.
     std::string bad_digit = version_2_text;
     bad_digit.back() = 'g';
@@ -871,6 +908,29 @@ void a_secret_intermediate_is_wiped_on_every_path() {
     auto const public_record = decoded_with_wipes<test::short_record>(version_2_text);
     BOOST_TEST(public_record.has_value());
     BOOST_TEST_EQ(test::wipes.count, 0U);
+}
+
+void a_text_value_from_a_run_time_text_has_no_heap() {
+    // A value codec of text (short_text, both bounds 20): the intermediate is text, in place under
+    // the decode bound from a run-time text, and the decode noexcept.
+    static_assert(noexcept(codecs::decode<test::short_text>(hex_chain(), std::string_view{})));
+    constexpr std::string_view letters{"TwentyLettersOfTexts"};
+    static_assert(letters.size() == test::short_text_bound);
+    std::string const hex_text =
+        codecs::encode(formats::hex, letters, tokens::return_string).value();
+    auto const hex_link = hex_chain();
+    test::decode_calls<test::short_text> = 0;
+    test::expect_no_allocation("a short text, a string view", [&] {
+        auto const decoded = codecs::decode<test::short_text>(hex_link, std::string_view{hex_text});
+        BOOST_TEST(decoded.has_value() && decoded.value().view() == letters);
+    });
+    BOOST_TEST_EQ(test::decode_calls<test::short_text>, 1U);
+    // 21 letters: past the bound, refused before the intermediate, the value codec uncalled.
+    std::string const long_letters = std::string{letters} + "x";
+    std::string const long_text =
+        codecs::encode(formats::hex, std::string_view{long_letters}, tokens::return_string).value();
+    refused_with_no_call<test::short_text>("a short text, 21 letters", hex_link, long_text,
+                                           codecs::error::input_too_long);
 }
 
 void a_bound_above_the_cap_takes_the_allocator() {
@@ -1017,6 +1077,7 @@ int main() {
     over_test::a_chain_at_fault_refuses_first();
     over_test::a_static_text_takes_the_smaller_bound();
     over_test::a_secret_intermediate_is_wiped_on_every_path();
+    over_test::a_text_value_from_a_run_time_text_has_no_heap();
     over_test::a_bound_above_the_cap_takes_the_allocator();
     over_test::one_error_whatever_the_path();
     over_test::a_value_codec_with_no_decode_bound_is_unchanged();
