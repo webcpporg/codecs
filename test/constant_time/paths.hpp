@@ -31,7 +31,8 @@
 // tests' checksum (test::base58_with_checksum, its checksum compared inside the guard and its
 // verdict declassified); and the decode of a text holding a character outside the alphabet and of
 // a text whose checksum does not match; the armor's, the 64 bytes under "PUBLIC KEY" (142
-// characters: the boundaries, a line of 64 symbols and one of 24), encoded one-shot, in the buffer
+// characters: the boundaries, a line of 64 symbols and one of 24), through armor("PUBLIC KEY") and
+// through basic_armor of the same label (D11), encoded one-shot, in the buffer
 // form, from a secure::secret<64> and through the secret stream, and their armor decoded
 // one-shot, in the buffer form, to secret_bytes, into a secure::secret<64> and through the secret
 // stream, its symbols alone marked secret (the armor's structure, its boundaries and line
@@ -1313,11 +1314,18 @@ void mark_armor_symbols(std::span<char, armor_text_size> text) {
     Checker::mark_secret(bytes.subspan(27 + 65, 24));
 }
 
-/** The armor's encode of 64 secret bytes: one-shot, the buffer form, secret_text and the stream. */
-template <class Checker>
-int armor_encode_paths() {
-    auto const format = codecs::formats::armor(armor_label);
-    char const* const name = "armor encode";
+/** The armor's label in a type, for formats::basic_armor (D11): `armor_label`. */
+struct armor_label_type {
+    /** The label. */
+    static constexpr std::string_view value = armor_label;
+};
+
+/**
+ * The armor's encode of 64 secret bytes through `format`, armor(armor_label) or its basic_armor:
+ * one-shot, the buffer form, secret_text and the stream.
+ */
+template <class Checker, class Format>
+int armor_encode_paths(Format const& format, char const* const name) {
     std::array<std::uint8_t, 64> const plain = hex_plain_bytes();
     std::array<char, armor_text_size> const plain_text = armor_plain_text();
     std::span<std::uint8_t const> const expected = bytes_of_characters(plain_text);
@@ -1325,7 +1333,8 @@ int armor_encode_paths() {
     Checker::mark_secret(input);
     int failures = 0;
 
-    // One-shot, the default result: text<250>, of which the first 142 characters are written.
+    // One-shot, the default result: text<250> for armor(armor_label), of which the first 142
+    // characters are written, and text<142> for its basic_armor.
     auto const one_shot = codecs::encode(format, input);
     failures +=
         check(one_shot.has_value() && one_shot->size() == armor_text_size, name, ", one-shot");
@@ -1366,82 +1375,76 @@ int armor_encode_paths() {
 }
 
 /**
- * The armor's decode of the 64 bytes' armor, its symbols secret, with no label in the format and
- * with its own: one-shot, the buffer form, secret_bytes, a typed decode into secure::secret<64>
- * and the stream, each verdict held public after the library's declassify.
+ * The armor's decode of the 64 bytes' armor through `format`, its symbols secret: one-shot, the
+ * buffer form, secret_bytes, a typed decode into secure::secret<64> and the stream, each verdict
+ * held public after the library's declassify.
  */
-template <class Checker>
-int armor_decode_paths() {
+template <class Checker, class Format>
+int armor_decode_paths(Format const& format, char const* const name) {
     namespace tokens = codecs::tokens;
-    char const* const name = "armor decode";
     std::array<std::uint8_t, 64> const expected = hex_plain_bytes();
     int failures = 0;
-    for (codecs::formats::armor_t const& format :
-         {codecs::formats::armor, codecs::formats::armor(armor_label)}) {
-        std::array<char, armor_text_size> text = armor_plain_text();
-        mark_armor_symbols<Checker>(text);
-        std::string_view const view{text.data(), text.size()};
+    std::array<char, armor_text_size> text = armor_plain_text();
+    mark_armor_symbols<Checker>(text);
+    std::string_view const view{text.data(), text.size()};
 
-        // One-shot, the default result: bytes<106>, of which 64 are written.
-        auto const one_shot = codecs::decode(format, text);
-        if (check(public_success<Checker>(one_shot.has_value()), name, ", one-shot") == 0) {
-            failures += check(one_shot->size() == expected.size(), name, ", one-shot");
-            failures += traced_and_equal<Checker>(one_shot->view(), expected, name, ", one-shot");
-        } else {
-            ++failures;
-        }
+    // One-shot, the default result: bytes<106>, of which 64 are written.
+    auto const one_shot = codecs::decode(format, text);
+    if (check(public_success<Checker>(one_shot.has_value()), name, ", one-shot") == 0) {
+        failures += check(one_shot->size() == expected.size(), name, ", one-shot");
+        failures += traced_and_equal<Checker>(one_shot->view(), expected, name, ", one-shot");
+    } else {
+        ++failures;
+    }
 
-        // The buffer form.
-        std::array<std::uint8_t, 64> buffer{};
-        auto const into_buffer = codecs::decode(format, view, std::span{buffer});
-        if (check(public_success<Checker>(into_buffer.has_value()), name, ", buffer form") == 0) {
-            failures += check(*into_buffer == buffer.size(), name, ", buffer form");
-            failures += traced_and_equal<Checker>(buffer, expected, name, ", buffer form");
-        } else {
-            ++failures;
-        }
+    // The buffer form.
+    std::array<std::uint8_t, 64> buffer{};
+    auto const into_buffer = codecs::decode(format, view, std::span{buffer});
+    if (check(public_success<Checker>(into_buffer.has_value()), name, ", buffer form") == 0) {
+        failures += check(*into_buffer == buffer.size(), name, ", buffer form");
+        failures += traced_and_equal<Checker>(buffer, expected, name, ", buffer form");
+    } else {
+        ++failures;
+    }
 
-        // A secret result: secret_bytes, and a typed decode into secure::secret<64>.
-        auto const secret_bytes = codecs::decode(format, text, tokens::secret);
-        if (check(public_success<Checker>(secret_bytes.has_value()), name, ", secret_bytes") == 0) {
-            failures +=
-                traced_and_equal<Checker>(secret_bytes->view(), expected, name, ", secret_bytes");
-        } else {
-            ++failures;
-        }
-        auto const key = codecs::decode<secure::secret<64>>(format, view);
-        if (check(public_success<Checker>(key.has_value()), name, ", secure::secret<64>") == 0) {
-            failures +=
-                traced_and_equal<Checker>(key->bytes(), expected, name, ", secure::secret<64>");
-        } else {
-            ++failures;
-        }
+    // A secret result: secret_bytes, and a typed decode into secure::secret<64>.
+    auto const secret_bytes = codecs::decode(format, text, tokens::secret);
+    if (check(public_success<Checker>(secret_bytes.has_value()), name, ", secret_bytes") == 0) {
+        failures +=
+            traced_and_equal<Checker>(secret_bytes->view(), expected, name, ", secret_bytes");
+    } else {
+        ++failures;
+    }
+    auto const key = codecs::decode<secure::secret<64>>(format, view);
+    if (check(public_success<Checker>(key.has_value()), name, ", secure::secret<64>") == 0) {
+        failures += traced_and_equal<Checker>(key->bytes(), expected, name, ", secure::secret<64>");
+    } else {
+        ++failures;
+    }
 
-        // The stream, secret, in chunks of 7 received into spans of 5.
-        auto decoder = codecs::decoder(format, codecs::secret_operation);
-        std::array<std::uint8_t, 64> streamed{};
-        auto const stream_written =
-            stream_through(decoder, std::span<char const>{text}, std::span<std::uint8_t>{streamed});
-        if (check(public_success<Checker>(stream_written.has_value()), name, ", stream") == 0) {
-            failures += check(*stream_written == streamed.size(), name, ", stream");
-            failures += traced_and_equal<Checker>(streamed, expected, name, ", stream");
-        } else {
-            ++failures;
-        }
+    // The stream, secret, in chunks of 7 received into spans of 5.
+    auto decoder = codecs::decoder(format, codecs::secret_operation);
+    std::array<std::uint8_t, 64> streamed{};
+    auto const stream_written =
+        stream_through(decoder, std::span<char const>{text}, std::span<std::uint8_t>{streamed});
+    if (check(public_success<Checker>(stream_written.has_value()), name, ", stream") == 0) {
+        failures += check(*stream_written == streamed.size(), name, ", stream");
+        failures += traced_and_equal<Checker>(streamed, expected, name, ", stream");
+    } else {
+        ++failures;
     }
     return failures;
 }
 
 /**
- * The armor's decode of the 64 bytes' armor with one fault of its payload: a character that is no
+ * The armor's decode of the 64 bytes' armor through `format` with one fault of its payload: a
+ * character that is no
  * symbol (invalid_character), non-zero trailing bits (invalid_padding) and a `=` out of its place
  * (invalid_padding): the verdict is accumulated over the whole payload and reported once, after
  * the library's declassify, in the buffer form and through the secret stream.
  */
-template <class Checker>
-int armor_invalid_paths() {
-    auto const format = codecs::formats::armor(armor_label);
-    char const* const name = "armor decode of an invalid text";
+template <class Checker, class Format>
+int armor_invalid_paths(Format const& format, char const* const name) {
     int failures = 0;
     auto const expect_the_error = [&](std::array<char, armor_text_size> text, error expected) {
         mark_armor_symbols<Checker>(text);
@@ -1480,11 +1483,21 @@ int armor_invalid_paths() {
     return failures;
 }
 
-/** The armor's block. */
+/**
+ * The armor's block: every path through armor(armor_label), and through basic_armor of the same
+ * label beside it (D11, preflight F16); the decode with no label in the format too.
+ */
 template <class Checker>
 int armor_paths() {
-    return armor_encode_paths<Checker>() + armor_decode_paths<Checker>() +
-           armor_invalid_paths<Checker>();
+    auto const configured = codecs::formats::armor(armor_label);
+    codecs::formats::basic_armor<armor_label_type> const typed{};
+    return armor_encode_paths<Checker>(configured, "armor encode") +
+           armor_encode_paths<Checker>(typed, "basic_armor encode") +
+           armor_decode_paths<Checker>(codecs::formats::armor, "armor decode, no label") +
+           armor_decode_paths<Checker>(configured, "armor decode") +
+           armor_decode_paths<Checker>(typed, "basic_armor decode") +
+           armor_invalid_paths<Checker>(configured, "armor decode of an invalid text") +
+           armor_invalid_paths<Checker>(typed, "basic_armor decode of an invalid text");
 }
 
 /** The label of the armor a secret value is decoded through, public. */

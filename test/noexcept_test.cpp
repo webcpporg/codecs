@@ -8,6 +8,7 @@
 // allocates is not, so that an allocator's exception propagates (owner decision 24). Later tasks
 // add their rows, both ways.
 
+#include "support/armor_labels.hpp"
 #include "support/be16.hpp"
 #include "support/bounded_records.hpp"
 #include "support/doubler.hpp"
@@ -260,6 +261,10 @@ static_assert(noexcept(codecs::decode<test::short_record>(std::declval<armor_ove
 static_assert(noexcept(codecs::decode<test::sealed_record>(std::declval<hex_over_bounded>(),
                                                            std::string_view{})));
 static_assert(noexcept(codecs::decode<test::sealed_record>(std::declval<armor_over_bounded>(),
+                                                           std::string_view{})));
+using basic_armor_over_bounded =
+    codecs::over<codecs::formats::basic_armor<test::public_key_label>, test::bounded_t>;
+static_assert(noexcept(codecs::decode<test::sealed_record>(std::declval<basic_armor_over_bounded>(),
                                                            std::string_view{})));
 static_assert(noexcept(codecs::decode<test::short_record>(std::declval<hex_over_bounded>(),
                                                           codecs::text<64>{})));
@@ -879,6 +884,49 @@ static_assert(noexcept(std::declval<armor_decoder&>().reset()));
 static_assert(noexcept(std::declval<armor_decoder const&>().label()));
 static_assert(noexcept(std::declval<secret_armor_decoder&>().receive(std::span<std::uint8_t>{})));
 static_assert(noexcept(std::declval<secret_armor_decoder&>().flush()));
+// The armor whose label is in its type (D11): as armor_t's, its codec's functions, the buffer,
+// fixed and secret fixed forms and its streams are noexcept; a heap result is not, nor the typed
+// decode into its parts.
+using public_key_armor = formats::basic_armor<test::public_key_label>;
+using basic_armor_codec = codecs::codec<public_key_armor>;
+static_assert(noexcept(basic_armor_codec::max_encoded_size(0)));
+static_assert(noexcept(basic_armor_codec::max_decoded_size(0)));
+static_assert(noexcept(basic_armor_codec::encoded_size(public_key_armor{},
+                                                       std::span<std::uint8_t const>{})));
+static_assert(noexcept(basic_armor_codec::decoded_size(public_key_armor{}, std::string_view{})));
+static_assert(noexcept(basic_armor_codec::encode(public_key_armor{},
+                                                 std::span<std::uint8_t const>{},
+                                                 std::span<char>{})));
+static_assert(noexcept(basic_armor_codec::decode(public_key_armor{}, std::string_view{},
+                                                 std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::encode(public_key_armor{}, std::span<std::uint8_t const>{},
+                                      std::span<char>{})));
+static_assert(noexcept(codecs::decode(public_key_armor{}, std::string_view{},
+                                      std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::encode(public_key_armor{}, std::array<std::uint8_t, 32>{})));
+static_assert(noexcept(codecs::decode(public_key_armor{}, codecs::text<97>{})));
+static_assert(noexcept(codecs::encode(public_key_armor{},
+                                      std::declval<webcpp::secure::secret<32>>())));
+static_assert(noexcept(codecs::decode<webcpp::secure::secret<32>>(public_key_armor{}, "x")));
+static_assert(!noexcept(codecs::encode(public_key_armor{}, std::vector<std::uint8_t>{})));
+static_assert(!noexcept(codecs::decode(public_key_armor{}, std::string_view{})));
+static_assert(!noexcept(codecs::decode<formats::armor_parts>(public_key_armor{},
+                                                             std::string_view{})));
+using basic_armor_encoder = decltype(codecs::encoder(public_key_armor{}));
+using secret_basic_armor_decoder =
+    decltype(codecs::decoder(public_key_armor{}, codecs::secret_operation));
+static_assert(noexcept(codecs::encoder(public_key_armor{})));
+static_assert(noexcept(codecs::decoder(public_key_armor{}, codecs::secret_operation)));
+static_assert(std::is_nothrow_move_constructible_v<basic_armor_encoder>);
+static_assert(std::is_nothrow_move_assignable_v<secret_basic_armor_decoder>);
+static_assert(noexcept(std::declval<basic_armor_encoder&>().send(std::span<std::uint8_t const>{})));
+static_assert(noexcept(std::declval<basic_armor_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<basic_armor_encoder&>().flush()));
+static_assert(noexcept(std::declval<basic_armor_encoder&>().reset()));
+static_assert(
+    noexcept(std::declval<secret_basic_armor_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<secret_basic_armor_decoder&>().flush()));
+static_assert(noexcept(std::declval<secret_basic_armor_decoder const&>().label()));
 
 // base58 (Task 19, owner decisions 24 and 25): its codec's six functions and their secret overloads
 // are noexcept, as are its buffer forms, its fixed and secret fixed results and buffered over its

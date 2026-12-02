@@ -8,12 +8,14 @@
 // size is known at compile time, the heap one otherwise, and a typed value gives a fixed result
 // when its value codec states a bound.
 
+#include "support/armor_labels.hpp"
 #include "support/be16.hpp"
 #include "support/letters.hpp"
 #include "support/saturating.hpp"
 #include "support/shrinking.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/armor.hpp>
 #include <webcpp/secure/secret.hpp>
 
 #include <boost/core/lightweight_test.hpp>
@@ -96,6 +98,37 @@ static_assert(returns<codecs::result<std::string>,
 static_assert(returns<codecs::result<std::vector<std::uint8_t>>,
                       decltype(codecs::decode(test::saturating,
                                               std::declval<std::array<char, 9> const&>()))>);
+
+// The armor (D11): armor_t's bound counts a label of 64 characters, basic_armor<L>'s is exactly its
+// label's, in the public and the secret column alike; decode's bound is the same for both.
+namespace formats = codecs::formats;
+using public_key_armor = formats::basic_armor<test::public_key_label>;
+static_assert(
+    returns<codecs::result<codecs::text<286>>,
+            decltype(codecs::encode(formats::armor("PUBLIC KEY"),
+                                    std::declval<std::array<std::uint8_t, 91> const&>()))>);
+static_assert(
+    returns<codecs::result<codecs::text<178>>,
+            decltype(codecs::encode(public_key_armor{},
+                                    std::declval<std::array<std::uint8_t, 91> const&>()))>);
+static_assert(returns<codecs::result<codecs::secret_text<97>>,
+                      decltype(codecs::encode(public_key_armor{},
+                                              std::declval<webcpp::secure::secret<32> const&>()))>);
+static_assert(
+    returns<codecs::result<codecs::text<52>>,
+            decltype(codecs::encode(public_key_armor{},
+                                    std::declval<std::array<std::uint8_t, 0> const&>()))>);
+static_assert(returns<codecs::result<codecs::bytes<133>>,
+                      decltype(codecs::decode(public_key_armor{},
+                                              std::declval<codecs::text<178> const&>()))>);
+static_assert(
+    returns<codecs::result<codecs::bytes<133>>,
+            decltype(codecs::decode(formats::armor, std::declval<codecs::text<178> const&>()))>);
+static_assert(returns<codecs::result<std::string>,
+                      decltype(codecs::encode(public_key_armor{},
+                                              std::declval<std::vector<std::uint8_t> const&>()))>);
+static_assert(returns<codecs::result<std::vector<std::uint8_t>>,
+                      decltype(codecs::decode(public_key_armor{}, std::string_view{}))>);
 
 // A typed value whose value codec states a bound: bytes<2>.
 static_assert(returns<codecs::result<codecs::bytes<2>>,
