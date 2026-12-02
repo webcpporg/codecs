@@ -264,6 +264,14 @@ struct label_of_65 {
 
 static_assert(sizeof(formats::basic_armor<label_of_65>) == 1 &&
               !detail::armor_label_is_valid(label_of_65::value));
+
+/** A label that is declared and never defined: naming or probing a codec checks nothing. */
+struct undeclared_label;
+
+// Naming the armor and probing its codec checks no label (crypto's pem_t relies on it): the label
+// is checked where a member is used.
+static_assert(codecs::detail::has_codec<formats::basic_armor<label_of_65>>);
+static_assert(codecs::detail::has_codec<formats::basic_armor<undeclared_label>>);
 // Its bound is its label's, exact: the armor of 0, 1, 48, 49, 91 and 138 bytes, where armor_t's
 // counts a label of 64 characters; its decode bound is armor_t's.
 static_assert(public_key_codec::max_encoded_size(0) == 52);

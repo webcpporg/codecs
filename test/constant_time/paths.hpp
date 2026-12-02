@@ -1438,10 +1438,9 @@ int armor_decode_paths(Format const& format, char const* const name) {
 
 /**
  * The armor's decode of the 64 bytes' armor through `format` with one fault of its payload: a
- * character that is no
- * symbol (invalid_character), non-zero trailing bits (invalid_padding) and a `=` out of its place
- * (invalid_padding): the verdict is accumulated over the whole payload and reported once, after
- * the library's declassify, in the buffer form and through the secret stream.
+ * character that is no symbol (invalid_character), non-zero trailing bits (invalid_padding) and a
+ * `=` out of its place (invalid_padding): the verdict is accumulated over the whole payload and
+ * reported once, after the library's declassify, in the buffer form and through the secret stream.
  */
 template <class Checker, class Format>
 int armor_invalid_paths(Format const& format, char const* const name) {
