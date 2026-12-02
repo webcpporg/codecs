@@ -64,13 +64,13 @@ struct value_codec<record_t, record> {
     }
 
     static result<std::size_t> encode(record_t const& /*format*/, record const& value,
-                                      std::span<std::uint8_t> output) noexcept {
-        if (output.size() < version_1_size) {
+                                      std::span<std::uint8_t> buffer) noexcept {
+        if (buffer.size() < version_1_size) {
             return error::output_too_small;
         }
         constexpr std::array<std::uint8_t, 4> prefix{0x30, 0x0a, 0x02, 0x00};
-        std::ranges::copy(prefix, output.begin());
-        std::ranges::copy(value.bytes, output.begin() + 4);
+        std::ranges::copy(prefix, buffer.begin());
+        std::ranges::copy(value.bytes, buffer.begin() + 4);
         return version_1_size;
     }
 

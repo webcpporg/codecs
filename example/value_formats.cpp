@@ -71,11 +71,11 @@ struct point_encoding {
     }
 
     static codecs::result<std::size_t> encode(Format const& /*format*/, point const& value,
-                                              std::span<std::uint8_t> output) noexcept {
-        if (output.size() < max_encoded_size) {
+                                              std::span<std::uint8_t> buffer) noexcept {
+        if (buffer.size() < max_encoded_size) {
             return codecs::error::output_too_small;
         }
-        auto const end = std::ranges::copy(prefix_of<Format>, output.begin()).out;
+        auto const end = std::ranges::copy(prefix_of<Format>, buffer.begin()).out;
         std::ranges::copy(value.bytes, end);
         return max_encoded_size;
     }
