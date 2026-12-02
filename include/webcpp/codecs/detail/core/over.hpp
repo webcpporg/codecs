@@ -251,6 +251,20 @@ over(Outer, Inner, Allocator) -> over<Outer, Inner, Allocator>;
 namespace detail {
 
 /**
+ A chain's inner link, through which a value type that declares its formats composes (design D9):
+ the pair of a chain the type does not list converts when its inner link's does.
+
+ @tparam Outer The outer link's type.
+ @tparam Inner The inner link's type.
+ @tparam Allocator The allocator's type.
+*/
+template <class Outer, class Inner, class Allocator>
+struct composition_inner<over<Outer, Inner, Allocator>> {
+    /** The inner link's type. */
+    using type = Inner;
+};
+
+/**
  The fault of a chain's configuration: the outer link's, else the inner link's, a link that is a
  chain asked in turn. It is the core's probe of every chain, of a value codec's link too, which
  has no `codec` to ask, so that every form of `over` reports it before it reads any data (B23).

@@ -224,6 +224,14 @@ codecs-run typed_decode : typed_decode_test.cpp ;
 # Value codecs: the concepts, the default result, the buffer forms, the decode
 # bound the core reads and the order of the two bounds.
 codecs-run value_codec : value_codec_test.cpp ;
+# A value type's formats, declared (value_formats, design D9 and D10): the
+# concepts follow the declaration, every refused pair's form is well-formed and
+# noexcept, a listed pair and a composition convert as the value codec does.
+codecs-run value_formats : value_formats_test.cpp ;
+# A reason in the decode direction alone (WEBCPP_CODECS_TEST_DECODE_REASON, the
+# message case declared_reason_decode): the encode of the same pair builds.
+codecs-run declared_reason_encode_builds : declared_reason_encode_builds_test.cpp
+  : <define>WEBCPP_CODECS_TEST_DECODE_REASON ;
 # The tokens: codecs' own tags in both directions, a token of the test's own,
 # capacities, a value codec through a token.
 codecs-run tokens : tokens_test.cpp ;
