@@ -15,7 +15,9 @@
 // own", the shape of crypto's PEM), and, only when a test defines
 // WEBCPP_CODECS_TEST_DECODE_REASON, a toy_point does not decode from toy_raw, which still encodes
 // ("a point decodes from its spki form"). toy_label is a label of the tests' own for an armor
-// whose label is in its type.
+// whose label is in its type. encode_forms_are_well_formed and decode_forms_are_well_formed say
+// whether every form of an operation of a pair is well-formed and noexcept in an unevaluated
+// context, which a refused pair's forms are, so that its refusal is the build's only error.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_DECLARED_VALUES_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_DECLARED_VALUES_HPP
@@ -193,6 +195,33 @@ inline constexpr toy_point toy_point_example{{0x01, 0x02, 0x03, 0x04, 0x05, 0x06
 
 /** A signature of the example bytes a1 to a4. */
 inline constexpr toy_signature toy_signature_example{{0xa1, 0xa2, 0xa3, 0xa4}};
+
+/**
+ Whether each form of an encode of `Value` in `Format` is well-formed and noexcept, unevaluated:
+ the default result, a token of codecs', each buffer, and the size.
+*/
+template <class Value, class Format>
+constexpr bool encode_forms_are_well_formed() {
+    return requires(Format const& format_value, Value const& held_value,
+                    std::span<std::uint8_t> output_bytes, std::span<char> output_characters) {
+        { codecs::encode(format_value, held_value) } noexcept;
+        { codecs::encode(format_value, held_value, codecs::tokens::fixed<16>{}) } noexcept;
+        { codecs::encode(format_value, held_value, codecs::tokens::return_string) } noexcept;
+        { codecs::encode(format_value, held_value, output_bytes) } noexcept;
+        { codecs::encode(format_value, held_value, output_characters) } noexcept;
+        { codecs::encoded_size(format_value, held_value) } noexcept;
+    };
+}
+
+/** Whether the typed decode of `Value` in `Format` is well-formed and noexcept, unevaluated. */
+template <class Value, class Format>
+constexpr bool decode_forms_are_well_formed() {
+    return requires(Format const& format_value, std::span<std::uint8_t const> input_bytes,
+                    std::string_view input_text) {
+        { codecs::decode<Value>(format_value, input_bytes) } noexcept;
+        { codecs::decode<Value>(format_value, input_text) } noexcept;
+    };
+}
 
 }  // namespace webcpp::codecs::test
 

@@ -43,6 +43,11 @@ static_assert(
     codecs::encodable<test::toy_point, codecs::over<codecs::formats::hex_t, test::toy_raw_t>>);
 static_assert(
     !codecs::decodable<test::toy_point, codecs::over<codecs::formats::hex_t, test::toy_raw_t>>);
+// The refused direction's forms are well-formed and noexcept, so that the reason is the build's
+// only error; the encode direction's forms are those of a pair that converts.
+static_assert(test::decode_forms_are_well_formed<test::toy_point, test::toy_raw_t>());
+static_assert(test::decode_forms_are_well_formed<
+              test::toy_point, codecs::over<codecs::formats::hex_t, test::toy_raw_t>>());
 
 /** The encode of the pair the reason refuses in decode builds and writes the point's bytes. */
 void the_encode_of_the_pair_builds() {

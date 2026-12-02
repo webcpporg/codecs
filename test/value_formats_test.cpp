@@ -45,6 +45,12 @@ struct family_member {
     std::array<std::uint8_t, 8> held_bytes{};
 };
 
+/** A value of this file's own whose declaration lists toy_der, which no value codec of it has. */
+struct listed_without_codec {
+    /** The bytes. */
+    std::array<std::uint8_t, 4> held_bytes{};
+};
+
 }  // namespace
 
 namespace webcpp::codecs {
@@ -71,6 +77,18 @@ struct value_formats<family_member> {
     /** This member has toy_raw alone. */
     template <class Format>
     static constexpr bool has_format = std::same_as<Format, test::toy_raw_t>;
+};
+
+/** toy_raw for a listed_without_codec. */
+template <>
+struct value_codec<test::toy_raw_t, listed_without_codec>
+    : test::toy_codec<test::toy_raw_t, listed_without_codec> {};
+
+/** A declaration that lists toy_der, of which the value has no value codec. */
+template <>
+struct value_formats<listed_without_codec> {
+    /** toy_raw and toy_der. */
+    using formats = format_list<test::toy_raw_t, test::toy_der_t>;
 };
 
 }  // namespace webcpp::codecs
@@ -127,49 +145,34 @@ static_assert(!codecs::decodable<test::number, test::toy_raw_t>);
 static_assert(codecs::encodable<std::vector<std::uint8_t>, codecs::formats::hex_t>);
 static_assert(codecs::decodable<std::vector<std::uint8_t>, codecs::formats::hex_t>);
 
-/**
- Whether each form of an encode of `Value` in `Format` is well-formed and noexcept, unevaluated:
- the default result, a token of codecs', each buffer, and the size.
-*/
-template <class Value, class Format>
-constexpr bool encode_forms_are_well_formed() {
-    return requires(Format const& format_value, Value const& held_value,
-                    std::span<std::uint8_t> output_bytes, std::span<char> output_characters) {
-        { codecs::encode(format_value, held_value) } noexcept;
-        { codecs::encode(format_value, held_value, codecs::tokens::fixed<16>{}) } noexcept;
-        { codecs::encode(format_value, held_value, codecs::tokens::return_string) } noexcept;
-        { codecs::encode(format_value, held_value, output_bytes) } noexcept;
-        { codecs::encode(format_value, held_value, output_characters) } noexcept;
-        { codecs::encoded_size(format_value, held_value) } noexcept;
-    };
-}
-
-/** Whether the typed decode of `Value` in `Format` is well-formed and noexcept, unevaluated. */
-template <class Value, class Format>
-constexpr bool decode_forms_are_well_formed() {
-    return requires(Format const& format_value, std::span<std::uint8_t const> input_bytes,
-                    std::string_view input_text) {
-        { codecs::decode<Value>(format_value, input_bytes) } noexcept;
-        { codecs::decode<Value>(format_value, input_text) } noexcept;
-    };
-}
-
 // Every refused pair is taken by every form, noexcept: its refusal is its only error.
 // The list: a value codec exists, the list lacks the format.
-static_assert(encode_forms_are_well_formed<test::toy_point, test::toy_der_t>());
-static_assert(decode_forms_are_well_formed<test::toy_point, test::toy_der_t>());
+static_assert(test::encode_forms_are_well_formed<test::toy_point, test::toy_der_t>());
+static_assert(test::decode_forms_are_well_formed<test::toy_point, test::toy_der_t>());
 // The list, with no value codec either.
-static_assert(encode_forms_are_well_formed<test::toy_signature, test::toy_spki_t>());
-static_assert(decode_forms_are_well_formed<test::toy_signature, test::toy_spki_t>());
+static_assert(test::encode_forms_are_well_formed<test::toy_signature, test::toy_spki_t>());
+static_assert(test::decode_forms_are_well_formed<test::toy_signature, test::toy_spki_t>());
 // A composition's reason, in both directions.
-static_assert(encode_forms_are_well_formed<test::toy_point, armor_spki>());
-static_assert(decode_forms_are_well_formed<test::toy_point, armor_spki>());
+static_assert(test::encode_forms_are_well_formed<test::toy_point, armor_spki>());
+static_assert(test::decode_forms_are_well_formed<test::toy_point, armor_spki>());
 // A composition over an unlisted inner format.
-static_assert(encode_forms_are_well_formed<test::toy_point, hex_der>());
-static_assert(decode_forms_are_well_formed<test::toy_point, hex_der>());
+static_assert(test::encode_forms_are_well_formed<test::toy_point, hex_der>());
+static_assert(test::decode_forms_are_well_formed<test::toy_point, hex_der>());
+// Listed with no value codec of the pair (design D10's third refusal), directly and as a
+// composition's inner link.
+static_assert(codecs::encodable<listed_without_codec, test::toy_raw_t>);
+static_assert(codecs::decodable<listed_without_codec, test::toy_raw_t>);
+static_assert(!codecs::encodable<listed_without_codec, test::toy_der_t>);
+static_assert(!codecs::decodable<listed_without_codec, test::toy_der_t>);
+static_assert(!codecs::encodable<listed_without_codec, hex_der>);
+static_assert(!codecs::decodable<listed_without_codec, hex_der>);
+static_assert(test::encode_forms_are_well_formed<listed_without_codec, test::toy_der_t>());
+static_assert(test::decode_forms_are_well_formed<listed_without_codec, test::toy_der_t>());
+static_assert(test::encode_forms_are_well_formed<listed_without_codec, hex_der>());
+static_assert(test::decode_forms_are_well_formed<listed_without_codec, hex_der>());
 // Listed by has_format's family, not had: the list.
-static_assert(encode_forms_are_well_formed<family_member, test::toy_spki_t>());
-static_assert(decode_forms_are_well_formed<family_member, test::toy_spki_t>());
+static_assert(test::encode_forms_are_well_formed<family_member, test::toy_spki_t>());
+static_assert(test::decode_forms_are_well_formed<family_member, test::toy_spki_t>());
 
 /** The bytes of `held_value` written by the value codec of `Format` itself, outside the core. */
 template <class Format, class Value>

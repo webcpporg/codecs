@@ -62,3 +62,4 @@ build-project declared_without_value_codec ;
 build-project declared_composition_inner ;
 build-project declared_check_conversion ;
 build-project typed_decode_text_from_bytes ;
+build-project declared_byte_input ;

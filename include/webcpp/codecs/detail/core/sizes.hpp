@@ -321,7 +321,8 @@ template <format F, detail::text_input Text>
  secure's timing guard and runs the format's secret arithmetic where it has one (D10). A format
  with no `codec` specialization stops the build with a message that the format does not convert
  this type. A type a value codec of `F` encodes takes the value codec's buffer form instead
- (operations.hpp).
+ (operations.hpp), as a type that declares its formats (@ref value_formats) and whose pair does not
+ convert does, which refuses it by its declaration.
 
  @tparam F The format's type.
  @tparam Input The input's type: a contiguous sized range of `std::uint8_t`, `unsigned char`,
@@ -333,7 +334,8 @@ template <format F, detail::text_input Text>
  @return The number of characters written, or the error.
 */
 template <format F, detail::byte_input Input>
-    requires(!detail::value_encodable<Input, F>)
+    requires(!detail::value_encodable<Input, F> &&
+             !detail::declaration_refuses<direction::encode, Input, F>)
 [[nodiscard]] result<std::size_t>
 encode(F const& format_value, Input const& input_value, std::span<char> output_buffer) noexcept(
     detail::encode_calls_are_noexcept<F, Input, detail::secret_operation_v<F, Input, void>>()) {

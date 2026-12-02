@@ -765,7 +765,8 @@ template <format F, class Input>
 [[nodiscard]] result<std::string> encode(F const& /*format_value*/,
                                          Input const& /*input_value*/) noexcept {
     detail::refuse_conversion<direction::encode, Input, F>();
-    return result<std::string>{std::string{}};
+    // Unreachable once the refusal stops the build: an error, never a value.
+    return result<std::string>{make_error_code(error::invalid_length)};
 }
 
 /**
@@ -798,7 +799,8 @@ template <format F, class Input>
     std::span<std::uint8_t> output_buffer) noexcept(detail::encode_form_is_noexcept<F, Input>()) {
     if constexpr (detail::declaration_refuses<direction::encode, Input, F>) {
         detail::refuse_conversion<direction::encode, Input, F>();
-        return std::size_t{0};
+        // Unreachable once the refusal stops the build: an error, never a size written.
+        return error::invalid_length;
     } else if constexpr (detail::secret_operation_v<F, Input, void>) {
         secure::timing_guard const timing_scope{true};
         return detail::encode_value_into_buffer<true>(format_value, input_value, output_buffer);
@@ -837,7 +839,8 @@ template <format F, class Input>
     std::span<char> output_buffer) noexcept(detail::encode_form_is_noexcept<F, Input>()) {
     if constexpr (detail::declaration_refuses<direction::encode, Input, F>) {
         detail::refuse_conversion<direction::encode, Input, F>();
-        return std::size_t{0};
+        // Unreachable once the refusal stops the build: an error, never a size written.
+        return error::invalid_length;
     } else if constexpr (detail::secret_operation_v<F, Input, void>) {
         secure::timing_guard const timing_scope{true};
         return detail::encode_value_into_buffer<true>(format_value, input_value, output_buffer);
@@ -974,7 +977,8 @@ template <format F, class Input, class Token>
 [[nodiscard]] result<std::string> encode(F const& /*format_value*/, Input const& /*input_value*/,
                                          Token&& /*token*/) noexcept {
     detail::refuse_conversion<direction::encode, Input, F>();
-    return result<std::string>{std::string{}};
+    // Unreachable once the refusal stops the build: an error, never a value.
+    return result<std::string>{make_error_code(error::invalid_length)};
 }
 
 /**

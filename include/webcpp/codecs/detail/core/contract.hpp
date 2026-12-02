@@ -238,8 +238,15 @@ enum class direction : unsigned char {
  as `List`; for a format the type has and no value codec of the pair converts, codecs' assertion
  that the type lists the format and no value codec of the pair encodes it (or decodes it). A
  composition the type does not have is refused as its inner link is, after any reason given for
- the composition itself. A type with no declaration converts and is refused as before: the
- declaration governs a value codec's pairs only, never the bytes a `codec` encodes or decodes.
+ the composition itself.
+
+ The members' shapes are fixed: `has_format` takes the format alone, and `has_reason` and
+ `refuse` take the format and then the direction, as above; a member of another shape is not
+ found, and the type is read as not stating it. `refuse<Format, Direction>()` must stop the build
+ for every pair whose `has_reason` is true, its sentence the build's one error: codecs calls it
+ instead of converting, and an operation it does not stop returns an error, never a value. A type
+ with no declaration converts and is refused as before: the declaration governs a value codec's
+ pairs only, never the bytes a `codec` encodes or decodes.
 
  @tparam Value The value's type.
 */
@@ -927,6 +934,16 @@ constexpr void refuse_conversion() noexcept {
     }
 }
 
+/** Whether the pair of `Format` and `Value` converts in `Direction`, as the concepts say. */
+template <direction Direction, class Value, class Format>
+[[nodiscard]] consteval bool converts_in() noexcept {
+    if constexpr (Direction == direction::encode) {
+        return encodable<Value, Format>;
+    } else {
+        return decodable<Value, Format>;
+    }
+}
+
 /**
  Whether a declared `Value` refuses the pair of `Format` in `Direction`: the operations of codecs
  take such a pair (a buffer form among them, which would otherwise drop it from overload
@@ -934,9 +951,7 @@ constexpr void refuse_conversion() noexcept {
  exception specification well-formed, so that the refusal is the build's only error.
 */
 template <direction Direction, class Value, class Format>
-concept declaration_refuses =
-    declared_v<Value> &&
-    !(Direction == direction::encode ? encodable<Value, Format> : decodable<Value, Format>);
+concept declaration_refuses = declared_v<Value> && !converts_in<Direction, Value, Format>();
 
 /**
  Stops the build: a typed decode gave a value codec whose `output` is `Output` an input it does
@@ -976,9 +991,7 @@ constexpr void refuse_input() noexcept {
 */
 template <direction Direction, class Value, class Format>
 constexpr void check_conversion() noexcept {
-    constexpr bool converting =
-        Direction == direction::encode ? encodable<Value, Format> : decodable<Value, Format>;
-    if constexpr (!converting) {
+    if constexpr (!detail::converts_in<Direction, Value, Format>()) {
         detail::refuse_conversion<Direction, Value, Format>();
     }
 }
