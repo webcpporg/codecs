@@ -127,7 +127,7 @@ struct value_formats<point> {
     static constexpr bool has_reason = is_armored_spki<Format>;
 
     template <class Format, direction Direction>
-    static constexpr void refuse() noexcept {
+    [[maybe_unused]] static constexpr void refuse() noexcept {
         static_assert(!has_reason<Format, Direction>, "point: a point's armor is its own");
     }
 };
