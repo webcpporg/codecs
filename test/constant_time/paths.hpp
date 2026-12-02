@@ -35,7 +35,11 @@
 // form, from a secure::secret<64> and through the secret stream, and their armor decoded
 // one-shot, in the buffer form, to secret_bytes, into a secure::secret<64> and through the secret
 // stream, its symbols alone marked secret (the armor's structure, its boundaries and line
-// endings, is public, B45), and texts of each fault its payload can have. A
+// endings, is public, B45), and texts of each fault its payload can have; over's, a secret value
+// decoded under its value codec's decode bound (test::secret_blob, 16 bytes) through
+// over{armor("TEST SECRET"), test::bounded} from a std::string_view, with line feeds and with CRLF
+// lines, its payload's symbols secret, and 17 bytes' armor refused with input_too_long on its
+// public length, and the same value decoded directly from 16 secret bytes and refused at 17. A
 // branch or an index on a secret is the checker's report, which fails the run. Each output is then
 // checked to carry the mark, so that the path is traced, where the checker's shadow follows a
 // subtraction's carry (exact_subtraction: memcheck; MemorySanitizer's drops it, secure's
@@ -57,6 +61,7 @@
 #include "../support/base58_checksum.hpp"
 #include "../support/base64_reference.hpp"
 #include "../support/bech32_reference.hpp"
+#include "../support/bounded_records.hpp"
 #include "../support/constant_time_marks.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -1482,6 +1487,99 @@ int armor_paths() {
            armor_invalid_paths<Checker>();
 }
 
+/** The label of the armor a secret value is decoded through, public. */
+inline constexpr std::string_view over_value_label = "TEST SECRET";
+
+/**
+ * The armor of the first `size` bytes of `hex_plain_bytes` under `over_value_label`, written
+ * plainly from public bytes by the reference, each line ended by a carriage return and a line
+ * feed when `crlf`.
+ */
+inline std::string over_value_text(std::size_t size, bool crlf) {
+    std::array<std::uint8_t, 64> const plain = hex_plain_bytes();
+    std::string const text = reference_armor_encode(over_value_label, std::span{plain}.first(size));
+    if (!crlf) {
+        return text;
+    }
+    std::string lines;
+    for (char const character : text) {
+        if (character == '\n') {
+            lines.push_back('\r');
+        }
+        lines.push_back(character);
+    }
+    return lines;
+}
+
+/**
+ * Marks the payload of an armor of `over_value_text`'s layout secret: the symbols of its one line
+ * of payload, after the BEGIN line, up to its line ending; the boundaries and line endings stay
+ * public (B45). The layout is read before the mark, from the public text.
+ */
+template <class Checker>
+void mark_over_value_payload(std::string& text) {
+    std::size_t const first = text.find('\n') + 1;
+    std::size_t const end = text.find_first_of("\r\n", first);
+    Checker::mark_secret(writable_bytes_of_characters(std::span{text}.subspan(first, end - first)));
+}
+
+/**
+ * A secret value decoded through over under its decode bound (design D2, D3):
+ * test::secret_blob, whose value codec states a decode bound of 16 bytes, through
+ * `over{armor("TEST SECRET"), test::bounded}` from a `std::string_view` of 16 bytes' armor, with
+ * line feeds and with CRLF lines, its symbols secret: the intermediate is in place under the bound
+ * and the chain is secret (the outer link's secret decode, the intermediate wiped); the result's
+ * bytes are traced. 17 bytes' armor is refused with input_too_long on its length, which is public,
+ * before the intermediate is made. The same value decoded directly from 16 secret bytes, and 17
+ * refused on their length.
+ */
+template <class Checker>
+int over_value_paths() {
+    namespace formats = codecs::formats;
+    char const* const name = "over value decode";
+    std::array<std::uint8_t, 64> const plain = hex_plain_bytes();
+    std::span<std::uint8_t const> const expected = std::span{plain}.first(test::secret_blob_bound);
+    auto const chain = codecs::over{formats::armor(over_value_label), test::bounded};
+    int failures = 0;
+    for (bool const crlf : {false, true}) {
+        char const* const form = crlf ? ", armor, CRLF lines" : ", armor";
+        std::string text = over_value_text(test::secret_blob_bound, crlf);
+        mark_over_value_payload<Checker>(text);
+        auto const decoded = codecs::decode<test::secret_blob>(chain, std::string_view{text});
+        if (check(public_success<Checker>(decoded.has_value()), name, form) == 0) {
+            failures += check(decoded->size == test::secret_blob_bound, name, form);
+            failures += traced_and_equal<Checker>(decoded->view(), expected, name, form);
+        } else {
+            ++failures;
+        }
+        std::string past = over_value_text(test::secret_blob_bound + 1, crlf);
+        mark_over_value_payload<Checker>(past);
+        auto const refused = codecs::decode<test::secret_blob>(chain, std::string_view{past});
+        failures += check(!public_success<Checker>(refused.has_value()) &&
+                              refused.error() == error::input_too_long,
+                          "over value decode of 17 bytes", form);
+    }
+
+    // The value codec directly, its input secret.
+    std::array<std::uint8_t, test::secret_blob_bound + 1> input{};
+    std::ranges::copy(std::span{plain}.first(input.size()), input.begin());
+    Checker::mark_secret(input);
+    auto const direct = codecs::decode<test::secret_blob>(
+        test::bounded, std::span<std::uint8_t const>{input}.first(test::secret_blob_bound));
+    if (check(public_success<Checker>(direct.has_value()), name, ", direct") == 0) {
+        failures += check(direct->size == test::secret_blob_bound, name, ", direct");
+        failures += traced_and_equal<Checker>(direct->view(), expected, name, ", direct");
+    } else {
+        ++failures;
+    }
+    auto const direct_past =
+        codecs::decode<test::secret_blob>(test::bounded, std::span<std::uint8_t const>{input});
+    failures += check(!public_success<Checker>(direct_past.has_value()) &&
+                          direct_past.error() == error::input_too_long,
+                      "over value decode of 17 bytes", ", direct");
+    return failures;
+}
+
 /** Every format's block, on the checker: the number of failed checks. */
 template <class Checker>
 int format_paths() {
@@ -1496,7 +1594,7 @@ int format_paths() {
            base32_configuration_paths<Checker, true, false>() +
            bech32_configuration_paths<Checker, false>() +
            bech32_configuration_paths<Checker, true>() + base58_paths<Checker>() +
-           armor_paths<Checker>();
+           armor_paths<Checker>() + over_value_paths<Checker>();
 }
 
 #ifdef WEBCPP_TEST_CODECS_PLANTED_HEX

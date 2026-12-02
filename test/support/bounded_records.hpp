@@ -16,9 +16,12 @@
 // detail::in_place_scratch_limit, whose first byte is not ff (invalid_prefix otherwise); a
 // sealed_wide_record is the same, secret; an edge_record is the same with a bound of 4096, at
 // in_place_scratch_limit. A short_text is up to 20 letters, by a value codec of text whose bounds
-// are both 20. Every function is noexcept, and every decode counts its calls in
-// decode_calls<Value>, so that a test sees whether the core called the value codec. The example
-// record's forms of version 1 and 2, and 17 bytes one past the bound, are spelled once here.
+// are both 20. A secret_blob, for the constant-time lane, is up to 16 secret bytes, both bounds 16:
+// its decode checks the length alone, which is public, and copies the bytes into its
+// secure::secret<16>, with no branch and no index on a byte. Every function is noexcept, and every
+// decode counts its calls in decode_calls<Value>, so that a test sees whether the core called the
+// value codec. The example record's forms of version 1 and 2, and 17 bytes one past the bound, are
+// spelled once here.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_BOUNDED_RECORDS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_BOUNDED_RECORDS_HPP
@@ -100,6 +103,22 @@ struct short_text {
     /** Equal when the letters are. */
     bool operator==(short_text const& other_text) const noexcept {
         return view() == other_text.view();
+    }
+};
+
+/** The most bytes of a secret blob. */
+inline constexpr std::size_t secret_blob_bound = 16;
+
+/** Up to 16 secret bytes, for the constant-time lane: the bytes secret, their number public. */
+struct secret_blob {
+    /** The bytes, those past `size` zero. */
+    secure::secret<secret_blob_bound> held_bytes;
+    /** The number of bytes, public. */
+    std::size_t size = 0;
+
+    /** The bytes. */
+    [[nodiscard]] std::span<std::uint8_t const> view() const noexcept {
+        return held_bytes.bytes().first(size);
     }
 };
 
@@ -385,6 +404,55 @@ struct value_codec<test::bounded_t, test::short_text> {
         test::short_text decoded{};
         std::ranges::copy(text_value, decoded.letters.begin());
         decoded.size = text_value.size();
+        return decoded;
+    }
+};
+
+/**
+ A secret blob: up to 16 bytes, both bounds 16, secret; no branch and no index on a byte, so that
+ the constant-time lane traces its decode.
+*/
+template <>
+struct value_codec<test::bounded_t, test::secret_blob> {
+    /** Bytes. */
+    static constexpr output_kind output = output_kind::bytes;
+    /** The value is secret. */
+    static constexpr bool secret = true;
+    /** The most bytes. */
+    static constexpr std::size_t max_encoded_size = test::secret_blob_bound;
+    /** The most bytes. */
+    static constexpr std::size_t max_decode_input_size = test::secret_blob_bound;
+
+    /** The number of bytes. */
+    static std::size_t encoded_size(test::bounded_t const& /*format*/,
+                                    test::secret_blob const& held_value) noexcept {
+        return held_value.size;
+    }
+
+    /** Writes the bytes into `output_bytes`, which must hold them. */
+    static result<std::size_t> encode(test::bounded_t const& /*format*/,
+                                      test::secret_blob const& held_value,
+                                      std::span<std::uint8_t> output_bytes) noexcept {
+        if (output_bytes.size() < held_value.size) {
+            return error::output_too_small;
+        }
+        std::ranges::copy(held_value.view(), output_bytes.begin());
+        return held_value.size;
+    }
+
+    /**
+     Copies up to 16 bytes: longer is invalid_length, a check of the length alone, which is public;
+     counts the call.
+    */
+    static result<test::secret_blob> decode(test::bounded_t const& /*format*/,
+                                            std::span<std::uint8_t const> input_bytes) noexcept {
+        ++test::decode_calls<test::secret_blob>;
+        if (input_bytes.size() > test::secret_blob_bound) {
+            return error::invalid_length;
+        }
+        test::secret_blob decoded{};
+        std::ranges::copy(input_bytes, decoded.held_bytes.writable().begin());
+        decoded.size = input_bytes.size();
         return decoded;
     }
 };
