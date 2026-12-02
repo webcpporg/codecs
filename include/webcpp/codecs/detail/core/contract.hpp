@@ -720,9 +720,13 @@ concept composition = requires { typename composition_inner<Format>::type; };
 
 /** Whether a value codec of `Format` and `Value` converts in `Direction`, as the genesis says. */
 template <direction Direction, class Value, class Format>
-inline constexpr bool value_converts =
-    Direction == direction::encode ? value_encodable<Value, Format>
-                                   : value_decodable<Value, Format>;
+[[nodiscard]] consteval bool value_converts() noexcept {
+    if constexpr (Direction == direction::encode) {
+        return value_encodable<Value, Format>;
+    } else {
+        return value_decodable<Value, Format>;
+    }
+}
 
 /**
  Whether `Value`'s declaration has `Format`: its `has_format<Format>` when it has one, else
@@ -749,6 +753,24 @@ template <direction Direction, class Format, class Value>
     }
 }
 
+template <direction Direction, class Format, class Value>
+[[nodiscard]] consteval bool pair_converts() noexcept;
+
+/**
+ Whether a declared `Value` has `Format` in `Direction` (design D9's second condition): the
+ declaration has the format, or the format is a composition whose inner link's pair converts.
+*/
+template <direction Direction, class Format, class Value>
+[[nodiscard]] consteval bool declared_or_composed() noexcept {
+    if constexpr (declared_format<Format, Value>()) {
+        return true;
+    } else if constexpr (composition<Format>) {
+        return pair_converts<Direction, typename composition_inner<Format>::type, Value>();
+    } else {
+        return false;
+    }
+}
+
 /**
  Whether the pair of `Format` and `Value` converts in `Direction` (design D9): for a declared
  `Value`, no reason of its own, the type has the format or the format is a composition whose inner
@@ -758,17 +780,12 @@ template <direction Direction, class Format, class Value>
 template <direction Direction, class Format, class Value>
 [[nodiscard]] consteval bool pair_converts() noexcept {
     using value_type = std::remove_cvref_t<Value>;
-    if constexpr (!declared_v<value_type>) {
-        return value_converts<Direction, value_type, Format>;
-    } else if constexpr (declared_reason<Direction, Format, value_type>()) {
-        return false;
-    } else if constexpr (declared_format<Format, value_type>()) {
-        return value_converts<Direction, value_type, Format>;
-    } else if constexpr (composition<Format>) {
-        return pair_converts<Direction, typename composition_inner<Format>::type, value_type>() &&
-               value_converts<Direction, value_type, Format>;
+    if constexpr (declared_v<value_type>) {
+        return !declared_reason<Direction, Format, value_type>() &&
+               declared_or_composed<Direction, Format, value_type>() &&
+               value_converts<Direction, value_type, Format>();
     } else {
-        return false;
+        return value_converts<Direction, value_type, Format>();
     }
 }
 
@@ -866,7 +883,7 @@ constexpr void refuse_conversion() noexcept {
                           "pair decodes it");
         }
     } else if constexpr (composition<Format>) {
-        using inner_type = typename composition_inner<Format>::type;
+        using inner_type = composition_inner<Format>::type;
         if constexpr (!pair_converts<Direction, inner_type, value_type>()) {
             refuse_conversion<Direction, value_type, inner_type>();
         } else {

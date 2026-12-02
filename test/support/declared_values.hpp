@@ -94,7 +94,9 @@ inline constexpr std::array<std::uint8_t, 4> toy_prefix<toy_spki_t, Size>{0x30, 
 /** toy_der's prefix: the tag 04 and the count. */
 template <std::size_t Size>
 inline constexpr std::array<std::uint8_t, 2> toy_prefix<toy_der_t, Size>{
-    0x04, static_cast<std::uint8_t>(Size)};
+    0x04,
+    static_cast<std::uint8_t>(Size),
+};
 
 /** The number of bytes of a `Value`. */
 template <class Value>
@@ -163,9 +165,14 @@ inline constexpr bool decode_reason_asked = false;
 
 /** The reason of a toy_point's decode from toy_raw, when a test asks for it. */
 template <class Value, class Format, direction Direction>
-inline constexpr bool raw_point_decode_reason =
-    decode_reason_asked && std::same_as<Value, toy_point> && std::same_as<Format, toy_raw_t> &&
-    Direction == direction::decode;
+consteval bool raw_point_decode_reason() noexcept {
+    if constexpr (Direction == direction::decode) {
+        return decode_reason_asked && std::same_as<Value, toy_point> &&
+               std::same_as<Format, toy_raw_t>;
+    } else {
+        return false;
+    }
+}
 
 /** Whether `Format` is an armor_t over toy_spki: the toy's armor is its own. */
 template <class Format>
@@ -226,13 +233,13 @@ struct value_formats<Value> {
 
     /** The pairs refused by a reason of the tests' own. */
     template <class Format, direction Direction>
-    static constexpr bool has_reason = test::raw_point_decode_reason<Value, Format, Direction> ||
+    static constexpr bool has_reason = test::raw_point_decode_reason<Value, Format, Direction>() ||
                                        test::foreign_armor_reason<Format>;
 
     /** The sentence of each reason. */
     template <class Format, direction Direction>
     static constexpr void refuse() noexcept {
-        static_assert(!test::raw_point_decode_reason<Value, Format, Direction>,
+        static_assert(!test::raw_point_decode_reason<Value, Format, Direction>(),
                       "webcpp::codecs::test: a point decodes from its spki form");
         static_assert(!test::foreign_armor_reason<Format>,
                       "webcpp::codecs::test: a point's armor is the toy's own");

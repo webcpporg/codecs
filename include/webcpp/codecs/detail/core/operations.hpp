@@ -1080,10 +1080,8 @@ template <class Value, class F, class Input>
 [[nodiscard]] result<Value> decode(F const& format_value, Input const& input_value) noexcept(
     detail::typed_decode_is_noexcept<Value, F, Input>()) {
     constexpr bool secret = detail::secret_operation_v<F, Value, void>;
-    if constexpr (detail::declaration_refuses<direction::decode, Value, F>) {
-        detail::refuse_conversion<direction::decode, Value, F>();
-        return make_error_code(error::invalid_length);
-    } else if constexpr (detail::value_decodable<Value, F>) {
+    if constexpr (detail::value_decodable<Value, F> &&
+                  !detail::declaration_refuses<direction::decode, Value, F>) {
         using value_type = value_codec<F, Value>;
         if (auto const configuration_error = detail::configuration_fault_of(format_value)) {
             return make_error_code(*configuration_error);
@@ -1123,6 +1121,7 @@ template <class Value, class F, class Input>
             return detail::decode_as<Value, false>(format_value, input_value);
         }
     } else {
+        // A pair that does not convert: a declared type's by its declaration (design D10).
         detail::refuse_conversion<direction::decode, Value, F>();
         return make_error_code(error::invalid_length);
     }
