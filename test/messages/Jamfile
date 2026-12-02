@@ -23,6 +23,7 @@ build-project refused_allocator ;
 build-project refused_secret_overload ;
 build-project refused_secret_parameters ;
 build-project refused_secret_value_overload ;
+build-project decode_bound_below_encoded ;
 build-project refused_configuration_fault ;
 build-project refused_member_configuration_fault ;
 build-project refused_encode_fault ;

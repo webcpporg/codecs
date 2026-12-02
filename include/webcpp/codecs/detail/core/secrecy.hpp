@@ -488,6 +488,34 @@ constexpr void check_secret_value_overloads() noexcept {
 }
 
 /**
+ Whether the two bounds of `value_codec<F, V>` are in order: true unless it states both and its
+ `max_decode_input_size` is below its `max_encoded_size`, the requirement of the check below.
+*/
+template <class F, class V>
+inline constexpr bool value_bounds_ordered = [] {
+    if constexpr (has_encoded_bound<value_codec<F, V>> &&
+                  has_decode_input_bound<value_codec<F, V>>) {
+        return std::size_t{value_codec<F, V>::max_decode_input_size} >=
+               std::size_t{value_codec<F, V>::max_encoded_size};
+    } else {
+        return true;
+    }
+}();
+
+/**
+ Stops the build when `value_codec<F, V>` states a `max_decode_input_size` below its
+ `max_encoded_size`: its decode would refuse its own longest encoding (ruling R2). Every encode
+ and decode of the pair checks it, `over`'s of it included.
+*/
+template <class F, class V>
+constexpr void check_value_bounds() noexcept {
+    // Qualified, so that the compiler's message names the requirement as the core's.
+    static_assert(webcpp::codecs::detail::value_bounds_ordered<F, V>,
+                  "webcpp::codecs: a value codec's max_decode_input_size is below its "
+                  "max_encoded_size, so its decode would refuse its own longest encoding");
+}
+
+/**
  Whether the call of `value_codec<F, V>::encoded_size` that @ref value_encoded_size makes cannot
  throw, as the value codec declares it.
 */
@@ -540,6 +568,7 @@ template <bool Secret, class F, class V>
     F const& format_value,
     V const& held_value) noexcept(value_encoded_size_is_noexcept<Secret, F, V>()) {
     check_secret_value_overloads<F, V>();
+    check_value_bounds<F, V>();
     if constexpr (Secret && has_secret_value_encoded_size<F, V>) {
         return value_codec<F, V>::encoded_size(secret_tag{}, format_value, held_value);
     } else {
@@ -556,6 +585,7 @@ template <bool Secret, class F, class V>
     F const& format_value, V const& held_value,
     value_output_span<F, V> output_span) noexcept(value_encode_is_noexcept<Secret, F, V>()) {
     check_secret_value_overloads<F, V>();
+    check_value_bounds<F, V>();
     if constexpr (Secret && has_secret_value_encode<F, V>) {
         return value_codec<F, V>::encode(secret_tag{}, format_value, held_value, output_span);
     } else {
@@ -567,11 +597,25 @@ template <bool Secret, class F, class V>
  The value `input_view` decodes to: the value codec's secret overload in a secret operation when it
  has one (R7), its `decode` otherwise. `input_view` is the bytes or the characters as the core
  gives them, a @ref bounded_bytes or a @ref bounded_text when their type states a bound.
+
+ It is the one funnel of every value decode, the typed decode of bytes and of text and `over`'s
+ call of its inner value codec, so that the value codec's decode bound is enforced on every path
+ (owner decision 29): an input longer than the value codec's `max_decode_input_size` is
+ @ref error::input_too_long, the value codec not called; a view whose bound known at compile time
+ is at most the decode bound skips the check. A secret refusal is made inside the caller's timing
+ guard and reads the input's length alone.
 */
 template <bool Secret, class V, class F, class View>
 [[nodiscard]] constexpr result<V> value_decode(F const& format_value, View input_view) noexcept(
     value_decode_is_noexcept<Secret, F, V, View>()) {
     check_secret_value_overloads<F, V>();
+    check_value_bounds<F, V>();
+    if constexpr (has_decode_input_bound<value_codec<F, V>> &&
+                  view_bound_v<View> > value_decode_bound<F, V>()) {
+        if (input_view.size() > value_decode_bound<F, V>()) {
+            return make_error_code(error::input_too_long);
+        }
+    }
     if constexpr (Secret && has_secret_value_decode<F, V>) {
         return value_codec<F, V>::decode(secret_tag{}, format_value, input_view);
     } else {

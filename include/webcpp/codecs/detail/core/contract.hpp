@@ -139,6 +139,8 @@ struct codec;
      static constexpr codecs::output_kind output = codecs::output_kind::bytes;
      static constexpr bool secret = true;                  // optional; false when absent
      static constexpr std::size_t max_encoded_size = 138;  // optional; a fixed result when present
+     // optional; the longest input decode accepts
+     static constexpr std::size_t max_decode_input_size = 138;
      static std::size_t encoded_size(crypto::formats::pkcs8_t const& format_value,
                                      crypto::curves::p256::keypair const& held_value) noexcept;
      static result<std::size_t> encode(crypto::formats::pkcs8_t const& format_value,
@@ -149,6 +151,15 @@ struct codec;
          std::span<std::uint8_t const> input_bytes) noexcept;
  };
  @endcode
+
+ `max_decode_input_size`, optional, is the longest input `decode` accepts, in the elements it reads
+ (bytes, or characters for a value codec of text): its acceptance contract, which the core
+ enforces on every path of a decode, the typed `decode<Value>` and `over`'s call of the value
+ codec alike, by refusing a longer input with @ref error::input_too_long before the value codec is
+ called, after the format's configuration fault; an input of exactly the bound reaches it, and a
+ bound below the longest valid input refuses that input everywhere. A value codec that states both
+ bounds with `max_decode_input_size` below `max_encoded_size` stops the build: its decode would
+ refuse its own longest encoding.
 
  A value codec whose `output` is @ref output_kind::text writes a `std::span<char>` and reads a
  `std::string_view`. The errors it returns, of any category, reach the caller unchanged. Its
@@ -554,6 +565,31 @@ template <class Format, class Value>
 using value_input_view =
     std::conditional_t<value_codec<Format, Value>::output == output_kind::bytes,
                        std::span<std::uint8_t const>, std::string_view>;
+
+/** Whether `Codec`, a value codec, states `max_encoded_size`: its result is a fixed one. */
+template <class Codec>
+concept has_encoded_bound = requires {
+    { Codec::max_encoded_size } -> std::convertible_to<std::size_t>;
+};
+
+/** Whether `Codec`, a value codec, states `max_decode_input_size`: the longest input it decodes. */
+template <class Codec>
+concept has_decode_input_bound = requires {
+    { Codec::max_decode_input_size } -> std::convertible_to<std::size_t>;
+};
+
+/**
+ The decode bound `value_codec<F, V>` states, its `max_decode_input_size`, or
+ `std::dynamic_extent` (equal to `SIZE_MAX`, which bounds nothing) when it states none.
+*/
+template <class F, class V>
+[[nodiscard]] consteval std::size_t value_decode_bound() noexcept {
+    if constexpr (has_decode_input_bound<value_codec<F, V>>) {
+        return value_codec<F, V>::max_decode_input_size;
+    } else {
+        return std::dynamic_extent;
+    }
+}
 
 /** Whether `value_codec<F, V>` is specialized with `output`, `encoded_size` and `encode`. */
 template <class V, class F>

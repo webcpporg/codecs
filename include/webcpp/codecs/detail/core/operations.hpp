@@ -58,12 +58,6 @@ inline constexpr bool is_fixed_result<secret_text<N>> = true;
 template <std::size_t N>
 inline constexpr bool is_fixed_result<secret_bytes<N>> = true;
 
-/** Whether `Codec`, a value codec, states `max_encoded_size`: its result is a fixed one. */
-template <class Codec>
-concept has_encoded_bound = requires {
-    { Codec::max_encoded_size } -> std::convertible_to<std::size_t>;
-};
-
 /** Whether `Input` is a value that a value codec of `F` encodes into bytes. */
 template <class Input, class F>
 constexpr bool encodes_to_bytes() noexcept {
@@ -1002,7 +996,10 @@ template <format F, detail::text_input Text, class Token>
  to `N` bytes (@ref error::output_too_small otherwise); a `std::string`, a
  `std::vector<std::uint8_t>`, a `basic_secret_string` or a `basic_secret_byte_vector`, which take
  the heap. A fault of the format's configuration is returned first, before any data, in every
- case (its codec's `configuration_fault`, or a chain's links'). It is `noexcept` for the fixed
+ case (its codec's `configuration_fault`, or a chain's links'). A value codec that states
+ `max_decode_input_size` then refuses a longer input with @ref error::input_too_long before it is
+ called, whatever the input's type, public or secret (owner decision 29); an input whose size known
+ at compile time is at most the bound skips the check. It is `noexcept` for the fixed
  byte results, and for a value codec as the value codec's `decode` is declared; the heap types
  allocate and are not. The operation is secret (D10) when
  `Value`'s `is_secret_v` or the value codec's `secret` says so: it then holds secure's timing
