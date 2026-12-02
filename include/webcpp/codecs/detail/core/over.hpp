@@ -87,9 +87,16 @@ struct over_name {
 
  The intermediate, the bytes between the links, is held in place when its bound is known at
  compile time, which is when the input's type states its size (`std::array`, `std::span` of a
- static extent, `secure::secret`, `text<N>`, `bytes<N>`) or the value codec states
- `max_encoded_size`; it is otherwise made with `allocator`, which is used for nothing else, so
- that `over<Outer, Inner>` allocates through `std::allocator`. The exact `encoded_size` and
+ static extent, `secure::secret`, `text<N>`, `bytes<N>`), the value codec of an encode states
+ `max_encoded_size`, or the value codec of a decode states its decode bound,
+ `max_decode_input_size`, of at most 4096 bytes (`detail::in_place_scratch_limit`, owner decision
+ 30), the smaller bound then held; it is otherwise made with `allocator`, which is used for nothing
+ else, so that `over<Outer, Inner>` allocates through `std::allocator`. A decode of a value
+ refuses an intermediate longer than the inner value codec's decode bound with
+ `error::input_too_long` before it is made, after the outer link's own error, as a direct decode
+ refuses that input (owner decision 29): nothing is written, allocated or wiped; so a value codec
+ with a bound of at most 4096 bytes is decoded from a `std::string_view` with no heap, and one with
+ a bound above it from the allocator, of exactly the written size. The exact `encoded_size` and
  `decoded_size` run the inner link into the intermediate (ruling R3): with a heap intermediate they
  allocate, so those, `encode` and `decode` are not `noexcept` and an exception of the allocator
  reaches the caller, the buffer forms of the core among them (the one allocating buffer form),
@@ -102,14 +109,16 @@ struct over_name {
  `encoder(chain)` and `decoder(chain)`, stream through a pipe of the links' streams when both links
  stream natively (format_transformer.hpp).
 
- An intermediate in place is held for every bound known at compile time, with no cap, so that
- `over` with a static bound allocates nothing, as the spec's Allocation requirement says. Its cost
- is the stack: an array of the middle bound (the inner link's bound on the input's size for an
- encode, the outer link's bound on the text's size for a decode) in the frame of each of `over`'s
- functions, one for each level of a chain of chains. A caller with a large input of a static size
- who wants the intermediate on the heap passes it as a view of a dynamic extent
- (`std::span<std::uint8_t const>`, `std::string_view`), whose intermediate comes from `allocator`;
- the allocator of a result or a token is not the intermediate's.
+ An intermediate in place is held for every bound an input's static size or an encoded bound
+ gives, with no cap, so that `over` with a static bound allocates nothing, as the spec's Allocation
+ requirement says; a decode bound is held in place up to the cap alone. Its cost is the stack: an
+ array of the middle bound (the inner link's bound on the input's size for an encode, the smaller
+ of the outer link's bound on the text's size and the decode bound for a decode) in the frame of
+ each of `over`'s functions, one for each level of a chain of chains. A caller with a large input
+ of a static size who wants the intermediate on the heap passes it as a view of a dynamic extent
+ (`std::span<std::uint8_t const>`, `std::string_view`), whose intermediate comes from `allocator`
+ unless a decode bound of at most 4096 bytes holds it in place; the allocator of a result or a
+ token is not the intermediate's.
 
  @tparam Outer The format that writes the final text and reads it first.
  @tparam Inner The format whose bytes the outer link encodes and decodes.
@@ -838,11 +847,32 @@ template <bool Secret, class Outer, class Inner, class Value>
            codec_encode_is_noexcept<Secret, Outer, middle_view>();
 }
 
-/** Whether a decode of `View` into a `Value` through `Outer` over `Inner` cannot throw. */
+/**
+ The bound the intermediate of a decode of `View` into a `Value` through `Outer` over `Inner` is
+ held in place under (design D2): the smaller of the outer link's bound on a text of a static size
+ and the inner value codec's decode bound when that is at most `in_place_scratch_limit` (owner
+ decision 30); `std::dynamic_extent` when neither is known, the intermediate then from the chain's
+ allocator. `std::dynamic_extent` is `SIZE_MAX`, so the smaller of two is `(std::min)` of them.
+*/
+template <class Outer, class Inner, class Value, class View>
+[[nodiscard]] consteval std::size_t over_value_middle_bound() noexcept {
+    constexpr std::size_t text_bound = decoded_bound<Outer, view_bound_v<View>>();
+    constexpr std::size_t value_bound = value_decode_bound<Inner, Value>();
+    if constexpr (value_bound <= in_place_scratch_limit) {
+        return (std::min)(text_bound, value_bound);
+    } else {
+        return text_bound;
+    }
+}
+
+/**
+ Whether a decode of `View` into a `Value` through `Outer` over `Inner` cannot throw: the
+ intermediate is in place under over_value_middle_bound and the links' calls cannot throw.
+*/
 template <bool Secret, class Outer, class Inner, class Value, class View>
 [[nodiscard]] constexpr bool over_value_decode_is_noexcept() {
     using inner_codec = value_codec<Inner, Value>;
-    constexpr std::size_t middle_bound = decoded_bound<Outer, view_bound_v<View>>();
+    constexpr std::size_t middle_bound = over_value_middle_bound<Outer, Inner, Value, View>();
     using middle_view =
         std::conditional_t<inner_codec::output == output_kind::bytes,
                            intermediate_bytes<middle_bound>, intermediate_text<middle_bound>>;
@@ -918,19 +948,29 @@ template <bool Secret, class Outer, class Inner, class Allocator, class Value>
 
 /**
  The value `chain` decodes `text_characters` to: the outer link into the intermediate, then the
- value codec of the inner link.
+ value codec of the inner link (design D3). The outer link's `decoded_size` checks the whole text
+ first, and its error is the chain's; an exact size past the inner value codec's decode bound
+ (`max_decode_input_size`) is then @ref error::input_too_long, the same error as a direct decode's
+ (owner decision 29), before the intermediate is made: nothing is written, allocated or wiped. The
+ intermediate is in place under over_value_middle_bound, else from the chain's allocator, of
+ exactly the written size; when the chain is secret it is wiped on every path that makes it.
 */
 template <bool Secret, class Outer, class Inner, class Allocator, class Value, character_view View>
 [[nodiscard]] result<Value>
 over_value_decode(over<Outer, Inner, Allocator> const& chain, View text_characters) noexcept(
     over_value_decode_is_noexcept<Secret, Outer, Inner, Value, View>()) {
-    constexpr std::size_t middle_bound = decoded_bound<Outer, view_bound_v<View>>();
+    constexpr std::size_t middle_bound = over_value_middle_bound<Outer, Inner, Value, View>();
     result<std::size_t> const middle_size =
         codec_decoded_size<Secret>(chain.outer, text_characters);
     if (!middle_size) {
         return middle_size.error();
     }
     // Read unchecked: the error was returned above.
+    if constexpr (has_decode_input_bound<value_codec<Inner, Value>>) {
+        if (middle_size.unsafe_value() > value_decode_bound<Inner, Value>()) {
+            return error::input_too_long;
+        }
+    }
     if (past_bound<middle_bound>(middle_size.unsafe_value())) {
         return error::input_too_long;
     }
@@ -1177,7 +1217,14 @@ struct encode_probe<over<Outer, Inner, Allocator>> {
  and runs both links' secret arithmetic. Its overloads that take `detail::secret_tag` first do the
  same, and the core calls them in every secret operation (ruling R7), one made secret by its token
  alone (`tokens::secret`, a token whose `secret` is true) included. Its functions are `noexcept`
- exactly when the intermediate is in place (ruling R3), as `codec<over<...>>`'s are.
+ exactly when the intermediate is in place (ruling R3), as `codec<over<...>>`'s are; its decode's
+ intermediate is in place also for a text of a dynamic size when the inner value codec states a
+ decode bound (`max_decode_input_size`) of at most 4096 bytes, and an intermediate past that bound
+ is refused with `error::input_too_long` before it is made. It states no `max_decode_input_size`
+ of its own (design R8): a codec's decoder may accept a text longer than the longest it writes
+ (the armor's CRLF lines), so no bound on the chain's text follows from its links' contracts, and
+ in a chain of chains only the level whose inner link is that value codec is in place for a text
+ of a dynamic size.
 
  @tparam Outer The outer link's type.
  @tparam Inner The inner link's type.

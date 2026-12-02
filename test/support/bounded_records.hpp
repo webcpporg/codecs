@@ -13,10 +13,12 @@
 // codec. A tight_record is the same with a decode bound of 15, one below its largest valid input,
 // so that its 16-byte form is refused on every path (the bound is the acceptance contract). A
 // wide_record is the count of up to 4097 bytes, decode only, with a bound past
-// detail::in_place_scratch_limit; a sealed_wide_record is the same, secret. A short_text is up to
-// 20 letters, by a value codec of text whose bounds are both 20. Every function is noexcept, and
-// every decode counts its calls in decode_calls<Value>, so that a test sees whether the core
-// called the value codec.
+// detail::in_place_scratch_limit, whose first byte is not ff (invalid_prefix otherwise); a
+// sealed_wide_record is the same, secret; an edge_record is the same with a bound of 4096, at
+// in_place_scratch_limit. A short_text is up to 20 letters, by a value codec of text whose bounds
+// are both 20. Every function is noexcept, and every decode counts its calls in
+// decode_calls<Value>, so that a test sees whether the core called the value codec. The example
+// record's forms of version 1 and 2, and 17 bytes one past the bound, are spelled once here.
 
 #ifndef WEBCPP_CODECS_TEST_SUPPORT_BOUNDED_RECORDS_HPP
 #define WEBCPP_CODECS_TEST_SUPPORT_BOUNDED_RECORDS_HPP
@@ -75,6 +77,12 @@ struct wide_record {
 
 /** A wide_record whose value codec is secret. */
 struct sealed_wide_record {
+    /** The count. */
+    std::size_t count = 0;
+};
+
+/** The count of up to 4096 bytes, decoded only: a wide_record at in_place_scratch_limit. */
+struct edge_record {
     /** The count. */
     std::size_t count = 0;
 };
@@ -241,25 +249,38 @@ struct record_codec {
 /** The most bytes a wide record counts. */
 inline constexpr std::size_t wide_record_bound = 4097;
 
+/** The most bytes an edge record counts: detail::in_place_scratch_limit. */
+inline constexpr std::size_t edge_record_bound = 4096;
+
+/** The first byte a wide record refuses, so that a test sees the value codec's own refusal. */
+inline constexpr std::uint8_t wide_record_refused_byte = 0xff;
+
 /**
  The value codec of bounded for a count of bytes, decode only, which each record's
  specialization states the secrecy of.
 
- @tparam Record wide_record or sealed_wide_record.
+ @tparam Record wide_record, sealed_wide_record or edge_record.
+ @tparam Bound The most bytes it counts, its decode bound.
 */
-template <class Record>
+template <class Record, std::size_t Bound = wide_record_bound>
 struct wide_codec {
     /** Bytes. */
     static constexpr output_kind output = output_kind::bytes;
     /** The most bytes it counts. */
-    static constexpr std::size_t max_decode_input_size = wide_record_bound;
+    static constexpr std::size_t max_decode_input_size = Bound;
 
-    /** The count of the bytes: any up to 4097, longer invalid_length; counts the call. */
+    /**
+     The count of the bytes: any up to `Bound`, longer invalid_length, a first byte ff
+     invalid_prefix; counts the call.
+    */
     static result<Record> decode(bounded_t const& /*format*/,
                                  std::span<std::uint8_t const> input_bytes) noexcept {
         ++decode_calls<Record>;
-        if (input_bytes.size() > wide_record_bound) {
+        if (input_bytes.size() > Bound) {
             return error::invalid_length;
+        }
+        if (!input_bytes.empty() && input_bytes.front() == wide_record_refused_byte) {
+            return error::invalid_prefix;
         }
         return Record{input_bytes.size()};
     }
@@ -311,6 +332,11 @@ struct value_codec<test::bounded_t, test::sealed_wide_record>
     /** The value is secret. */
     static constexpr bool secret = true;
 };
+
+/** An edge record: decode only, a bound of 4096, held in place. */
+template <>
+struct value_codec<test::bounded_t, test::edge_record>
+    : test::wide_codec<test::edge_record, test::edge_record_bound> {};
 
 /** A short text: up to 20 letters, both bounds 20. */
 template <>

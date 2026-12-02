@@ -15,6 +15,7 @@
 #include "support/allocation_checks.hpp"
 #include "support/be16.hpp"
 #include "support/bookkeeping.hpp"
+#include "support/bounded_records.hpp"
 #include "support/doubler.hpp"
 #include "support/letters.hpp"
 #include "support/samples.hpp"
@@ -463,6 +464,43 @@ void check_over() {
                   2U);
     BOOST_TEST(verdict);
     static_cast<void>(sink);
+}
+
+/** over's decode of a value from a text of a dynamic size (the spec's Allocation requirement,
+ design D2): the inner value codec's decode bound (16) holds the intermediate in place, through hex
+ and through the armor, for the 12-byte and the 16-byte forms, from a string view and a string. */
+void check_over_value_decode_bound() {
+    constexpr codecs::over hex_chain{codecs::formats::hex, test::bounded};
+    codecs::over const armor_chain{codecs::formats::armor("RECORD"), test::bounded};
+    for (std::span<std::uint8_t const> const form :
+         {std::span<std::uint8_t const>{test::record_version_1_example},
+          std::span<std::uint8_t const>{test::record_version_2_example}}) {
+        std::string const hex_text =
+            codecs::encode(codecs::formats::hex, form, codecs::tokens::return_string).value();
+        std::string const armor_text =
+            codecs::encode(codecs::formats::armor("RECORD"), form, codecs::tokens::return_string)
+                .value();
+        bool volatile verdict = false;
+        test::expect_no_allocation("over hex, a value from a run-time text", [&] {
+            auto const from_view =
+                codecs::decode<test::short_record>(hex_chain, std::string_view{hex_text});
+            auto const from_string = codecs::decode<test::short_record>(hex_chain, hex_text);
+            verdict = from_view.has_value() && from_string.has_value() &&
+                      from_view.value().held_bytes == test::record_example_content &&
+                      from_string.value() == from_view.value();
+        });
+        BOOST_TEST(verdict);
+        verdict = false;
+        test::expect_no_allocation("over the armor, a value from a run-time text", [&] {
+            auto const from_view =
+                codecs::decode<test::short_record>(armor_chain, std::string_view{armor_text});
+            auto const from_string = codecs::decode<test::short_record>(armor_chain, armor_text);
+            verdict = from_view.has_value() && from_string.has_value() &&
+                      from_view.value().held_bytes == test::record_example_content &&
+                      from_string.value() == from_view.value();
+        });
+        BOOST_TEST(verdict);
+    }
 }
 
 /** The transformers of the tests' own, a stream and the one-shots of the toy media, convert in the
@@ -1639,6 +1677,7 @@ int main() {
     check_secret_operations();
     check_assign_to_scratch();
     check_over();
+    check_over_value_decode_bound();
     check_transformers();
     check_pipe_and_drain();
     check_format_transformers();

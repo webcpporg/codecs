@@ -9,6 +9,7 @@
 // add their rows, both ways.
 
 #include "support/be16.hpp"
+#include "support/bounded_records.hpp"
 #include "support/doubler.hpp"
 #include "support/letters.hpp"
 #include "support/toy_media.hpp"
@@ -242,6 +243,38 @@ static_assert(!noexcept(
     codecs::value_codec<std::remove_cv_t<decltype(be16_over_letters)>,
                         test::hex_number>::encoded_size(over_detail::secret_tag{},
                                                         be16_over_letters, test::hex_number{})));
+// A value under its inner value codec's decode bound (design D2, D4): from a text of a dynamic
+// size the intermediate is in place when the bound is at most 4096 bytes, so the decode is
+// noexcept, public and secret, through hex and through the armor, and through a chain of chains
+// whose inner level holds it; above 4096 (wide_record, 4097) it is on the heap and is not. over's
+// own value codec states no decode bound (R8).
+using hex_over_bounded = codecs::over<codecs::formats::hex_t, test::bounded_t>;
+using armor_over_bounded = codecs::over<codecs::formats::armor_t, test::bounded_t>;
+using hex_over_armor_over_bounded = codecs::over<codecs::formats::hex_t, armor_over_bounded>;
+static_assert(noexcept(codecs::decode<test::short_record>(std::declval<hex_over_bounded>(),
+                                                          std::string_view{})));
+static_assert(noexcept(codecs::decode<test::short_record>(std::declval<hex_over_bounded>(),
+                                                          std::string{})));
+static_assert(noexcept(codecs::decode<test::short_record>(std::declval<armor_over_bounded>(),
+                                                          std::string_view{})));
+static_assert(noexcept(codecs::decode<test::sealed_record>(std::declval<hex_over_bounded>(),
+                                                           std::string_view{})));
+static_assert(noexcept(codecs::decode<test::sealed_record>(std::declval<armor_over_bounded>(),
+                                                           std::string_view{})));
+static_assert(noexcept(codecs::decode<test::short_record>(std::declval<hex_over_bounded>(),
+                                                          codecs::text<64>{})));
+static_assert(noexcept(codecs::decode<test::edge_record>(std::declval<hex_over_bounded>(),
+                                                         std::string_view{})));
+static_assert(!noexcept(codecs::decode<test::wide_record>(std::declval<hex_over_bounded>(),
+                                                          std::string_view{})));
+static_assert(!noexcept(codecs::decode<test::sealed_wide_record>(std::declval<hex_over_bounded>(),
+                                                                 std::string_view{})));
+static_assert(!noexcept(codecs::decode<test::short_record>(
+    std::declval<hex_over_armor_over_bounded>(), std::string_view{})));
+static_assert(!over_detail::has_decode_input_bound<
+              codecs::value_codec<hex_over_bounded, test::short_record>>);
+static_assert(!over_detail::has_decode_input_bound<
+              codecs::value_codec<armor_over_bounded, test::short_record>>);
 // A chain's construction, copy and assignments allocate nothing: noexcept exactly when the links'
 // and the allocator's are (owner decision 24), the pmr allocator, which has no assignment, made
 // again.
