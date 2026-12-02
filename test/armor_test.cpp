@@ -57,6 +57,7 @@
 // A value codec of the tests' own whose encoding is 138 bytes (P-256's PKCS#8 length), for the
 // capacity of over{basic_armor<private_key_label>{}, bounded_138} (Review Focus 11).
 namespace webcpp::codecs::test {
+namespace {
 
 /** The format of a 138-byte record. */
 struct bounded_138_t {
@@ -65,7 +66,7 @@ struct bounded_138_t {
 };
 
 /** The format value. */
-inline constexpr bounded_138_t bounded_138{};
+constexpr bounded_138_t bounded_138{};
 
 /** A record of 138 bytes. */
 struct record_138 {
@@ -73,6 +74,7 @@ struct record_138 {
     std::array<std::uint8_t, 138> held_bytes{};
 };
 
+}  // namespace
 }  // namespace webcpp::codecs::test
 
 namespace webcpp::codecs {
@@ -253,7 +255,15 @@ static_assert(!codecs::detail::has_configuration_fault<public_key_armor>);
 static_assert(!codecs::detail::has_encode_fault<public_key_armor>);
 static_assert(codecs::decodable<formats::armor_parts, public_key_armor>);
 static_assert(!codecs::encodable<formats::armor_parts, public_key_armor>);
-static_assert(sizeof(formats::basic_armor<test::label_of<label_65>>) == 1);
+
+/** A label of 65 characters, outside the grammar. */
+struct label_of_65 {
+    /** The label. */
+    static constexpr std::string_view value = label_65;
+};
+
+static_assert(sizeof(formats::basic_armor<label_of_65>) == 1 &&
+              !detail::armor_label_is_valid(label_of_65::value));
 // Its bound is its label's, exact: the armor of 0, 1, 48, 49, 91 and 138 bytes, where armor_t's
 // counts a label of 64 characters; its decode bound is armor_t's.
 static_assert(public_key_codec::max_encoded_size(0) == 52);
@@ -888,10 +898,9 @@ void a_private_key_into_a_secret_type() {
 /**
  The armor whose label is in its type (D11) beside the configured one: the spec's "The same text as
  the configured armor" on OpenSSL's P-256 key, "Another label" on RFC 7468's certificate example,
- the typed decode into its parts giving the type's label, a secret payload into a secret type, the
- fixed forms with no heap, composition, and Review Focus 11's capacity filled exactly.
+ and the typed decode into its parts giving the type's label.
 */
-void the_armor_whose_label_is_in_its_type() {
+void the_same_text_and_another_label() {
     std::vector<test::armor_vector> const vectors = test::read_armor_vectors();
     test::armor_vector const& openssl_key = named_vector(vectors, "openssl-p256-spki");
     test::armor_vector const& certificate = named_vector(vectors, "rfc7468-figure-06-certificate");
@@ -913,7 +922,13 @@ void the_armor_whose_label_is_in_its_type() {
     auto const parts = codecs::decode<formats::armor_parts>(public_key_armor{}, openssl_key.text);
     BOOST_TEST(parts.has_value() && parts->label.view() == "PUBLIC KEY" &&
                parts->data == openssl_key.der);
-    // A secret payload into a secret type.
+}
+
+/**
+ The armor whose label is in its type keeps secrets as armor_t does: a PRIVATE KEY payload into a
+ secret type, another label refused; its fixed forms allocate nothing.
+*/
+void a_secret_and_no_heap_through_the_type() {
     std::vector<std::uint8_t> const key{0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03};
     auto const key_text = codecs::encode(private_key_armor{}, key);
     BOOST_TEST(key_text.has_value() &&
@@ -925,7 +940,6 @@ void the_armor_whose_label_is_in_its_type() {
         codecs::decode<codecs::secret_byte_vector>(public_key_armor{}, key_text.value());
     BOOST_TEST(!secret_refused.has_value() &&
                secret_refused.error() == codecs::error::invalid_prefix);
-    // The fixed forms allocate nothing.
     std::array<std::uint8_t, 32> const digest = test::digest_bytes();
     auto const encoded = codecs::encode(public_key_armor{}, digest);
     static_assert(std::is_same_v<decltype(encoded), codecs::result<codecs::text<97>> const>);
@@ -940,26 +954,30 @@ void the_armor_whose_label_is_in_its_type() {
                   into_array.has_value() && into_array.value() == digest;
     });
     BOOST_TEST(verdict);
-    // Composition: over{basic_armor, hex} writes over{armor("PUBLIC KEY"), hex}'s text.
+}
+
+/**
+ The armor whose label is in its type composes: over{basic_armor, hex} writes
+ over{armor("PUBLIC KEY"), hex}'s text; Review Focus 11: the armor of 138 bytes under PRIVATE KEY
+ fills text<241> exactly, the text<347> of the configured armor's chain, and every size's text is
+ as long as the bound.
+*/
+void composition_and_the_exact_capacity() {
     std::vector<std::uint8_t> const bytes = test::random_bytes(40);
     auto const chain = codecs::over{public_key_armor{}, formats::hex};
     auto const chain_text = codecs::encode(chain, bytes);
+    auto const configured_chain = codecs::over{formats::armor("PUBLIC KEY"), formats::hex};
     BOOST_TEST(chain_text.has_value() &&
-               chain_text.value() ==
-                   codecs::encode(codecs::over{formats::armor("PUBLIC KEY"), formats::hex}, bytes)
-                       .value());
+               chain_text.value() == codecs::encode(configured_chain, bytes).value());
     auto const chain_back = codecs::decode(chain, chain_text.value());
     BOOST_TEST(chain_back.has_value() && chain_back.value() == bytes);
     auto const chain_refused =
         codecs::decode(codecs::over{private_key_armor{}, formats::hex}, chain_text.value());
     BOOST_TEST(!chain_refused.has_value() &&
                chain_refused.error() == codecs::error::invalid_prefix);
-    // Review Focus 11: the armor of 138 bytes under PRIVATE KEY fills text<241> exactly, and is the
-    // text<347> of the configured armor's chain.
     test::record_138 record{};
-    for (std::size_t index = 0; index < record.held_bytes.size(); ++index) {
-        record.held_bytes[index] = static_cast<std::uint8_t>(index * 7);
-    }
+    std::vector<std::uint8_t> const record_bytes = test::random_bytes(record.held_bytes.size());
+    std::ranges::copy(record_bytes, record.held_bytes.begin());
     auto const exact = codecs::encode(codecs::over{private_key_armor{}, test::bounded_138}, record);
     auto const wide =
         codecs::encode(codecs::over{formats::armor("PRIVATE KEY"), test::bounded_138}, record);
@@ -988,6 +1006,8 @@ int main() {
     empty_input_in_every_form();
     the_fixed_forms_allocate_nothing();
     over_the_armor();
-    the_armor_whose_label_is_in_its_type();
+    the_same_text_and_another_label();
+    a_secret_and_no_heap_through_the_type();
+    composition_and_the_exact_capacity();
     return boost::report_errors();
 }

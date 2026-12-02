@@ -638,42 +638,46 @@ void a_secret_streams_state_is_wiped() {
 }
 
 /**
+ Every chunking of the decoder and the encoder of basic_armor<public_key_label>, public and secret,
+ gives its one-shot form of `text`, `bytes` (the encoder when `text` is what it writes), and its
+ decoder the type's label.
+*/
+void expect_every_chunking_of_the_type(std::string_view text, std::span<std::uint8_t const> bytes) {
+    auto const one_shot = codecs::decode(public_key_armor{}, text);
+    BOOST_TEST(one_shot.has_value() && std::ranges::equal(one_shot.value(), bytes));
+    auto decoder = codecs::decoder(public_key_armor{});
+    test::expect_every_chunking(decoder, test::characters_of(text), bytes);
+    BOOST_TEST(decoder.label() == "PUBLIC KEY");
+    auto secret_decoder = codecs::decoder(public_key_armor{}, codecs::secret_operation);
+    test::expect_every_chunking(secret_decoder, test::characters_of(text), bytes);
+    BOOST_TEST(secret_decoder.label() == "PUBLIC KEY");
+    if (test::reference_armor_encode("PUBLIC KEY", bytes) != text) {
+        return;
+    }
+    auto const written = codecs::encode(public_key_armor{}, bytes);
+    BOOST_TEST(written.has_value() && written.value() == text);
+    auto encoder = codecs::encoder(public_key_armor{});
+    test::expect_every_chunking(encoder, bytes, text);
+    auto secret_encoder = codecs::encoder(public_key_armor{}, codecs::secret_operation);
+    test::expect_every_chunking(secret_encoder, bytes, text);
+}
+
+/**
  The armor whose label is in its type (D11) as a stream: every chunking of the encoder and decoder
  of basic_armor<public_key_label>, public and secret, equals its one-shot form on the files under
- "PUBLIC KEY" and on 40 random inputs, each line ending in turn; the one-shot test's invalid texts
- and a text under another label give the one-shot form's error after flush; its decoder gives the
- type's label.
+ "PUBLIC KEY" and on 40 random inputs, each line ending in turn.
 */
-void the_armor_whose_label_is_in_its_type_as_a_stream() {
-    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): a fixed seed
-    std::mt19937_64 generator{20261202};
-    auto const expect_every_chunking_of_basic = [](std::string_view text,
-                                                   std::span<std::uint8_t const> bytes) {
-        auto const one_shot = codecs::decode(public_key_armor{}, text);
-        BOOST_TEST(one_shot.has_value() && std::ranges::equal(one_shot.value(), bytes));
-        auto decoder = codecs::decoder(public_key_armor{});
-        test::expect_every_chunking(decoder, test::characters_of(text), bytes);
-        BOOST_TEST(decoder.label() == "PUBLIC KEY");
-        auto secret_decoder = codecs::decoder(public_key_armor{}, codecs::secret_operation);
-        test::expect_every_chunking(secret_decoder, test::characters_of(text), bytes);
-        BOOST_TEST(secret_decoder.label() == "PUBLIC KEY");
-        if (test::reference_armor_encode("PUBLIC KEY", bytes) == text) {
-            auto const written = codecs::encode(public_key_armor{}, bytes);
-            BOOST_TEST(written.has_value() && written.value() == text);
-            auto encoder = codecs::encoder(public_key_armor{});
-            test::expect_every_chunking(encoder, bytes, text);
-            auto secret_encoder = codecs::encoder(public_key_armor{}, codecs::secret_operation);
-            test::expect_every_chunking(secret_encoder, bytes, text);
-        }
-    };
+void the_type_through_every_chunking() {
     std::size_t public_keys = 0;
     for (test::armor_vector const& vector : test::read_armor_vectors()) {
         if (vector.file.label == "PUBLIC KEY") {
-            expect_every_chunking_of_basic(vector.text, vector.der);
+            expect_every_chunking_of_the_type(vector.text, vector.der);
             ++public_keys;
         }
     }
     BOOST_TEST_EQ(public_keys, 2U);
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): a fixed seed
+    std::mt19937_64 generator{20261202};
     for (int iteration = 0; iteration < 40; ++iteration) {
         std::vector<std::uint8_t> bytes(generator() % 97);
         for (std::uint8_t& byte : bytes) {
@@ -687,8 +691,16 @@ void the_armor_whose_label_is_in_its_type_as_a_stream() {
         if (iteration % 5 == 2) {
             text.resize(text.size() - (crlf ? 2 : 1));
         }
-        expect_every_chunking_of_basic(text, bytes);
+        expect_every_chunking_of_the_type(text, bytes);
     }
+}
+
+/**
+ The one-shot test's invalid texts and a text under another label give, through
+ basic_armor<public_key_label>'s stream, the one-shot form's error after flush, for every chunking,
+ its decoder giving no label.
+*/
+void the_types_invalid_texts_after_flush() {
     std::vector<std::uint8_t> const bytes = test::random_bytes(100);
     std::string const text = test::reference_armor_encode("PUBLIC KEY", bytes);
     auto const label_empty = [](auto const& decoder) { BOOST_TEST(decoder.label().empty()); };
@@ -719,6 +731,7 @@ int main() {
         codecs::encoder(formats::armor("A"), codecs::secret_operation),
         codecs::decoder(formats::armor("A"), codecs::secret_operation));
     a_secret_streams_state_is_wiped();
-    the_armor_whose_label_is_in_its_type_as_a_stream();
+    the_type_through_every_chunking();
+    the_types_invalid_texts_after_flush();
     return boost::report_errors();
 }

@@ -18,70 +18,89 @@
 
 namespace webcpp::codecs::test {
 
-/** A label in a type: `Text`, a constant of static storage. */
-template <std::string_view const& Text>
-struct label_of {
+/** The label "PUBLIC KEY". */
+struct public_key_label {
     /** The label. */
-    static constexpr std::string_view value = Text;
+    static constexpr std::string_view value = "PUBLIC KEY";
 };
 
-/** The text of public_key_label. */
-inline constexpr std::string_view public_key_text = "PUBLIC KEY";
-/** The text of private_key_label. */
-inline constexpr std::string_view private_key_text = "PRIVATE KEY";
-/** The text of certificate_label. */
-inline constexpr std::string_view certificate_text = "CERTIFICATE";
-/** The text of crl_label. */
-inline constexpr std::string_view crl_text = "X509 CRL";
-/** The text of certificate_request_label. */
-inline constexpr std::string_view certificate_request_text = "CERTIFICATE REQUEST";
-/** The text of pkcs7_label. */
-inline constexpr std::string_view pkcs7_text = "PKCS7";
-/** The text of cms_label. */
-inline constexpr std::string_view cms_text = "CMS";
-/** The text of encrypted_private_key_label. */
-inline constexpr std::string_view encrypted_private_key_text = "ENCRYPTED PRIVATE KEY";
-/** The text of attribute_certificate_label. */
-inline constexpr std::string_view attribute_certificate_text = "ATTRIBUTE CERTIFICATE";
-/** The text of letter_label. */
-inline constexpr std::string_view letter_text = "A";
-/** The text of spaced_label. */
-inline constexpr std::string_view spaced_text = "A B";
-/** The text of separated_label. */
-inline constexpr std::string_view separated_text = "a-b c";
-/** The text of punctuation_label. */
-inline constexpr std::string_view punctuation_text = "!~";
-/** The text of mixed_label. */
-inline constexpr std::string_view mixed_text = "x-y z";
+/** The label "PRIVATE KEY". */
+struct private_key_label {
+    /** The label. */
+    static constexpr std::string_view value = "PRIVATE KEY";
+};
 
-/** "PUBLIC KEY". */
-using public_key_label = label_of<public_key_text>;
-/** "PRIVATE KEY". */
-using private_key_label = label_of<private_key_text>;
-/** "CERTIFICATE". */
-using certificate_label = label_of<certificate_text>;
-/** "X509 CRL". */
-using crl_label = label_of<crl_text>;
-/** "CERTIFICATE REQUEST". */
-using certificate_request_label = label_of<certificate_request_text>;
-/** "PKCS7". */
-using pkcs7_label = label_of<pkcs7_text>;
-/** "CMS". */
-using cms_label = label_of<cms_text>;
-/** "ENCRYPTED PRIVATE KEY". */
-using encrypted_private_key_label = label_of<encrypted_private_key_text>;
-/** "ATTRIBUTE CERTIFICATE". */
-using attribute_certificate_label = label_of<attribute_certificate_text>;
-/** "A". */
-using letter_label = label_of<letter_text>;
-/** "A B". */
-using spaced_label = label_of<spaced_text>;
-/** "a-b c". */
-using separated_label = label_of<separated_text>;
-/** "!~". */
-using punctuation_label = label_of<punctuation_text>;
-/** "x-y z". */
-using mixed_label = label_of<mixed_text>;
+/** The label "CERTIFICATE". */
+struct certificate_label {
+    /** The label. */
+    static constexpr std::string_view value = "CERTIFICATE";
+};
+
+/** The label "X509 CRL". */
+struct crl_label {
+    /** The label. */
+    static constexpr std::string_view value = "X509 CRL";
+};
+
+/** The label "CERTIFICATE REQUEST". */
+struct certificate_request_label {
+    /** The label. */
+    static constexpr std::string_view value = "CERTIFICATE REQUEST";
+};
+
+/** The label "PKCS7". */
+struct pkcs7_label {
+    /** The label. */
+    static constexpr std::string_view value = "PKCS7";
+};
+
+/** The label "CMS". */
+struct cms_label {
+    /** The label. */
+    static constexpr std::string_view value = "CMS";
+};
+
+/** The label "ENCRYPTED PRIVATE KEY". */
+struct encrypted_private_key_label {
+    /** The label. */
+    static constexpr std::string_view value = "ENCRYPTED PRIVATE KEY";
+};
+
+/** The label "ATTRIBUTE CERTIFICATE". */
+struct attribute_certificate_label {
+    /** The label. */
+    static constexpr std::string_view value = "ATTRIBUTE CERTIFICATE";
+};
+
+/** The label "A". */
+struct letter_label {
+    /** The label. */
+    static constexpr std::string_view value = "A";
+};
+
+/** The label "A B". */
+struct spaced_label {
+    /** The label. */
+    static constexpr std::string_view value = "A B";
+};
+
+/** The label "a-b c". */
+struct separated_label {
+    /** The label. */
+    static constexpr std::string_view value = "a-b c";
+};
+
+/** The label "!~". */
+struct punctuation_label {
+    /** The label. */
+    static constexpr std::string_view value = "!~";
+};
+
+/** The label "x-y z". */
+struct mixed_label {
+    /** The label. */
+    static constexpr std::string_view value = "x-y z";
+};
 
 /** Labels, by type. */
 template <class... Labels>
