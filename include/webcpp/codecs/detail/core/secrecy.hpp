@@ -601,9 +601,9 @@ template <bool Secret, class F, class V>
  It is the one funnel of every value decode, the typed decode of bytes and of text and `over`'s
  call of its inner value codec, so that the value codec's decode bound is enforced on every path
  (owner decision 29): an input longer than the value codec's `max_decode_input_size` is
- @ref error::input_too_long, the value codec not called; a view whose bound known at compile time
- is at most the decode bound skips the check. A secret refusal is made inside the caller's timing
- guard and reads the input's length alone.
+ @ref error::input_too_long, the value codec not called; a view whose bound is known at compile
+ time and at most the decode bound skips the check. A secret refusal is made inside the caller's
+ timing guard and reads the input's length alone.
 */
 template <bool Secret, class V, class F, class View>
 [[nodiscard]] constexpr result<V> value_decode(F const& format_value, View input_view) noexcept(

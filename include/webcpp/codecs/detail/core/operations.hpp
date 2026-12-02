@@ -998,8 +998,8 @@ template <format F, detail::text_input Text, class Token>
  the heap. A fault of the format's configuration is returned first, before any data, in every
  case (its codec's `configuration_fault`, or a chain's links'). A value codec that states
  `max_decode_input_size` then refuses a longer input with @ref error::input_too_long before it is
- called, whatever the input's type, public or secret (owner decision 29); an input whose size known
- at compile time is at most the bound skips the check. It is `noexcept` for the fixed
+ called, whatever the input's type, public or secret (owner decision 29); an input whose size is
+ known at compile time and at most the bound skips the check. It is `noexcept` for the fixed
  byte results, and for a value codec as the value codec's `decode` is declared; the heap types
  allocate and are not. The operation is secret (D10) when
  `Value`'s `is_secret_v` or the value codec's `secret` says so: it then holds secure's timing

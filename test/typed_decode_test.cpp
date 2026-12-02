@@ -394,25 +394,13 @@ void an_input_whose_bound_saturates_is_too_long() {
 }
 
 /** The 8 bytes of the records below. */
-constexpr std::array<std::uint8_t, 8> record_content{
-    0x10, 0x11, 0x12, 0x13,  // the first half
-    0x14, 0x15, 0x16, 0x17,  // the second half
-};
+constexpr auto const& record_content = test::record_example_content;
 
 /** A record's form of version 2: 16 bytes, its largest valid input. */
-constexpr std::array<std::uint8_t, 16> version_2{
-    0x30, 0x0e, 0x02, 0x01,                          // the prefix of version 2
-    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,  // the record
-    0xa1, 0x02, 0x10, 0x11,                          // a1 02 and the record's first 2 bytes
-};
+constexpr auto const& version_2 = test::record_version_2_example;
 
 /** 17 bytes: the form of version 2 and one more, one past the bound. */
-constexpr std::array<std::uint8_t, 17> past_bound{
-    0x30, 0x0e, 0x02, 0x01,                          // the prefix of version 2
-    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,  // the record
-    0xa1, 0x02, 0x10, 0x11,                          // a1 02 and the record's first 2 bytes
-    0x00,                                            // one byte past the bound
-};
+constexpr auto const& past_bound = test::record_past_bound_example;
 
 /** The 8 bytes of a decoded record, public or sealed. */
 std::span<std::uint8_t const, 8> content_of(test::short_record const& record) {
@@ -559,9 +547,16 @@ void a_text_past_its_bound() {
     BOOST_TEST(decoded_fixed.has_value() && decoded_fixed.value().view() == twenty);
     BOOST_TEST_EQ(test::decode_calls<test::short_text>, 1U);
     // text<20>, of a static bound at the decode bound, which skips the check at compile time.
-    codecs::result<codecs::text<20>> const short_fixed =
-        codecs::encode(test::bounded, decoded.value());
-    BOOST_TEST(codecs::decode<test::short_text>(test::bounded, short_fixed.value()).has_value());
+    if (decoded.has_value()) {
+        codecs::result<codecs::text<20>> const short_fixed =
+            codecs::encode(test::bounded, decoded.value());
+        BOOST_TEST(short_fixed.has_value());
+        test::decode_calls<test::short_text> = 0;
+        auto const decoded_short =
+            codecs::decode<test::short_text>(test::bounded, short_fixed.value());
+        BOOST_TEST(decoded_short.has_value() && decoded_short.value().view() == twenty);
+        BOOST_TEST_EQ(test::decode_calls<test::short_text>, 1U);
+    }
 }
 
 void a_wide_record_past_its_bound() {
@@ -569,6 +564,7 @@ void a_wide_record_past_its_bound() {
     std::vector<std::uint8_t> const at_bound(4097, 0x5a);
     std::vector<std::uint8_t> const past(4098, 0x5a);
     test::decode_calls<test::wide_record> = 0;
+    test::reset_guards();
     auto const decoded = codecs::decode<test::wide_record>(test::bounded, at_bound);
     BOOST_TEST(decoded.has_value());
     BOOST_TEST(decoded.has_value() && decoded.value().count == 4097U);
@@ -576,6 +572,8 @@ void a_wide_record_past_its_bound() {
     auto const refused = codecs::decode<test::wide_record>(test::bounded, past);
     BOOST_TEST(!refused.has_value() && refused.error() == codecs::error::input_too_long);
     BOOST_TEST_EQ(test::decode_calls<test::wide_record>, 1U);
+    // Public: no guard held.
+    BOOST_TEST_EQ(test::timing_entries, 0U);
     // Secret: the guard held on both, the value codec called on the first alone.
     test::decode_calls<test::sealed_wide_record> = 0;
     test::reset_guards();
