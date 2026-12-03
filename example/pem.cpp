@@ -27,10 +27,13 @@ namespace formats = webcpp::codecs::formats;
 
 namespace {
 
+// tag::fixed_label[]
 // The label of a public key follows from what the bytes are: it is in a type of the program's own.
 struct public_key_label {
     static constexpr std::string_view value = "PUBLIC KEY";
 };
+
+// end::fixed_label[]
 
 // The 91 bytes of a P-256 public key's SubjectPublicKeyInfo: its fixed header, then the
 // uncompressed point's tag and 64 bytes (here 1 to 64, so that the example needs no key).

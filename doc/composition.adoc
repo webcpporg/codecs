@@ -52,8 +52,8 @@ The intermediate, the bytes between the two links, is held:
   "Errors"). The program below is a record whose value codec states 12 bytes
   encoded and 16 accepted, through the armor, decoded from a `std::string`;
 * *on the heap*, from the allocator of `over`, for any other input: a decode
-  whose value codec states no decode bound, or one above 4096 bytes, takes the
-  exact size it wrote. The third
+  whose value codec states no decode bound, or one above 4096 bytes, takes it
+  from the allocator, of exactly the written size. The third
   template parameter of `over` is that allocator, `std::allocator<std::uint8_t>` by default,
   deduced from `over{outer, inner, allocator}`. A program that passes an input of a
   static size and wants the intermediate on the heap passes it as a view of a

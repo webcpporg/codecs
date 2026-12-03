@@ -149,8 +149,9 @@ and states 16.
 === Declaring a value type's formats
 
 codecs' verbs, `encode`, `encoded_size` and `decode<Value>`, are every library's: a
-library that owns a value type adds no verb of its own and no `encode` or `decode` of
-its type, and declares what its type has. `codecs::value_formats<Value>` is
+library that owns a value type adds no verb of its own, and declares what its type has;
+a member it keeps (`key.encode`, `Key::decode`) calls codecs' verbs, or
+`codecs::check_conversion` when it is an entry point of its own. `codecs::value_formats<Value>` is
 declared and never defined, like `value_codec`, and the library specializes it for
 its type, fully, or by a partial specialization constrained by a concept for a family
 of types at once:
@@ -183,8 +184,8 @@ list (`webcpp::codecs::detail::format_listed<Format, Value, List>`, with the lis
 `+webcpp::codecs::format_list<...>+`), then, for a format the type has and no value
 codec of the pair converts, codecs' assertion that the type lists the format and no
 value codec of the pair encodes it, or decodes it. A value codec of a format the list
-does not name is thus no conversion: the program below has one for `der_t` that no
-verb uses.
+does not name is thus no conversion: the program below asks `encodable` of `der_t`, which
+the point has a value codec for and does not list.
 
 A declared type composes under any outer codec: `over<Outer, Inner>` converts when the
 pair of `Inner` and the value converts in that direction, and a composition is refused

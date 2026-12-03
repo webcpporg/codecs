@@ -23,7 +23,7 @@
 namespace codecs = webcpp::codecs;
 namespace formats = webcpp::codecs::formats;
 
-namespace {
+namespace example {
 
 // Three formats that convert a typed value to bytes: the point's bytes as they are, the point
 // behind a fixed prefix, and the point behind a tag and a count.
@@ -53,7 +53,7 @@ inline constexpr std::array<std::uint8_t, 0> prefix_of{};
 template <>
 inline constexpr std::array<std::uint8_t, 4> prefix_of<spki_t>{0x30, 0x0c, 0x03, 0x00};
 template <>
-[[maybe_unused]] inline constexpr std::array<std::uint8_t, 2> prefix_of<der_t>{0x04, 0x08};
+inline constexpr std::array<std::uint8_t, 2> prefix_of<der_t>{0x04, 0x08};
 
 // Whether a format is the armor over spki: this library's reason for refusing it.
 template <class Format>
@@ -98,36 +98,36 @@ struct point_codec : point_encoding<Format> {
     }
 };
 
-}  // namespace
+}  // namespace example
 
 namespace webcpp::codecs {
 
 // A value codec of a point for each format, as a library writes them: der's encodes only.
 template <>
-struct value_codec<raw_t, point> : point_codec<raw_t> {};
+struct value_codec<example::raw_t, example::point> : example::point_codec<example::raw_t> {};
 
 template <>
-struct value_codec<spki_t, point> : point_codec<spki_t> {};
+struct value_codec<example::spki_t, example::point> : example::point_codec<example::spki_t> {};
 
 template <>
-struct value_codec<der_t, point> : point_encoding<der_t> {};
+struct value_codec<example::der_t, example::point> : example::point_encoding<example::der_t> {};
 
 // tag::declaration[]
 // The declaration is the point's whole list of formats, and the place of the library's reasons.
 template <>
-struct value_formats<point> {
+struct value_formats<example::point> {
     // Required: the formats the point has, which a refusal prints. der has a value codec and is
     // not listed, so that no verb converts a point in der.
-    using formats = format_list<raw_t, spki_t>;
+    using formats = format_list<example::raw_t, example::spki_t>;
 
     // Optional, together: whether a pair has a reason of its own, and the library's sentence, a
     // static_assert that is false for those pairs alone. A point's armor is its own, not the
     // armor over its spki: any verb that meets the pair stops the build with this sentence.
     template <class Format, direction Direction>
-    static constexpr bool has_reason = is_armored_spki<Format>;
+    static constexpr bool has_reason = example::is_armored_spki<Format>;
 
     template <class Format, direction Direction>
-    [[maybe_unused]] static constexpr void refuse() noexcept {
+    static constexpr void refuse() noexcept {
         static_assert(!has_reason<Format, Direction>, "point: a point's armor is its own");
     }
 };
@@ -138,6 +138,13 @@ struct value_formats<point> {
 
 // tag::main[]
 namespace {
+
+using example::der_t;
+using example::point;
+using example::raw;
+using example::raw_t;
+using example::spki;
+using example::spki_t;
 
 // The bytes of an encoding, as hex.
 template <class Bytes>
