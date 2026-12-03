@@ -61,6 +61,9 @@ inline constexpr bool is_armored_spki = false;
 template <class Allocator>
 inline constexpr bool is_armored_spki<codecs::over<formats::armor_t, spki_t, Allocator>> = true;
 
+namespace {
+
+// The value codecs' shared parts, of this program alone.
 template <class Format>
 struct point_encoding {
     static constexpr codecs::output_kind output = codecs::output_kind::bytes;
@@ -97,6 +100,8 @@ struct point_codec : point_encoding<Format> {
         return decoded;
     }
 };
+
+}  // namespace
 
 }  // namespace example
 
