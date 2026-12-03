@@ -25,7 +25,8 @@ namespace formats = webcpp::codecs::formats;
 
 namespace example {
 
-// A library's types and formats have external linkage: that is what the declaration below names.
+// A library's types are public: external linkage is the intent. The span covers them and the
+// trait the declaration below names; the program's own helpers are in the anonymous namespace.
 // NOLINTBEGIN(misc-use-internal-linkage)
 
 // Three formats that convert a typed value to bytes: the point's bytes as they are, the point
@@ -50,14 +51,6 @@ struct point {
     std::array<std::uint8_t, 8> bytes{};
 };
 
-// The prefix each format writes before the point's bytes.
-template <class Format>
-inline constexpr std::array<std::uint8_t, 0> prefix_of{};
-template <>
-inline constexpr std::array<std::uint8_t, 4> prefix_of<spki_t>{0x30, 0x0c, 0x03, 0x00};
-template <>
-inline constexpr std::array<std::uint8_t, 2> prefix_of<der_t>{0x04, 0x08};
-
 // Whether a format is the armor over spki: this library's reason for refusing it.
 template <class Format>
 inline constexpr bool is_armored_spki = false;
@@ -67,6 +60,15 @@ inline constexpr bool is_armored_spki<codecs::over<formats::armor_t, spki_t, All
 // NOLINTEND(misc-use-internal-linkage)
 
 namespace {
+
+// The prefix each format writes before the point's bytes.
+template <class Format>
+inline constexpr std::array<std::uint8_t, 0> prefix_of{};
+template <>
+inline constexpr std::array<std::uint8_t, 4> prefix_of<spki_t>{0x30, 0x0c, 0x03, 0x00};
+// der's, which nothing reads: the point does not list der, so no verb runs its value codec.
+template <>
+[[maybe_unused]] inline constexpr std::array<std::uint8_t, 2> prefix_of<der_t>{0x04, 0x08};
 
 // The value codecs' shared parts, of this program alone.
 template <class Format>

@@ -76,7 +76,7 @@ typed decode gives the digest back as a `std::array`, and a fault is a value of
 | no
 | <<codecs-percent>>
 
-| `armor`
+| `armor`, `basic_armor<Label>`
 | `<webcpp/codecs/armor.hpp>`
 | its payload, always; its structure is public
 | yes
@@ -123,15 +123,20 @@ The values are fixed and never reused:
 | 5 | `invalid_prefix` | the human-readable part or the label is not the format's, or is a fault of the format's configuration
 | 6 | `mixed_case` | a bech32 text holds both cases
 | 7 | `output_too_small` | the buffer or the token's capacity is shorter than the result
-| 8 | `input_too_long` | the input, or the result's bound, is longer than the format or the platform's `std::size_t` allows
+| 8 | `input_too_long` | the input, or the result's bound, is longer than the format, a value codec's `max_decode_input_size` or the platform's `std::size_t` allows
 |===
 
 A text with several faults reports the one with the lowest value, so that the
-error does not depend on where a decoder looked first. A fault of the format's
-configuration, a bech32 human-readable part of 84 characters or an armor label
-that is no label, is reported first, before any data is read, in every form: a
-one-shot call and the first call of a stream. A value codec may return an error
-code of its own library's category, which reaches the caller unchanged.
+error does not depend on where a decoder looked first, but for the decode bound:
+an input past a value codec's `max_decode_input_size` is `input_too_long` before
+the value codec reads it, in place of the value codec's own errors of a lower
+value, and a decode through `over` reports the outer link's errors first, then
+the bound, then the value codec's own (<<codecs-composition>>). A fault of the
+format's configuration, a bech32 human-readable part of 84 characters or an
+armor label that is no label, is reported first, before any data is read, in
+every form: a one-shot call and the first call of a stream. A value codec may
+return an error code of its own library's category, which reaches the caller
+unchanged.
 
 [#codecs-exceptions]
 === Exceptions

@@ -40,8 +40,8 @@ The intermediate, the bytes between the two links, is held:
   `std::span` of a static extent, a `secure::secret`, `text<N>`, `bytes<N>`) or
   the value codec states `max_encoded_size`. There is no cap: the cost is the
   stack, an array of the middle bound, the inner link's bound on the input's size
-  for an encode and the outer link's bound on the text's size for a decode, in
-  every level of a chain of chains;
+  for an encode and, for a decode, the smaller of the outer link's bound on the
+  text's size and the decode bound, in every level of a chain of chains;
 * *in place, under a decode bound*, when the inner link is a value codec that
   states `max_decode_input_size`, the longest input its `decode` accepts, and it
   is at most 4096 bytes: the decode of a value then holds its intermediate in
