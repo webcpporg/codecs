@@ -25,6 +25,9 @@ namespace formats = webcpp::codecs::formats;
 
 namespace example {
 
+// A library's types and formats have external linkage: that is what the declaration below names.
+// NOLINTBEGIN(misc-use-internal-linkage)
+
 // Three formats that convert a typed value to bytes: the point's bytes as they are, the point
 // behind a fixed prefix, and the point behind a tag and a count.
 struct raw_t {
@@ -42,9 +45,7 @@ struct der_t {
 inline constexpr raw_t raw{};
 inline constexpr spki_t spki{};
 
-// A point of 8 bytes: a library's type has external linkage, as the declaration of its formats
-// needs for a member that no verb of this program calls.
-// NOLINTNEXTLINE(misc-use-internal-linkage): the type is the library's, public by intent
+// A point of 8 bytes.
 struct point {
     std::array<std::uint8_t, 8> bytes{};
 };
@@ -62,6 +63,8 @@ template <class Format>
 inline constexpr bool is_armored_spki = false;
 template <class Allocator>
 inline constexpr bool is_armored_spki<codecs::over<formats::armor_t, spki_t, Allocator>> = true;
+
+// NOLINTEND(misc-use-internal-linkage)
 
 namespace {
 
