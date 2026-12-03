@@ -188,6 +188,8 @@ static_assert(
 static_assert(!codecs::decodable<test::declared_byte_result, codecs::formats::hex_t>);
 static_assert(!codecs::encodable<test::declared_byte_result, codecs::formats::hex_t>);
 static_assert(
+    test::encode_forms_are_well_formed<test::declared_byte_result, codecs::formats::hex_t>());
+static_assert(
     test::decode_forms_are_well_formed<test::declared_byte_result, codecs::formats::hex_t>());
 // The same byte input undeclared: its value codec converts, as the genesis says.
 static_assert(codecs::encodable<test::undeclared_byte_input, codecs::formats::hex_t>);
