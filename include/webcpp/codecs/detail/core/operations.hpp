@@ -1113,7 +1113,8 @@ template <class Value, class F, class Input>
             detail::refuse_input<Input, F, value_type::output>();
             return make_error_code(error::invalid_length);
         }
-    } else if constexpr (detail::byte_result<Value> && detail::has_codec<F>) {
+    } else if constexpr (detail::byte_result<Value> && detail::has_codec<F> &&
+                         !detail::value_decodable<Value, F>) {
         if constexpr (!detail::text_input<Input>) {
             // The pair converts; this input is not a text.
             detail::refuse<Input, F>();

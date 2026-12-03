@@ -209,7 +209,10 @@ codecs' verbs, as a decode that takes a memory resource, calls
 `codecs::check_conversion<Direction, Value, Format>()` first: it does nothing for a
 pair that converts, and stops the build for any other with the one error the verbs
 give. A type with no declaration is converted and refused as before: the declaration
-governs a value codec's pairs only, never the bytes a `codec` encodes or decodes.
+governs a value codec's pairs only, never the bytes a `codec` encodes or decodes. A
+pair that has a value codec is a value codec's pair even when the type is also a byte
+input or a byte result: its declaration governs it, and the pair is never converted as
+bytes instead.
 
 === is_secret and fixed_byte_storage
 

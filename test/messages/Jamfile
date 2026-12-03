@@ -63,4 +63,6 @@ build-project declared_composition_inner ;
 build-project declared_check_conversion ;
 build-project typed_decode_text_from_bytes ;
 build-project declared_byte_input ;
+build-project declared_byte_input_reason ;
+build-project declared_byte_result ;
 build-project armor_label_invalid ;

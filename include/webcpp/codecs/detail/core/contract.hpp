@@ -246,7 +246,9 @@ enum class direction : unsigned char {
  for every pair whose `has_reason` is true, its sentence the build's one error: codecs calls it
  instead of converting, and an operation it does not stop returns an error, never a value. A type
  with no declaration converts and is refused as before: the declaration governs a value codec's
- pairs only, never the bytes a `codec` encodes or decodes.
+ pairs only, never the bytes a `codec` encodes or decodes. A pair that has a value codec is a value
+ codec's pair even when the type is also a byte input or a byte result: its declaration governs it,
+ and the pair is never converted as bytes instead.
 
  @tparam Value The value's type.
 */
@@ -825,10 +827,11 @@ template <direction Direction, class Format, class Value>
 }  // namespace detail
 
 /**
- Whether a value of type `V` encodes in the format `F`: `V` is a byte input and `codec<F>` is
- specialized, or `value_codec<F, V>` is specialized with `encode` and `encoded_size` and, when
- `V` declares its formats (@ref value_formats), the pair converts by that declaration, so that the
- concept is true exactly where `encode` builds.
+ Whether a value of type `V` encodes in the format `F`: `V` is a byte input, `codec<F>` is
+ specialized and no value codec of the pair encodes it, or `value_codec<F, V>` is specialized with
+ `encode` and `encoded_size` and, when `V` declares its formats (@ref value_formats), the pair
+ converts by that declaration, so that the concept is true exactly where `encode` builds. A pair
+ with a value codec is the value codec's, a byte input's included: its declaration governs it.
 
  A byte input is a contiguous sized range of `std::uint8_t`, `unsigned char`, `char` or
  `std::byte`, a type with a static constexpr `size()` that converts to
@@ -841,16 +844,17 @@ template <direction Direction, class Format, class Value>
 template <class V, class F>
 concept encodable =
     format<F> &&
-    ((detail::byte_input<V> && detail::has_codec<F>) ||
+    ((detail::byte_input<V> && detail::has_codec<F> && !detail::value_encodable<V, F>) ||
      (detail::value_encodable<V, F> && detail::pair_converts<direction::encode, F, V>()));
 
 /**
  Whether a value of type `V` decodes from the format `F`: `V` is a byte result the core builds
  (`std::string`, `std::vector<std::uint8_t>`, `std::array<std::uint8_t, N>`, `bytes<N>`, or a
- library's fixed type with a `fixed_byte_storage`) and `codec<F>` is specialized, or
- `value_codec<F, V>` is specialized with `decode` and, when `V` declares its formats
- (@ref value_formats), the pair converts by that declaration, so that the concept is true exactly
- where the typed `decode<V>` builds.
+ library's fixed type with a `fixed_byte_storage`), `codec<F>` is specialized and no value codec of
+ the pair decodes it, or `value_codec<F, V>` is specialized with `decode` and, when `V` declares its
+ formats (@ref value_formats), the pair converts by that declaration, so that the concept is true
+ exactly where the typed `decode<V>` builds. A pair with a value codec is the value codec's, a byte
+ result's included: its declaration governs it.
 
  @tparam V The value's type.
  @tparam F The format's type.
@@ -858,7 +862,7 @@ concept encodable =
 template <class V, class F>
 concept decodable =
     format<F> &&
-    ((detail::byte_result<V> && detail::has_codec<F>) ||
+    ((detail::byte_result<V> && detail::has_codec<F> && !detail::value_decodable<V, F>) ||
      (detail::value_decodable<V, F> && detail::pair_converts<direction::decode, F, V>()));
 
 namespace detail {
@@ -916,7 +920,7 @@ constexpr void refuse_conversion() noexcept {
                           "pair decodes it");
         }
     } else if constexpr (composition<Format>) {
-        using inner_type = composition_inner<Format>::type;
+        using inner_type = typename composition_inner<Format>::type;
         if constexpr (!pair_converts<Direction, inner_type, value_type>()) {
             refuse_conversion<Direction, value_type, inner_type>();
         } else {

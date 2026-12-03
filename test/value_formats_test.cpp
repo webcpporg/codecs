@@ -13,6 +13,7 @@
 // declaration changing no conversion; check_conversion of a pair that converts does nothing.
 
 #include "support/be16.hpp"
+#include "support/declared_byte_values.hpp"
 #include "support/declared_values.hpp"
 
 #include <webcpp/codecs.hpp>
@@ -174,6 +175,24 @@ static_assert(test::decode_forms_are_well_formed<listed_without_codec, hex_der>(
 static_assert(test::encode_forms_are_well_formed<family_member, test::toy_spki_t>());
 static_assert(test::decode_forms_are_well_formed<family_member, test::toy_spki_t>());
 
+// A declared type that the core also reads as bytes, whose pair has a value codec: the declaration
+// governs the pair, as every value codec's, and refuses it, in every form, never converted as
+// bytes. A byte input refused by a reason, in both directions.
+static_assert(!codecs::encodable<test::declared_byte_input, codecs::formats::hex_t>);
+static_assert(!codecs::decodable<test::declared_byte_input, codecs::formats::hex_t>);
+static_assert(
+    test::encode_forms_are_well_formed<test::declared_byte_input, codecs::formats::hex_t>());
+static_assert(
+    test::decode_forms_are_well_formed<test::declared_byte_input, codecs::formats::hex_t>());
+// A byte result of a declaration that lists no format.
+static_assert(!codecs::decodable<test::declared_byte_result, codecs::formats::hex_t>);
+static_assert(!codecs::encodable<test::declared_byte_result, codecs::formats::hex_t>);
+static_assert(
+    test::decode_forms_are_well_formed<test::declared_byte_result, codecs::formats::hex_t>());
+// The same byte input undeclared: its value codec converts, as the genesis says.
+static_assert(codecs::encodable<test::undeclared_byte_input, codecs::formats::hex_t>);
+static_assert(codecs::decodable<test::undeclared_byte_input, codecs::formats::hex_t>);
+
 /** The bytes of `held_value` written by the value codec of `Format` itself, outside the core. */
 template <class Format, class Value>
 std::vector<std::uint8_t> value_codec_bytes(Format const& format_value, Value const& held_value) {
@@ -264,6 +283,24 @@ void a_composition_converts_through_its_inner_link() {
     BOOST_TEST(hex_decoded.has_value() && hex_decoded.value() == point);
 }
 
+/**
+ An undeclared byte input whose pair has a value codec converts through the value codec, as before
+ the declaration existed; the bytes of an array with no value codec convert as bytes.
+*/
+void an_undeclared_byte_input_converts_by_its_value_codec() {
+    test::undeclared_byte_input const value{{0x01, 0x02, 0x03, 0x04}};
+    auto const encoded = codecs::encode(codecs::formats::hex, value);
+    BOOST_TEST(encoded.has_value());
+    BOOST_TEST_EQ(encoded.value(), std::string{test::value_codec_mark});
+    auto const decoded =
+        codecs::decode<test::undeclared_byte_input>(codecs::formats::hex, test::value_codec_mark);
+    BOOST_TEST(decoded.has_value() && decoded.value() == test::undeclared_byte_input{});
+    std::array<std::uint8_t, 4> const bytes{0x01, 0x02, 0x03, 0x04};
+    auto const bytes_encoded = codecs::encode(codecs::formats::hex, bytes);
+    BOOST_TEST(bytes_encoded.has_value());
+    BOOST_TEST_EQ(std::string{bytes_encoded.value().view()}, std::string{"01020304"});
+}
+
 /** check_conversion of a pair that converts does nothing, at compile time and at run time. */
 void check_conversion_of_a_converting_pair_does_nothing() {
     static_assert(
@@ -284,6 +321,7 @@ void check_conversion_of_a_converting_pair_does_nothing() {
 int main() {
     a_listed_pair_converts_as_before();
     a_composition_converts_through_its_inner_link();
+    an_undeclared_byte_input_converts_by_its_value_codec();
     check_conversion_of_a_converting_pair_does_nothing();
     return boost::report_errors();
 }
