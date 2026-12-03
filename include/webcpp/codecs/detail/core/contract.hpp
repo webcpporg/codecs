@@ -800,7 +800,8 @@ template <direction Direction, class Format, class Value>
     if constexpr (declared_format<Format, Value>()) {
         return true;
     } else if constexpr (composition<Format>) {
-        return pair_converts<Direction, typename composition_inner<Format>::type, Value>();
+        using inner_type = composition_inner<Format>::type;
+        return pair_converts<Direction, inner_type, Value>();
     } else {
         return false;
     }
@@ -920,7 +921,7 @@ constexpr void refuse_conversion() noexcept {
                           "pair decodes it");
         }
     } else if constexpr (composition<Format>) {
-        using inner_type = typename composition_inner<Format>::type;
+        using inner_type = composition_inner<Format>::type;
         if constexpr (!pair_converts<Direction, inner_type, value_type>()) {
             refuse_conversion<Direction, value_type, inner_type>();
         } else {
