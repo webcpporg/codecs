@@ -130,6 +130,90 @@ include::{examples}/own_format.cpp[tag=value_codec,indent=0]
 A value codec's format works with `over` as an inner link: `over{nibbles, big_endian}`
 encodes a `temperature` to bytes and then to letters.
 
+*The decode bound.* A value codec may state `max_decode_input_size`, the
+longest input its `decode` accepts, in the elements it reads (bytes, or
+characters for a value codec of text). It is the value codec's acceptance
+contract, and the core enforces it on every path of a decode, the typed
+`decode<Value>` and the call `over` makes of the value codec alike: an input longer
+than the bound is `input_too_long`, before the value codec is called, after the
+format's configuration fault, and an input of exactly the bound reaches the
+value codec. A format author pins it with a test that the largest valid input
+decodes, since a bound below it refuses that input on every path. The bound is
+never below `max_encoded_size` when both are stated: the value codec's decode
+would refuse its own longest encoding, and the build stops. It is also what sizes
+the intermediate of `over` when the value is decoded from a text of a dynamic
+size: in place, with no heap, up to 4096 bytes. The program of
+<<codecs-composition>> is a record that writes 12 bytes and accepts a form of 16,
+and states 16.
+
+=== Declaring a value type's formats
+
+codecs' verbs, `encode`, `encoded_size` and `decode<Value>`, are every library's: a
+library that owns a value type adds no verb of its own, and declares what its type has;
+a member it keeps (`key.encode`, `Key::decode`) calls codecs' verbs, or
+`codecs::check_conversion` when it is an entry point of its own. `codecs::value_formats<Value>` is
+declared and never defined, like `value_codec`, and the library specializes it for
+its type, fully, or by a partial specialization constrained by a concept for a family
+of types at once:
+
+[source,cpp]
+----
+include::{examples}/value_formats.cpp[tag=declaration,indent=0]
+----
+
+`formats`, a `codecs::format_list` of the formats the type has, is the one required
+member, and what a refusal prints. `has_format<Format>`, optional, says whether the
+type has a format for a list that names a family; by default the format is one of
+`formats`. `has_reason<Format, Direction>` and `refuse<Format, Direction>()`, optional
+and together, are the library's reason for a pair it refuses in one `codecs::direction`
+(`encode` or `decode`) or in both: the first says which pairs, and the second, a
+function whose `static_assert` is false for those pairs alone, says why in the
+library's sentence. The shapes are fixed, the format alone for `has_format` and the
+format and then the direction for the other two; a member of another shape is not
+found, and the type is read as not stating it. `refuse` must stop the build for
+every pair whose `has_reason` is true: codecs calls it instead of converting, and an
+operation it does not stop returns an error, never a value.
+
+For a declared type, a pair converts in a direction exactly when it has no reason in
+that direction, the type has the format, and a value codec of the pair converts in that
+direction: `codecs::encodable<Value, Format>` and `codecs::decodable<Value, Format>`
+are true exactly then, and every verb that converts a value builds exactly then. Any
+other pair is refused with one error, the first that applies: the declaration's
+reason, then, for a format the type does not have, codecs' assertion that prints the
+list (`webcpp::codecs::detail::format_listed<Format, Value, List>`, with the list as
+`+webcpp::codecs::format_list<...>+`), then, for a format the type has and no value
+codec of the pair converts, codecs' assertion that the type lists the format and no
+value codec of the pair encodes it, or decodes it. A value codec of a format the list
+does not name is thus no conversion: the program below asks `encodable` of `der_t`, which
+the point has a value codec for and does not list.
+
+A declared type composes under any outer codec: `over<Outer, Inner>` converts when the
+pair of `Inner` and the value converts in that direction, and a composition is refused
+as its inner link is, after any reason given for the composition itself. The reason
+above refuses the armor over `spki_t`, which the type's armor is not: a reason may
+name a composition by its type, as it names a format. The program says, with the concepts,
+where a verb builds.
+
+[source,cpp]
+----
+include::{examples}/value_formats.cpp[tag=main,indent=0]
+----
+
+[listing]
+----
+include::{examples}/value_formats.expected[]
+----
+
+A library with an entry point of its own that converts a value and is not one of
+codecs' verbs, as a decode that takes a memory resource, calls
+`codecs::check_conversion<Direction, Value, Format>()` first: it does nothing for a
+pair that converts, and stops the build for any other with the one error the verbs
+give. A type with no declaration is converted and refused as before: the declaration
+governs a value codec's pairs only, never the bytes a `codec` encodes or decodes. A
+pair that has a value codec is a value codec's pair even when the type is also a byte
+input or a byte result: its declaration governs it, and the pair is never converted as
+bytes instead.
+
 === is_secret and fixed_byte_storage
 
 `codecs::is_secret<T>` is false unless a library specializes it. A library

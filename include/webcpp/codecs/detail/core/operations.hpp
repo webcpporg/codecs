@@ -58,12 +58,6 @@ inline constexpr bool is_fixed_result<secret_text<N>> = true;
 template <std::size_t N>
 inline constexpr bool is_fixed_result<secret_bytes<N>> = true;
 
-/** Whether `Codec`, a value codec, states `max_encoded_size`: its result is a fixed one. */
-template <class Codec>
-concept has_encoded_bound = requires {
-    { Codec::max_encoded_size } -> std::convertible_to<std::size_t>;
-};
-
 /** Whether `Input` is a value that a value codec of `F` encodes into bytes. */
 template <class Input, class F>
 constexpr bool encodes_to_bytes() noexcept {
@@ -342,7 +336,10 @@ inline constexpr bool decode_is_fixed =
 template <class Value, class F, class Input>
 constexpr bool typed_decode_is_noexcept() {
     constexpr bool secret = secret_operation_v<F, Value, void>;
-    if constexpr (value_decodable<Value, F>) {
+    if constexpr (declaration_refuses<direction::decode, Value, F>) {
+        // Refused in the body, its only error (design D10).
+        return true;
+    } else if constexpr (value_decodable<Value, F>) {
         using value_type = value_codec<F, Value>;
         if constexpr (value_type::output == output_kind::bytes && byte_input<Input>) {
             return value_decode_is_noexcept<secret, F, Value, input_view_t<Input>>();
@@ -724,7 +721,9 @@ constexpr bool decode_token_is_noexcept() {
  label), whatever the input's size, before any result is made; an input whose encoding does not
  fit in `std::size_t` is @ref error::input_too_long, before it is read. A value
  codec of `F` and `Input` is used when it encodes, else `codec<F>`. A pair that is not
- @ref encodable stops the build with a message that the format does not convert this type.
+ @ref encodable stops the build with a message that the format does not convert this type; a pair
+ of a type that declares its formats (@ref value_formats) is taken by the overload that refuses it
+ by its declaration.
 
  @tparam F The format's type.
  @tparam Input The input's type: a byte input, or a value of a value codec.
@@ -733,12 +732,13 @@ constexpr bool decode_token_is_noexcept() {
  @return The encoding, or the error.
 */
 template <format F, class Input>
+    requires(!detail::declaration_refuses<direction::encode, Input, F>)
 [[nodiscard]] auto encode(F const& format_value, Input const& input_value) noexcept(
     detail::is_fixed_result<detail::default_encode_result<F, Input>> &&
     detail::encode_calls_are_noexcept<F, Input, detail::secret_operation_v<F, Input, void>>()) {
     using result_type = detail::default_encode_result<F, Input>;
     if constexpr (!encodable<Input, F>) {
-        detail::refuse<Input, F>();
+        detail::refuse_conversion<direction::encode, Input, F>();
         return result<std::string>{std::string{}};
     } else if constexpr (detail::secret_operation_v<F, Input, void>) {
         secure::timing_guard const timing_scope{true};
@@ -746,6 +746,27 @@ template <format F, class Input>
     } else {
         return detail::encode_as<result_type, false>(format_value, input_value);
     }
+}
+
+/**
+ Refuses the encode of `Input`, a type that declares its formats, in a format whose pair does not
+ convert by that declaration (@ref value_formats).
+
+ The build stops with design D10's one error, the declaration's reason, else the list's
+ assertion, else the assertion that no value codec of the pair encodes it. Its declaration and
+ exception specification are well-formed, so that the refusal is the build's only error.
+
+ @tparam F The format's type.
+ @tparam Input The value's type.
+ @return Never used: the build stops.
+*/
+template <format F, class Input>
+    requires detail::declaration_refuses<direction::encode, Input, F>
+[[nodiscard]] result<std::string> encode(F const& /*format_value*/,
+                                         Input const& /*input_value*/) noexcept {
+    detail::refuse_conversion<direction::encode, Input, F>();
+    // Unreachable once the refusal stops the build: an error, never a value.
+    return result<std::string>{make_error_code(error::invalid_length)};
 }
 
 /**
@@ -758,7 +779,9 @@ template <format F, class Input>
  `output_buffer`, whose other bytes are unchanged. The errors the value codec returns reach the
  caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds secure's
  timing guard while the value codec runs, which runs its overloads that take `detail::secret_tag`
- first where it has them (R7).
+ first where it has them (R7). A type that declares its formats (@ref value_formats) is taken
+ whatever its pair, and a pair that does not convert by its declaration stops the build with
+ design D10's one error, never with no matching function.
 
  @tparam F The format's type.
  @tparam Input The value's type, one `value_codec<F, Input>` encodes into bytes.
@@ -768,15 +791,17 @@ template <format F, class Input>
  @return The number of bytes written, or the error.
 */
 template <format F, class Input>
-    requires(detail::value_encodable<Input, F> &&
-             value_codec<F, Input>::output == output_kind::bytes)
+    requires((detail::value_encodable<Input, F> &&
+              value_codec<F, Input>::output == output_kind::bytes) ||
+             detail::declaration_refuses<direction::encode, Input, F>)
 [[nodiscard]] result<std::size_t> encode(
     F const& format_value, Input const& input_value,
-    std::span<std::uint8_t>
-        output_buffer) noexcept(detail::encode_calls_are_noexcept<F, Input,
-                                                                  detail::secret_operation_v<
-                                                                      F, Input, void>>()) {
-    if constexpr (detail::secret_operation_v<F, Input, void>) {
+    std::span<std::uint8_t> output_buffer) noexcept(detail::encode_form_is_noexcept<F, Input>()) {
+    if constexpr (detail::declaration_refuses<direction::encode, Input, F>) {
+        detail::refuse_conversion<direction::encode, Input, F>();
+        // Unreachable once the refusal stops the build: an error, never a size written.
+        return error::invalid_length;
+    } else if constexpr (detail::secret_operation_v<F, Input, void>) {
         secure::timing_guard const timing_scope{true};
         return detail::encode_value_into_buffer<true>(format_value, input_value, output_buffer);
     } else {
@@ -794,7 +819,9 @@ template <format F, class Input>
  `output_buffer`, whose other characters are unchanged. The errors the value codec returns reach
  the caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds
  secure's timing guard while the value codec runs, which runs its overloads that take
- `detail::secret_tag` first where it has them (R7).
+ `detail::secret_tag` first where it has them (R7). A type that declares its formats
+ (@ref value_formats) is taken whatever its pair, and a pair that does not convert by its
+ declaration stops the build with design D10's one error, never with no matching function.
 
  @tparam F The format's type.
  @tparam Input The value's type, one `value_codec<F, Input>` encodes into text.
@@ -804,12 +831,17 @@ template <format F, class Input>
  @return The number of characters written, or the error.
 */
 template <format F, class Input>
-    requires(detail::value_encodable<Input, F> &&
-             value_codec<F, Input>::output == output_kind::text)
-[[nodiscard]] result<std::size_t>
-encode(F const& format_value, Input const& input_value, std::span<char> output_buffer) noexcept(
-    detail::encode_calls_are_noexcept<F, Input, detail::secret_operation_v<F, Input, void>>()) {
-    if constexpr (detail::secret_operation_v<F, Input, void>) {
+    requires((detail::value_encodable<Input, F> &&
+              value_codec<F, Input>::output == output_kind::text) ||
+             detail::declaration_refuses<direction::encode, Input, F>)
+[[nodiscard]] result<std::size_t> encode(
+    F const& format_value, Input const& input_value,
+    std::span<char> output_buffer) noexcept(detail::encode_form_is_noexcept<F, Input>()) {
+    if constexpr (detail::declaration_refuses<direction::encode, Input, F>) {
+        detail::refuse_conversion<direction::encode, Input, F>();
+        // Unreachable once the refusal stops the build: an error, never a size written.
+        return error::invalid_length;
+    } else if constexpr (detail::secret_operation_v<F, Input, void>) {
         secure::timing_guard const timing_scope{true};
         return detail::encode_value_into_buffer<true>(format_value, input_value, output_buffer);
     } else {
@@ -881,7 +913,8 @@ template <format F, detail::text_input Text>
  the tail it cuts, its own copy, `assign_to`'s scratch). A pair that is not @ref encodable stops
  the build with a message that the format does not convert this type, and a token that does not
  take the pair's encoding (`append_to` of a vector, which is for decode) with one that names the
- token's type.
+ token's type. A pair of a type that declares its formats (@ref value_formats) and does not
+ convert by that declaration is taken by the overload that refuses it by its declaration.
 
  @tparam F The format's type.
  @tparam Input The input's type: a byte input, or a value of a value codec.
@@ -892,14 +925,15 @@ template <format F, detail::text_input Text>
  @return The token's result, or the error.
 */
 template <format F, class Input, class Token>
-    requires detail::token_argument<Token>
+    requires(detail::token_argument<Token> &&
+             !detail::declaration_refuses<direction::encode, Input, F>)
 [[nodiscard]] auto encode(F const& format_value, Input const& input_value, Token&& token) noexcept(
     detail::encode_token_is_noexcept<F, Input, Token>()) {
     using tag_type = std::remove_cvref_t<Token>;
     if constexpr (std::same_as<tag_type, tokens::automatic>) {
         return encode(format_value, input_value);
     } else if constexpr (!encodable<Input, F>) {
-        detail::refuse<Input, F>();
+        detail::refuse_conversion<direction::encode, Input, F>();
         return result<std::string>{std::string{}};
     } else if constexpr (detail::is_secret_tag<tag_type>) {
         using result_type = detail::secret_encode_result<F, Input, decltype(tag_type::allocator)>;
@@ -925,6 +959,26 @@ template <format F, class Input, class Token>
             return detail::encode_into<false>(format_value, input_value, token);
         }
     }
+}
+
+/**
+ Refuses the encode into a token of `Input`, a type that declares its formats (@ref value_formats),
+ in a format whose pair does not convert by that declaration, as the form without a token does:
+ design D10's one error, whatever the token.
+
+ @tparam F The format's type.
+ @tparam Input The value's type.
+ @tparam Token A tag of `codecs::tokens`, or a token.
+ @return Never used: the build stops.
+*/
+template <format F, class Input, class Token>
+    requires(detail::token_argument<Token> &&
+             detail::declaration_refuses<direction::encode, Input, F>)
+[[nodiscard]] result<std::string> encode(F const& /*format_value*/, Input const& /*input_value*/,
+                                         Token&& /*token*/) noexcept {
+    detail::refuse_conversion<direction::encode, Input, F>();
+    // Unreachable once the refusal stops the build: an error, never a value.
+    return result<std::string>{make_error_code(error::invalid_length)};
 }
 
 /**
@@ -1002,15 +1056,22 @@ template <format F, detail::text_input Text, class Token>
  to `N` bytes (@ref error::output_too_small otherwise); a `std::string`, a
  `std::vector<std::uint8_t>`, a `basic_secret_string` or a `basic_secret_byte_vector`, which take
  the heap. A fault of the format's configuration is returned first, before any data, in every
- case (its codec's `configuration_fault`, or a chain's links'). It is `noexcept` for the fixed
+ case (its codec's `configuration_fault`, or a chain's links'). A value codec that states
+ `max_decode_input_size` then refuses a longer input with @ref error::input_too_long before it is
+ called, whatever the input's type, public or secret (owner decision 29); an input whose size is
+ known at compile time and at most the bound skips the check. It is `noexcept` for the fixed
  byte results, and for a value codec as the value codec's `decode` is declared; the heap types
  allocate and are not. The operation is secret (D10) when
  `Value`'s `is_secret_v` or the value codec's `secret` says so: it then holds secure's timing
  guard, runs the format's secret arithmetic where it has one, and wipes the temporary it decodes
  into before it returns, by `secure::erase_secret`. A pair `F` does not convert stops the build with
- a message that the format does not convert this type, and an input the pair does not read (a byte
- input given to a decode of text, a value codec of bytes given a text) with one that names the
- input's type.
+ a message that the format does not convert this type; for a `Value` that declares its formats
+ (@ref value_formats), with design D10's one error, the declaration's reason, else the list's
+ assertion, else the assertion that no value codec of the pair decodes it. An input the pair does
+ not read stops it with one that names the input's type: a value codec of bytes given what is no
+ byte input says that it decodes from bytes, one of text given what is no text that it decodes
+ from text (ruling R25), and a decode into bytes given what is no text that the format does not
+ convert it.
 
  @tparam Value The type to decode into.
  @tparam F The format's type.
@@ -1023,7 +1084,8 @@ template <class Value, class F, class Input>
 [[nodiscard]] result<Value> decode(F const& format_value, Input const& input_value) noexcept(
     detail::typed_decode_is_noexcept<Value, F, Input>()) {
     constexpr bool secret = detail::secret_operation_v<F, Value, void>;
-    if constexpr (detail::value_decodable<Value, F>) {
+    if constexpr (detail::value_decodable<Value, F> &&
+                  !detail::declaration_refuses<direction::decode, Value, F>) {
         using value_type = value_codec<F, Value>;
         if (auto const configuration_error = detail::configuration_fault_of(format_value)) {
             return make_error_code(*configuration_error);
@@ -1047,11 +1109,12 @@ template <class Value, class F, class Input>
                                                           detail::bounded_text_view(input_value));
             }
         } else {
-            // The pair converts; this input is not what the value codec reads.
-            detail::refuse<Input, F>();
+            // The pair converts; this input is not what the value codec reads (ruling R25).
+            detail::refuse_input<Input, F, value_type::output>();
             return make_error_code(error::invalid_length);
         }
-    } else if constexpr (detail::byte_result<Value> && detail::has_codec<F>) {
+    } else if constexpr (detail::byte_result<Value> && detail::has_codec<F> &&
+                         !detail::value_decodable<Value, F>) {
         if constexpr (!detail::text_input<Input>) {
             // The pair converts; this input is not a text.
             detail::refuse<Input, F>();
@@ -1063,7 +1126,8 @@ template <class Value, class F, class Input>
             return detail::decode_as<Value, false>(format_value, input_value);
         }
     } else {
-        detail::refuse<Value, F>();
+        // A pair that does not convert: a declared type's by its declaration (design D10).
+        detail::refuse_conversion<direction::decode, Value, F>();
         return make_error_code(error::invalid_length);
     }
 }

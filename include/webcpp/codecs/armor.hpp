@@ -10,7 +10,9 @@
  by a line feed, which is what OpenSSL's `PEM_write_bio` writes. The label is configured by a call,
  `formats::armor("PUBLIC KEY")`, and held in the format value; a format with none decodes any, and
  `codecs::decode<formats::armor_parts>(formats::armor, text)` gives the label and the bytes. It
- composes: `over{formats::armor("PRIVATE KEY"), inner}` armors any bytes format's output.
+ composes: `over{formats::armor("PRIVATE KEY"), inner}` armors any bytes format's output. When the
+ label follows from what the bytes are, `formats::basic_armor<Label>` fixes it in the type
+ (`Label::value`), and its result is exactly as long as its longest text.
 
  Its structure is public (B45): the line endings, the optional final line ending, the boundaries
  and their positions, and the label; its base64 payload is read and written in constant time, on
@@ -144,7 +146,57 @@ struct armor_parts {
                            armor_parts const& second_parts) = default;
 };
 
+/**
+ RFC 7468's armor with the label `Label::value`, fixed by the type: no value of it holds another
+ label (D11).
+
+ It is the armor to name when the label follows from what the bytes are, as crypto's
+ PEM does: `codecs::over<formats::basic_armor<Label>, Inner>` writes and accepts that one label
+ through every verb, with no label in a value to be wrong.
+
+ It encodes exactly what `formats::armor(Label::value)` encodes and decodes exactly what that armor
+ accepts, another label refused with @ref error::invalid_prefix; the typed decode into
+ @ref armor_parts gives `Label::value`; it streams, composes with `over`, is constant time and keeps
+ secrets as `armor_t` does. It has no configuration and no encode fault: it always has its label.
+ Its bound is its label's: `max_encoded_size(n)` is the exact length of the armor of `n` bytes with
+ `Label::value`, so that the default result of `over{formats::basic_armor<Label>{}, inner}` over a
+ value codec of `max_encoded_size` `M` is exactly as long as the armor of `M` bytes (138 bytes under
+ `PRIVATE KEY`: `text<241>`, where `armor_t`'s bound over every label gives `text<347>`).
+
+ Naming the type checks nothing; its codec checks the label where the format is used: a label that
+ is empty, longer than 64 characters or outside RFC 7468's grammar stops the build there, "an
+ armor's label is 1 to 64 characters of RFC 7468's grammar".
+
+ @tparam Label A type with `static constexpr std::string_view value`, the label.
+*/
+template <class Label>
+struct basic_armor {
+    /** The format's name. */
+    static constexpr std::string_view name = "armor";
+};
+
 }  // namespace webcpp::codecs::formats
+
+namespace webcpp::codecs::detail {
+
+/**
+ Stops the build when `Label::value` is no label of RFC 7468's grammar of 1 to 64 characters. The
+ codec of `basic_armor<Label>` calls it from every member, its typed decode and its streams too, so
+ that a use of the format checks the label and naming the type checks nothing; it is a function,
+ not an assertion of the codec's class body, so that the core's probe of whether the format has a
+ codec, which instantiates that body, sees the codec and the use reports this message alone.
+*/
+template <class Label>
+constexpr void check_armor_label() noexcept {
+    static_assert(detail::armor_label_is_valid(Label::value),
+                  "webcpp::codecs: an armor's label is 1 to 64 characters of RFC 7468's grammar");
+}
+
+/** The armor configured with `Label::value`, through which `basic_armor<Label>` runs. */
+template <class Label>
+inline constexpr formats::armor_t armor_with_label = formats::armor(Label::value);
+
+}  // namespace webcpp::codecs::detail
 
 namespace webcpp::codecs {
 
@@ -1062,6 +1114,159 @@ struct stream_codec<formats::armor_t> {
         bool closed_ = false;
         /** The error every call returns until `reset`. */
         boost::system::error_code error_;
+    };
+};
+
+/**
+ The codec of the armor whose label is in its type: `armor_t`'s configured with `Label::value`, its
+ bounds those of that label. It has no configuration fault and no encode fault; each of its members
+ checks the label (`detail::check_armor_label`), which stops the build when it is not one of RFC
+ 7468's grammar of 1 to 64 characters.
+*/
+template <class Label>
+struct codec<formats::basic_armor<Label>> {
+    /** The armor's payload indexes no table by a data byte and branches on none. */
+    static constexpr bool constant_time = true;
+
+    /**
+     The exact size of the armor of `input_size` bytes with the type's label.
+
+     @param input_size The bytes.
+     @return The characters, `SIZE_MAX` when they do not fit, so that the core refuses the input
+     with @ref error::input_too_long before it reads it.
+    */
+    static constexpr std::size_t max_encoded_size(std::size_t input_size) noexcept {
+        detail::check_armor_label<Label>();
+        return detail::armor_text_size(Label::value.size(), input_size);
+    }
+
+    /**
+     A bound on the bytes of `text_size` characters, `armor_t`'s: those of as many base64 symbols.
+
+     @param text_size The characters.
+     @return The bytes, which never wrap.
+    */
+    static constexpr std::size_t max_decoded_size(std::size_t text_size) noexcept {
+        detail::check_armor_label<Label>();
+        return codec<formats::armor_t>::max_decoded_size(text_size);
+    }
+
+    /**
+     The exact size of the armor of `input_bytes` with the type's label.
+
+     @param input_bytes The bytes.
+     @return The characters, `SIZE_MAX` when they do not fit.
+    */
+    static constexpr std::size_t encoded_size(formats::basic_armor<Label> const& /*format_value*/,
+                                              std::span<std::uint8_t const> input_bytes) noexcept {
+        return max_encoded_size(input_bytes.size());
+    }
+
+    /**
+     The exact size of the bytes of `text_characters`, the whole text checked as `armor_t` checks
+     it with the type's label.
+
+     @param text_characters The text.
+     @return The bytes, or the text's fault as `armor_t`'s type says.
+    */
+    [[nodiscard]] static result<std::size_t> decoded_size(
+        formats::basic_armor<Label> const& /*format_value*/,
+        std::string_view text_characters) noexcept {
+        detail::check_armor_label<Label>();
+        return codec<formats::armor_t>::decoded_size(detail::armor_with_label<Label>,
+                                                     text_characters);
+    }
+
+    /**
+     Writes the armor of `input_bytes` with the type's label at the start of `output_characters`.
+
+     @param input_bytes The bytes.
+     @param output_characters The buffer.
+     @return The characters written, else @ref error::output_too_small, with nothing written.
+    */
+    [[nodiscard]] static result<std::size_t> encode(
+        formats::basic_armor<Label> const& /*format_value*/,
+        std::span<std::uint8_t const> input_bytes, std::span<char> output_characters) noexcept {
+        detail::check_armor_label<Label>();
+        return codec<formats::armor_t>::encode(detail::armor_with_label<Label>, input_bytes,
+                                               output_characters);
+    }
+
+    /**
+     Writes the bytes of `text_characters` at the start of `output_bytes`, after the whole text is
+     found valid with the type's label.
+
+     @param text_characters The text.
+     @param output_bytes The buffer, which must not overlap the text.
+     @return The bytes written, or the text's fault as `decoded_size` gives it, else
+     @ref error::output_too_small, with nothing written.
+    */
+    [[nodiscard]] static result<std::size_t> decode(
+        formats::basic_armor<Label> const& /*format_value*/, std::string_view text_characters,
+        std::span<std::uint8_t> output_bytes) noexcept {
+        detail::check_armor_label<Label>();
+        return codec<formats::armor_t>::decode(detail::armor_with_label<Label>, text_characters,
+                                               output_bytes);
+    }
+};
+
+/**
+ The typed decode of the armor whose label is in its type into its parts: `Label::value` and the
+ bytes. It decodes only, and allocates the bytes.
+*/
+template <class Label>
+struct value_codec<formats::basic_armor<Label>, formats::armor_parts> {
+    /** The encoding is a text. */
+    static constexpr output_kind output = output_kind::text;
+
+    /**
+     Decodes `text_characters` into its parts, the whole text checked first.
+
+     @param text_characters The text.
+     @return The parts, or the text's fault as the codec's `decoded_size` gives it.
+    */
+    [[nodiscard]] static result<formats::armor_parts> decode(
+        formats::basic_armor<Label> const& /*format_value*/, std::string_view text_characters) {
+        detail::check_armor_label<Label>();
+        return value_codec<formats::armor_t, formats::armor_parts>::decode(
+            detail::armor_with_label<Label>, text_characters);
+    }
+};
+
+/**
+ The stream codec of the armor whose label is in its type: `armor_t`'s encoder and decoder,
+ configured with `Label::value`.
+*/
+template <class Label>
+struct stream_codec<formats::basic_armor<Label>> {
+    /**
+     The stream encoder: `armor_t`'s, writing the type's label.
+
+     @tparam Options The stream's options.
+    */
+    template <stream_options Options>
+    class encoder : public stream_codec<formats::armor_t>::encoder<Options> {
+    public:
+        /** An encoder in `flow::needs_input`, writing the type's label. */
+        explicit encoder(formats::basic_armor<Label> const& /*format_value*/) noexcept
+            : stream_codec<formats::armor_t>::encoder<Options>(detail::armor_with_label<Label>) {
+            detail::check_armor_label<Label>();
+        }
+    };
+
+    /**
+     The stream decoder: `armor_t`'s, which accepts the type's label alone.
+
+     @tparam Options The stream's options.
+    */
+    template <stream_options Options>
+    class decoder : public stream_codec<formats::armor_t>::decoder<Options> {
+    public:
+        /** A decoder in `flow::needs_input`, which accepts the type's label. */
+        explicit decoder(formats::basic_armor<Label> const& /*format_value*/) noexcept
+            : stream_codec<formats::armor_t>::decoder<Options>(detail::armor_with_label<Label>) {
+            detail::check_armor_label<Label>();
+        }
     };
 };
 

@@ -11,18 +11,29 @@
 // errors, nesting, constant time, and the secret chain: the links' secret overloads run (ruling R7)
 // and the intermediate, in place and on the heap, is wiped, as secure's wipe seam records it, also
 // for a chain of a value codec made secret by its token alone.
+// The decode of a value under the inner value codec's decode bound (design D2, D3): from a text of
+// a dynamic size the intermediate is in place when the bound is at most 4096 bytes (no heap, the
+// decode noexcept), and from the chain's allocator of exactly the written size above it; an
+// intermediate past the bound is input_too_long before it is made (no allocation, no wipe, the
+// value codec not called), after the outer link's own error; the error is the direct decode's on
+// every path; a value codec with no decode bound, and the outer level of a chain of chains (R8),
+// keep the heap.
 
 #include "support/wipe_recorder.hpp"
 
 #include "support/counting.hpp"
 
+#include "support/allocators.hpp"
+#include "support/arena.hpp"
 #include "support/be16.hpp"
+#include "support/bounded_records.hpp"
 #include "support/letters.hpp"
 #include "support/saturating.hpp"
 #include "support/secret_tokens.hpp"
 #include "support/tagged_letters.hpp"
 
 #include <webcpp/codecs.hpp>
+#include <webcpp/codecs/armor.hpp>
 #include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/hex.hpp>
 #include <webcpp/secure/secret.hpp>
@@ -47,6 +58,7 @@ namespace over_test {
 namespace {
 
 namespace codecs = webcpp::codecs;
+namespace formats = webcpp::codecs::formats;
 namespace secure = webcpp::secure;
 namespace test = webcpp::codecs::test;
 namespace tokens = webcpp::codecs::tokens;
@@ -636,6 +648,411 @@ void a_secret_value_chain_runs_the_outer_links_secret_decode() {
     BOOST_TEST(test::wiped_of_size(2));
 }
 
+/** The hex of `input_bytes`, made before a test's window. */
+std::string hex_of(std::span<std::uint8_t const> input_bytes) {
+    return codecs::encode(formats::hex, input_bytes, tokens::return_string).value();
+}
+
+/** The armor of `input_bytes` under the label RECORD, made before a test's window. */
+std::string armor_of(std::span<std::uint8_t const> input_bytes) {
+    return codecs::encode(formats::armor("RECORD"), input_bytes, tokens::return_string).value();
+}
+
+/** `text` with each line feed a carriage return and a line feed. */
+std::string with_crlf(std::string_view text) {
+    std::string lines;
+    for (char const character : text) {
+        if (character == '\n') {
+            lines.push_back('\r');
+        }
+        lines.push_back(character);
+    }
+    return lines;
+}
+
+/** `text` without its final line feed. */
+std::string without_final_line_feed(std::string_view text) {
+    BOOST_TEST(text.ends_with('\n'));
+    return std::string{text.substr(0, text.size() - 1)};
+}
+
+/** The armor `text` whose last base64 symbol (the one before the padding) is `*`. */
+std::string with_bad_last_symbol(std::string_view text) {
+    std::string spoiled{text};
+    std::size_t position = spoiled.find("\n-----END");
+    BOOST_TEST(position != std::string::npos);
+    do {
+        --position;
+    } while (spoiled[position] == '=');
+    spoiled[position] = '*';
+    return spoiled;
+}
+
+/** The bytes<32> that holds `input_bytes`, made through hex's decode. */
+codecs::bytes<32> held_in_bytes_32(std::span<std::uint8_t const> input_bytes) {
+    std::string const digits = hex_of(input_bytes);
+    return codecs::decode<codecs::bytes<32>>(formats::hex, std::string_view{digits}).value();
+}
+
+/** The two chains of the decode bound's tests: over hex and over the armor RECORD. */
+auto hex_chain() noexcept {
+    return codecs::over{formats::hex, test::bounded};
+}
+
+/** The chain over the armor RECORD. */
+auto armor_chain() noexcept {
+    return codecs::over{formats::armor("RECORD"), test::bounded};
+}
+
+/** Decodes `text` through `chain` to the example record with no allocation and one call. */
+template <class Chain, class Text>
+void decodes_the_example_with_no_heap(char const* what, Chain const& chain, Text const& text) {
+    test::decode_calls<test::short_record> = 0;
+    test::expect_no_allocation(what, [&] {
+        auto const decoded = codecs::decode<test::short_record>(chain, text);
+        BOOST_TEST(decoded.has_value() &&
+                   decoded.value().held_bytes == test::record_example_content);
+    });
+    BOOST_TEST_EQ(test::decode_calls<test::short_record>, 1U);
+}
+
+void a_value_from_a_run_time_text_has_no_heap() {
+    // The spec's scenario: a run-time text decodes in place, under the value codec's bound of 16.
+    static_assert(noexcept(codecs::decode<test::short_record>(hex_chain(), std::string_view{})));
+    static_assert(noexcept(codecs::decode<test::short_record>(armor_chain(), std::string_view{})));
+    static_assert(noexcept(codecs::decode<test::short_record>(hex_chain(), std::string{})));
+    auto const hex_link = hex_chain();
+    auto const armor_link = armor_chain();
+    for (std::span<std::uint8_t const> const form : {
+             std::span<std::uint8_t const>{test::record_version_1_example},
+             std::span<std::uint8_t const>{test::record_version_2_example},
+         }) {
+        std::string const hex_text = hex_of(form);
+        std::string const armor_text = armor_of(form);
+        std::string const crlf_text = with_crlf(armor_text);
+        std::string const unterminated_text = without_final_line_feed(armor_text);
+        decodes_the_example_with_no_heap("hex, a string view", hex_link,
+                                         std::string_view{hex_text});
+        decodes_the_example_with_no_heap("hex, a string", hex_link, hex_text);
+        decodes_the_example_with_no_heap("armor, a string view", armor_link,
+                                         std::string_view{armor_text});
+        decodes_the_example_with_no_heap("armor, a string", armor_link, armor_text);
+        decodes_the_example_with_no_heap("armor, CRLF lines", armor_link,
+                                         std::string_view{crlf_text});
+        decodes_the_example_with_no_heap("armor, no final line feed", armor_link,
+                                         std::string_view{unterminated_text});
+    }
+}
+
+/** Refuses `text` through `chain` with `expected`, allocating nothing, the value codec uncalled. */
+template <class Value, class Chain>
+void refused_with_no_call(char const* what, Chain const& chain, std::string_view text,
+                          codecs::error expected) {
+    test::decode_calls<Value> = 0;
+    test::expect_no_allocation(what, [&] {
+        auto const refused = codecs::decode<Value>(chain, text);
+        BOOST_TEST(!refused.has_value() && refused.error() == expected);
+    });
+    BOOST_TEST_EQ(test::decode_calls<Value>, 0U);
+}
+
+void a_payload_past_the_bound_is_refused_before_the_intermediate() {
+    std::string const hex_text = hex_of(test::record_past_bound_example);
+    std::string const armor_text = armor_of(test::record_past_bound_example);
+    BOOST_TEST_EQ(hex_text.size(), 34U);
+    refused_with_no_call<test::short_record>("hex, 17 bytes", hex_chain(), hex_text,
+                                             codecs::error::input_too_long);
+    refused_with_no_call<test::short_record>("armor, 17 bytes", armor_chain(), armor_text,
+                                             codecs::error::input_too_long);
+    // No byte: the value codec's own invalid_length, the value codec called.
+    std::string const empty_armor = armor_of({});
+    test::decode_calls<test::short_record> = 0;
+    auto const hex_empty = codecs::decode<test::short_record>(hex_chain(), std::string_view{});
+    BOOST_TEST(!hex_empty.has_value() && hex_empty.error() == codecs::error::invalid_length);
+    auto const armor_empty =
+        codecs::decode<test::short_record>(armor_chain(), std::string_view{empty_armor});
+    BOOST_TEST(!armor_empty.has_value() && armor_empty.error() == codecs::error::invalid_length);
+    BOOST_TEST_EQ(test::decode_calls<test::short_record>, 2U);
+}
+
+void the_outer_link_errs_first() {
+    // Past the bound, the outer link's data error, found by its decoded_size, is the chain's.
+    std::string const hex_text = hex_of(test::record_past_bound_example);
+    refused_with_no_call<test::short_record>("hex, a last g", hex_chain(), hex_text + "g",
+                                             codecs::error::invalid_character);
+    refused_with_no_call<test::short_record>("hex, 35 digits", hex_chain(), hex_text + "0",
+                                             codecs::error::invalid_length);
+    std::string const spoiled = with_bad_last_symbol(armor_of(test::record_past_bound_example));
+    refused_with_no_call<test::short_record>("armor, a last *", armor_chain(), spoiled,
+                                             codecs::error::invalid_character);
+}
+
+void a_chain_at_fault_refuses_first() {
+    // preflight F20: a link's configuration fault is the chain's, before any data, any bound.
+    auto const at_fault = codecs::over{formats::armor("bad label!"), test::bounded};
+    std::string const valid_text = armor_of(test::record_version_1_example);
+    std::string const long_text = armor_of(test::record_past_bound_example);
+    refused_with_no_call<test::short_record>("a bad label, 12 bytes", at_fault, valid_text,
+                                             codecs::error::invalid_prefix);
+    refused_with_no_call<test::short_record>("a bad label, 17 bytes", at_fault, long_text,
+                                             codecs::error::invalid_prefix);
+}
+
+void a_static_text_takes_the_smaller_bound() {
+    auto const hex_link = hex_chain();
+    // The outer link's bound (12, 32) against the value codec's (16): the smaller is held.
+    static_assert(
+        codecs::detail::over_value_middle_bound<formats::hex_t, test::bounded_t, test::short_record,
+                                                codecs::detail::bounded_text<24>>() == 12);
+    static_assert(
+        codecs::detail::over_value_middle_bound<formats::hex_t, test::bounded_t, test::short_record,
+                                                codecs::detail::bounded_text<64>>() == 16);
+    static_assert(codecs::detail::over_value_middle_bound<formats::hex_t, test::bounded_t,
+                                                          test::short_record, std::string_view>() ==
+                  16);
+    static_assert(noexcept(codecs::decode<test::short_record>(hex_link, codecs::text<24>{})));
+    static_assert(noexcept(codecs::decode<test::short_record>(hex_link, codecs::text<64>{})));
+    auto const short_text = codecs::encode(formats::hex, test::record_version_1_example);
+    static_assert(std::is_same_v<decltype(short_text), codecs::result<codecs::text<24>> const>);
+    auto const wide_text =
+        codecs::encode(formats::hex, held_in_bytes_32(test::record_version_1_example));
+    static_assert(std::is_same_v<decltype(wide_text), codecs::result<codecs::text<64>> const>);
+    auto const long_text =
+        codecs::encode(formats::hex, held_in_bytes_32(test::record_past_bound_example));
+    BOOST_TEST_EQ(long_text.value().size(), 34U);
+    decodes_the_example_with_no_heap("hex, text<24>", hex_link, short_text.value());
+    decodes_the_example_with_no_heap("hex, text<64>", hex_link, wide_text.value());
+    test::decode_calls<test::short_record> = 0;
+    test::expect_no_allocation("hex, text<64> of 34 digits", [&] {
+        auto const refused = codecs::decode<test::short_record>(hex_link, long_text.value());
+        BOOST_TEST(!refused.has_value() && refused.error() == codecs::error::input_too_long);
+    });
+    BOOST_TEST_EQ(test::decode_calls<test::short_record>, 0U);
+    // The armor's bound on a text of N characters is base64's, 3 N / 4: below 16 for a text<20>,
+    // which no armor of a record fits, and above it for every armor's text<N> (one of 12 bytes is
+    // already some 50 characters), which the value codec's bound then holds in place.
+    auto const armor_link = armor_chain();
+    static_assert(codecs::detail::over_value_middle_bound<formats::armor_t, test::bounded_t,
+                                                          test::short_record,
+                                                          codecs::detail::bounded_text<20>>() ==
+                  15);
+    auto const armor_short_text =
+        codecs::encode(formats::armor("RECORD"), test::record_version_1_example);
+    auto const armor_wide_text =
+        codecs::encode(formats::armor("RECORD"), held_in_bytes_32(test::record_version_2_example));
+    using armor_short_view = std::remove_cvref_t<decltype(armor_short_text.value())>;
+    using armor_wide_view = std::remove_cvref_t<decltype(armor_wide_text.value())>;
+    static_assert(codecs::detail::over_value_middle_bound<formats::armor_t, test::bounded_t,
+                                                          test::short_record, armor_short_view>() ==
+                  16);
+    static_assert(codecs::detail::over_value_middle_bound<formats::armor_t, test::bounded_t,
+                                                          test::short_record, armor_wide_view>() ==
+                  16);
+    static_assert(noexcept(codecs::decode<test::short_record>(armor_link, armor_short_view{})));
+    static_assert(noexcept(codecs::decode<test::short_record>(armor_link, armor_wide_view{})));
+    decodes_the_example_with_no_heap("armor, the text of 12 bytes", armor_link,
+                                     armor_short_text.value());
+    decodes_the_example_with_no_heap("armor, the text of a bytes<32> of 16", armor_link,
+                                     armor_wide_text.value());
+}
+
+/**
+ Whether the wipes since the last `clear_wipes` are one of the intermediate, of `intermediate_size`
+ bytes, and else only of the record's own `secure::secret<8>` (the value codec's local record and
+ the result's moved-from one), so that no stray wipe of another size passes.
+*/
+bool wiped_the_intermediate_once(std::size_t intermediate_size) {
+    constexpr std::size_t record_size = test::record_example_content.size();
+    return test::wipes_of_size(intermediate_size) == 1 &&
+           test::wipes.count == 1 + test::wipes_of_size(record_size);
+}
+
+/** Decodes `text` into a `Value` through the hex chain and reports what it wiped. */
+template <class Value>
+codecs::result<Value> decoded_with_wipes(std::string_view text) {
+    test::clear_wipes();
+    return codecs::decode<Value>(hex_chain(), text);
+}
+
+void a_secret_intermediate_is_wiped_on_every_path() {
+    // Valid: the intermediate, of the form's size, wiped once.
+    std::string const version_2_text = hex_of(test::record_version_2_example);
+    auto const from_version_2 = decoded_with_wipes<test::sealed_record>(version_2_text);
+    BOOST_TEST(from_version_2.has_value() &&
+               std::ranges::equal(from_version_2.value().held_bytes.bytes(),
+                                  test::record_example_content));
+    BOOST_TEST(wiped_the_intermediate_once(test::record_version_2_size));
+    std::string const version_1_text = hex_of(test::record_version_1_example);
+    auto const from_version_1 = decoded_with_wipes<test::sealed_record>(version_1_text);
+    BOOST_TEST(from_version_1.has_value());
+    BOOST_TEST(wiped_the_intermediate_once(test::record_version_1_size));
+    // Refused by the value codec: the written intermediate wiped all the same.
+    std::array<std::uint8_t, test::record_version_1_size> wrong_prefix =
+        test::record_version_1_example;
+    wrong_prefix[0] = 0x31;
+    auto const refused = decoded_with_wipes<test::sealed_record>(hex_of(wrong_prefix));
+    BOOST_TEST(!refused.has_value() && refused.error() == codecs::error::invalid_prefix);
+    BOOST_TEST(wiped_the_intermediate_once(test::record_version_1_size));
+    // Refused by the outer link's decoded_size, and past the bound: no intermediate, no wipe.
+    std::string bad_digit = version_2_text;
+    bad_digit.back() = 'g';
+    auto const outer_refused = decoded_with_wipes<test::sealed_record>(bad_digit);
+    BOOST_TEST(!outer_refused.has_value() &&
+               outer_refused.error() == codecs::error::invalid_character);
+    BOOST_TEST_EQ(test::wipes.count, 0U);
+    auto const past =
+        decoded_with_wipes<test::sealed_record>(hex_of(test::record_past_bound_example));
+    BOOST_TEST(!past.has_value() && past.error() == codecs::error::input_too_long);
+    BOOST_TEST_EQ(test::wipes.count, 0U);
+    // A public value wipes nothing.
+    auto const public_record = decoded_with_wipes<test::short_record>(version_2_text);
+    BOOST_TEST(public_record.has_value());
+    BOOST_TEST_EQ(test::wipes.count, 0U);
+}
+
+void a_text_value_from_a_run_time_text_has_no_heap() {
+    // A value codec of text (short_text, both bounds 20): the intermediate is text, in place under
+    // the decode bound from a run-time text, and the decode noexcept.
+    static_assert(noexcept(codecs::decode<test::short_text>(hex_chain(), std::string_view{})));
+    constexpr std::string_view letters{"TwentyLettersOfTexts"};
+    static_assert(letters.size() == test::short_text_bound);
+    std::string const hex_text =
+        codecs::encode(formats::hex, letters, tokens::return_string).value();
+    auto const hex_link = hex_chain();
+    test::decode_calls<test::short_text> = 0;
+    test::expect_no_allocation("a short text, a string view", [&] {
+        auto const decoded = codecs::decode<test::short_text>(hex_link, std::string_view{hex_text});
+        BOOST_TEST(decoded.has_value() && decoded.value().view() == letters);
+    });
+    BOOST_TEST_EQ(test::decode_calls<test::short_text>, 1U);
+    // 21 letters: past the bound, refused before the intermediate, the value codec uncalled.
+    std::string const long_letters = std::string{letters} + "x";
+    std::string const long_text =
+        codecs::encode(formats::hex, std::string_view{long_letters}, tokens::return_string).value();
+    refused_with_no_call<test::short_text>("a short text, 21 letters", hex_link, long_text,
+                                           codecs::error::input_too_long);
+}
+
+void a_bound_above_the_cap_takes_the_allocator() {
+    // owner decision 30: 4097 bytes from the allocator, exactly; 4096 in place; 4098 refused first.
+    test::recording_resource arena;
+    auto const chain = codecs::over{formats::hex, test::bounded,
+                                    std::pmr::polymorphic_allocator<std::uint8_t>{&arena}};
+    static_assert(!noexcept(codecs::decode<test::wide_record>(chain, std::string_view{})));
+    static_assert(noexcept(codecs::decode<test::edge_record>(chain, std::string_view{})));
+    std::string const at_bound = hex_of(std::vector<std::uint8_t>(test::wide_record_bound, 0x5a));
+    std::string const past = hex_of(std::vector<std::uint8_t>(test::wide_record_bound + 1, 0x5a));
+    std::string const at_edge = hex_of(std::vector<std::uint8_t>(test::edge_record_bound, 0x5a));
+    auto const decoded = codecs::decode<test::wide_record>(chain, at_bound);
+    BOOST_TEST(decoded.has_value() && decoded.value().count == test::wide_record_bound);
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    BOOST_TEST(arena.allocation_count() == 1 &&
+               arena.allocation(0).size == test::wide_record_bound);
+    test::decode_calls<test::wide_record> = 0;
+    auto const refused = codecs::decode<test::wide_record>(chain, past);
+    BOOST_TEST(!refused.has_value() && refused.error() == codecs::error::input_too_long);
+    BOOST_TEST_EQ(test::decode_calls<test::wide_record>, 0U);
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    test::expect_no_allocation("an edge record", [&] {
+        auto const edge = codecs::decode<test::edge_record>(chain, at_edge);
+        BOOST_TEST(edge.has_value() && edge.value().count == test::edge_record_bound);
+    });
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    // Secret: the heap intermediate wiped before the allocator gets it back, refusal included.
+    test::wipe_checking_allocator<std::uint8_t> const checking;
+    auto const sealed_chain = codecs::over{formats::hex, test::bounded, checking};
+    test::wipe_state const& state = *checking.state();
+    test::clear_wipes();
+    auto const sealed = codecs::decode<test::sealed_wide_record>(sealed_chain, at_bound);
+    BOOST_TEST(sealed.has_value() && sealed.value().count == test::wide_record_bound);
+    BOOST_TEST_EQ(state.allocations, 1U);
+    BOOST_TEST_EQ(test::wipes_of_size(test::wide_record_bound), 1U);
+    std::vector<std::uint8_t> refused_bytes(test::wide_record_bound, 0x5a);
+    refused_bytes.front() = test::wide_record_refused_byte;
+    std::string const refused_text = hex_of(refused_bytes);
+    test::clear_wipes();
+    auto const sealed_refused =
+        codecs::decode<test::sealed_wide_record>(sealed_chain, refused_text);
+    BOOST_TEST(!sealed_refused.has_value() &&
+               sealed_refused.error() == codecs::error::invalid_prefix);
+    BOOST_TEST_EQ(state.allocations, 2U);
+    BOOST_TEST_EQ(test::wipes_of_size(test::wide_record_bound), 1U);
+    BOOST_TEST_EQ(state.deallocations, 2U);
+    BOOST_TEST_EQ(state.wiped_deallocations, 2U);
+    test::clear_wipes();
+    auto const sealed_past = codecs::decode<test::sealed_wide_record>(sealed_chain, past);
+    BOOST_TEST(!sealed_past.has_value() && sealed_past.error() == codecs::error::input_too_long);
+    BOOST_TEST_EQ(state.allocations, 2U);
+    BOOST_TEST_EQ(test::wipes.count, 0U);
+}
+
+/** The direct decode's error of `input_bytes` and the chains', from every text, agree. */
+template <class Value>
+void one_error_for(std::span<std::uint8_t const> input_bytes) {
+    auto const direct = codecs::decode<Value>(test::bounded, input_bytes);
+    BOOST_TEST(!direct.has_value() && direct.error() == codecs::error::input_too_long);
+    if (direct.has_value()) {
+        return;
+    }
+    std::string const hex_text = hex_of(input_bytes);
+    std::string const armor_text = armor_of(input_bytes);
+    codecs::bytes<32> const held = held_in_bytes_32(input_bytes);
+    auto const hex_fixed = codecs::encode(formats::hex, held);
+    auto const armor_fixed = codecs::encode(formats::armor("RECORD"), held);
+    test::decode_calls<Value> = 0;
+    for (auto const& chained : {
+             codecs::decode<Value>(hex_chain(), std::string_view{hex_text}),
+             codecs::decode<Value>(armor_chain(), std::string_view{armor_text}),
+             codecs::decode<Value>(hex_chain(), hex_fixed.value()),
+             codecs::decode<Value>(armor_chain(), armor_fixed.value()),
+         }) {
+        BOOST_TEST(!chained.has_value() && chained.error() == direct.error());
+    }
+    BOOST_TEST_EQ(test::decode_calls<Value>, 0U);
+}
+
+void one_error_whatever_the_path() {
+    one_error_for<test::short_record>(test::record_past_bound_example);
+    one_error_for<test::sealed_record>(test::record_past_bound_example);
+    // A bound below the largest valid input refuses it on every path.
+    one_error_for<test::tight_record>(test::record_version_2_example);
+}
+
+void a_value_codec_with_no_decode_bound_is_unchanged() {
+    // The spec's scenario: be16 states no decode bound, so a run-time text takes the heap.
+    test::recording_resource arena;
+    auto const chain = codecs::over{formats::hex, test::be16,
+                                    std::pmr::polymorphic_allocator<std::uint8_t>{&arena}};
+    static_assert(!noexcept(codecs::decode<test::number>(chain, std::string_view{})));
+    auto const decoded = codecs::decode<test::number>(chain, std::string_view{"a1b2"});
+    BOOST_TEST(decoded.has_value() && decoded.value() == test::number{0xa1b2});
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    BOOST_TEST(arena.allocation_count() == 1 && arena.allocation(0).size == 2);
+}
+
+void a_chain_of_chains_holds_the_inner_level_in_place() {
+    // R8: the outer chain's own value codec states no decode bound, so its intermediate (the armor
+    // text) comes from its allocator; the inner level's is in place under the record's bound.
+    using inner_chain = codecs::over<formats::armor_t, test::bounded_t>;
+    static_assert(!codecs::detail::has_decode_input_bound<
+                  codecs::value_codec<inner_chain, test::short_record>>);
+    test::recording_resource arena;
+    auto const chain = codecs::over{formats::hex, armor_chain(),
+                                    std::pmr::polymorphic_allocator<std::uint8_t>{&arena}};
+    std::string const armor_text = armor_of(test::record_version_2_example);
+    std::string const text =
+        codecs::encode(formats::hex, std::string_view{armor_text}, tokens::return_string).value();
+    test::decode_calls<test::short_record> = 0;
+    test::expect_no_allocation("a chain of chains, from the global heap", [&] {
+        auto const decoded = codecs::decode<test::short_record>(chain, std::string_view{text});
+        BOOST_TEST(decoded.has_value() &&
+                   decoded.value().held_bytes == test::record_example_content);
+    });
+    BOOST_TEST_EQ(test::decode_calls<test::short_record>, 1U);
+    BOOST_TEST_EQ(arena.allocation_count(), 1U);
+    BOOST_TEST(arena.allocation_count() == 1 && arena.allocation(0).size == armor_text.size());
+}
+
 }  // namespace
 }  // namespace over_test
 
@@ -654,5 +1071,16 @@ int main() {
     over_test::the_links_secret_overloads_run_in_a_secret_chain();
     over_test::a_secret_token_makes_a_value_chain_secret();
     over_test::a_secret_value_chain_runs_the_outer_links_secret_decode();
+    over_test::a_value_from_a_run_time_text_has_no_heap();
+    over_test::a_payload_past_the_bound_is_refused_before_the_intermediate();
+    over_test::the_outer_link_errs_first();
+    over_test::a_chain_at_fault_refuses_first();
+    over_test::a_static_text_takes_the_smaller_bound();
+    over_test::a_secret_intermediate_is_wiped_on_every_path();
+    over_test::a_text_value_from_a_run_time_text_has_no_heap();
+    over_test::a_bound_above_the_cap_takes_the_allocator();
+    over_test::one_error_whatever_the_path();
+    over_test::a_value_codec_with_no_decode_bound_is_unchanged();
+    over_test::a_chain_of_chains_holds_the_inner_level_in_place();
     return boost::report_errors();
 }

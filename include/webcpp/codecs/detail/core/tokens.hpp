@@ -16,6 +16,7 @@
 
 #include <webcpp/codecs/detail/core/contract.hpp>
 #include <webcpp/codecs/detail/core/results.hpp>
+#include <webcpp/codecs/detail/core/size_maximum.hpp>
 #include <webcpp/codecs/detail/core/sizes.hpp>
 #include <webcpp/secure/erase_secret.hpp>
 
@@ -239,13 +240,6 @@ private:
     Container* target_;
     std::size_t old_size_ = 0;
 };
-
-/**
- The most elements of a scratch in place of an operation into `assign_to`: past it, or when the
- bound is not known at compile time, the scratch is a container of the target's allocator (the
- owner's ruling).
-*/
-inline constexpr std::size_t in_place_scratch_limit = 4096;
 
 /**
  A token that replaces the content of a string or a vector with the result, and leaves it as it

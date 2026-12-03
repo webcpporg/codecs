@@ -3,6 +3,10 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAQIDBAUGBwgJCgsMDQ4PEBESExQV
 FhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QA==
 -----END PUBLIC KEY-----
 decoded: 91 DER bytes, equal: yes
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAQIDBAUGBwgJCgsMDQ4PEBESExQV
+FhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QA==
+-----END PUBLIC KEY-----
 CERTIFICATE: the prefix or label is not the format's
 any label: PUBLIC KEY, 91 bytes
 CRLF line ends: 91 bytes

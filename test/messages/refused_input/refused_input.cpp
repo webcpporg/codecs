@@ -6,14 +6,14 @@
 
 // A typed decode of a pair that converts, given an input the pair does not read, stops in the
 // core's refusal, whose requirement names the input's type and the format's type (ruling R2): a
-// type that is no text given to a decode into bytes, and a type that is no byte input given to a
-// value codec of bytes.
+// type that is no text given to a decode into bytes (the format does not convert it), and a type
+// that is no byte input given to a value codec of bytes (it decodes from bytes, ruling R25).
 
 // clang's -verify reads a directive from one comment line: wrapped, it checks nothing, so the
 // whole text stays on one line.
 // clang-format off
 // expected-error@webcpp/codecs/detail/core/contract.hpp:* {{static assertion failed due to requirement 'webcpp::codecs::detail::converts<not_an_input, webcpp::codecs::test::letters_t>': webcpp::codecs: this format does not convert this type; include the format's header, or specialize webcpp::codecs::value_codec for the format and the type}}
-// expected-error@webcpp/codecs/detail/core/contract.hpp:* {{static assertion failed due to requirement 'webcpp::codecs::detail::converts<not_an_input, webcpp::codecs::test::be16_t>': webcpp::codecs: this format does not convert this type; include the format's header, or specialize webcpp::codecs::value_codec for the format and the type}}
+// expected-error@webcpp/codecs/detail/core/contract.hpp:* {{static assertion failed due to requirement 'webcpp::codecs::detail::converts<not_an_input, webcpp::codecs::test::be16_t>': webcpp::codecs: this value codec decodes from bytes: a std::span<std::uint8_t const>, or a byte input}}
 // clang-format on
 
 #include "../../support/be16.hpp"

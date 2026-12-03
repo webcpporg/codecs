@@ -18,11 +18,17 @@
 // support/armor_reference.hpp, `char` signed (Review Focus 1); random armors against the
 // reference; empty input in every form (Review Focus 3: the armor of no bytes is the two boundary
 // lines); the bounds saturating at SIZE_MAX (Review Focus 2); over{armor("PUBLIC KEY"), hex}.
+// The armor whose label is in its type, formats::basic_armor<L> (D11), runs every check above with
+// a configured label through basic_armor of the same label (support/armor_labels.hpp), to the same
+// text, bytes and error; the certificate example under basic_armor<public_key_label> is
+// invalid_prefix; its parts give its label; its bound is exact (text<241> over a value codec of 138
+// bytes under PRIVATE KEY, text<347> through armor("PRIVATE KEY"), Review Focus 11).
 // Input and output must not overlap (Review Focus 4 does not apply).
 
 #include "support/counting.hpp"
 
 #include "support/armor_files.hpp"
+#include "support/armor_labels.hpp"
 #include "support/armor_reference.hpp"
 #include "support/samples.hpp"
 
@@ -47,6 +53,70 @@
 #include <string_view>
 #include <type_traits>
 #include <vector>
+
+// A value codec of the tests' own whose encoding is 138 bytes (P-256's PKCS#8 length), for the
+// capacity of over{basic_armor<private_key_label>{}, bounded_138} (Review Focus 11).
+namespace webcpp::codecs::test {
+namespace {
+
+/** The format of a 138-byte record. */
+struct bounded_138_t {
+    /** The format's name. */
+    static constexpr std::string_view name = "bounded 138";
+};
+
+/** The format value. */
+constexpr bounded_138_t bounded_138{};
+
+/** A record of 138 bytes. */
+struct record_138 {
+    /** The bytes. */
+    std::array<std::uint8_t, 138> held_bytes{};
+};
+
+}  // namespace
+}  // namespace webcpp::codecs::test
+
+namespace webcpp::codecs {
+
+/** A record's 138 bytes, as they are. */
+template <>
+struct value_codec<test::bounded_138_t, test::record_138> {
+    /** Bytes. */
+    static constexpr output_kind output = output_kind::bytes;
+    /** The 138 bytes. */
+    static constexpr std::size_t max_encoded_size = 138;
+
+    /** The 138 bytes. */
+    static constexpr std::size_t encoded_size(test::bounded_138_t const& /*format*/,
+                                              test::record_138 const& /*held_value*/) noexcept {
+        return 138;
+    }
+
+    /** Writes the 138 bytes. */
+    [[nodiscard]] static result<std::size_t> encode(test::bounded_138_t const& /*format*/,
+                                                    test::record_138 const& held_value,
+                                                    std::span<std::uint8_t> output_bytes) noexcept {
+        if (output_bytes.size() < 138) {
+            return error::output_too_small;
+        }
+        std::ranges::copy(held_value.held_bytes, output_bytes.begin());
+        return std::size_t{138};
+    }
+
+    /** Reads the 138 bytes. */
+    [[nodiscard]] static result<test::record_138> decode(
+        test::bounded_138_t const& /*format*/, std::span<std::uint8_t const> input_bytes) noexcept {
+        if (input_bytes.size() != 138) {
+            return error::invalid_length;
+        }
+        test::record_138 decoded;
+        std::ranges::copy(input_bytes, decoded.held_bytes.begin());
+        return decoded;
+    }
+};
+
+}  // namespace webcpp::codecs
 
 namespace {
 
@@ -168,6 +238,90 @@ static_assert(codecs::decodable<formats::armor_parts, formats::armor_t>);
 static_assert(!codecs::encodable<formats::armor_parts, formats::armor_t>);
 static_assert(decltype(formats::armor_parts{}.label)::capacity() == 64);
 
+// The armor whose label is in its type (D11): a format of no state, named "armor", constant time,
+// with no configuration and no encode fault; naming it with any label checks nothing (F10).
+using test::certificate_label;
+using test::private_key_label;
+using test::public_key_label;
+using public_key_armor = formats::basic_armor<public_key_label>;
+using private_key_armor = formats::basic_armor<private_key_label>;
+using public_key_codec = codecs::codec<public_key_armor>;
+using private_key_codec = codecs::codec<private_key_armor>;
+static_assert(codecs::format<public_key_armor>);
+static_assert(public_key_armor::name == "armor");
+static_assert(std::is_empty_v<public_key_armor> && std::is_trivially_copyable_v<public_key_armor>);
+static_assert(public_key_codec::constant_time);
+static_assert(!codecs::detail::has_configuration_fault<public_key_armor>);
+static_assert(!codecs::detail::has_encode_fault<public_key_armor>);
+static_assert(codecs::decodable<formats::armor_parts, public_key_armor>);
+static_assert(!codecs::encodable<formats::armor_parts, public_key_armor>);
+
+/** A label of 65 characters, outside the grammar. */
+struct label_of_65 {
+    /** The label. */
+    static constexpr std::string_view value = label_65;
+};
+
+static_assert(sizeof(formats::basic_armor<label_of_65>) == 1 &&
+              !detail::armor_label_is_valid(label_of_65::value));
+
+/** A label that is declared and never defined: naming or probing a codec checks nothing. */
+struct undeclared_label;
+
+// Naming the armor and probing its codec checks no label (crypto's pem_t relies on it): the label
+// is checked where a member is used.
+static_assert(codecs::detail::has_codec<formats::basic_armor<label_of_65>>);
+static_assert(codecs::detail::has_codec<formats::basic_armor<undeclared_label>>);
+// Its bound is its label's, exact: the armor of 0, 1, 48, 49, 91 and 138 bytes, where armor_t's
+// counts a label of 64 characters; its decode bound is armor_t's.
+static_assert(public_key_codec::max_encoded_size(0) == 52);
+static_assert(public_key_codec::max_encoded_size(91) == 178);
+static_assert(private_key_codec::max_encoded_size(0) == 54);
+static_assert(private_key_codec::max_encoded_size(1) == 59);
+static_assert(private_key_codec::max_encoded_size(48) == 119);
+static_assert(private_key_codec::max_encoded_size(49) == 124);
+static_assert(private_key_codec::max_encoded_size(138) == 241);
+static_assert(armor_codec::max_encoded_size(138) == 347);
+static_assert(public_key_codec::max_encoded_size(size_maximum) == size_maximum);
+static_assert(public_key_codec::max_decoded_size(52) == armor_codec::max_decoded_size(52));
+static_assert(public_key_codec::max_decoded_size(size_maximum) ==
+              armor_codec::max_decoded_size(size_maximum));
+
+/** Whether the bound of `n` bytes equals the encoded size of `n` bytes, through both labels. */
+template <std::size_t N>
+constexpr bool exact_bound() {
+    std::array<std::uint8_t, N> const bytes{};
+    return codecs::encoded_size(private_key_armor{}, bytes) ==
+               private_key_codec::max_encoded_size(N) &&
+           codecs::encoded_size(public_key_armor{}, bytes) ==
+               public_key_codec::max_encoded_size(N) &&
+           codecs::encoded_size(formats::armor("PRIVATE KEY"), bytes) ==
+               private_key_codec::max_encoded_size(N);
+}
+
+static_assert(exact_bound<0>() && exact_bound<1>() && exact_bound<48>() && exact_bound<49>() &&
+              exact_bound<138>());
+// The default results: exactly the armor's length for a size known at compile time.
+static_assert(
+    std::is_same_v<decltype(codecs::encode(public_key_armor{}, std::array<std::uint8_t, 91>{})),
+                   codecs::result<codecs::text<178>>>);
+static_assert(std::is_same_v<decltype(codecs::encode(formats::armor("PUBLIC KEY"),
+                                                     std::array<std::uint8_t, 91>{})),
+                             codecs::result<codecs::text<286>>>);
+static_assert(std::is_same_v<decltype(codecs::decode(public_key_armor{},
+                                                     std::declval<codecs::text<178> const&>())),
+                             codecs::result<codecs::bytes<133>>>);
+// Review Focus 11: over a value codec of max_encoded_size 138, the result is the armor of 138 bytes
+// under its label, where the configured armor's is the armor of 138 bytes under any label.
+static_assert(
+    std::is_same_v<decltype(codecs::encode(codecs::over{private_key_armor{}, test::bounded_138},
+                                           test::record_138{})),
+                   codecs::result<codecs::text<241>>>);
+static_assert(std::is_same_v<decltype(codecs::encode(codecs::over{formats::armor("PRIVATE KEY"),
+                                                                  test::bounded_138},
+                                                     test::record_138{})),
+                             codecs::result<codecs::text<347>>>);
+
 /** `text` with `inserted` at `place`. */
 std::string inserted_at(std::string_view text, std::size_t place, std::string_view inserted) {
     std::string changed{text};
@@ -176,18 +330,20 @@ std::string inserted_at(std::string_view text, std::size_t place, std::string_vi
 }
 
 /**
- Checks that `format` refuses `text` with `expected` in every form of decode, writing nothing, and,
- unless `configured_fault`, that the plain reference agrees.
+ Checks that `format`, an armor_t or a basic_armor, refuses `text` with `expected` in every form of
+ decode, writing nothing, and, unless `configured_fault`, that the plain reference agrees.
 */
-void expect_refusal(formats::armor_t const& format, std::string_view text, codecs::error expected,
-                    bool configured_fault = false) {
+template <class Format>
+void expect_refusal_by(Format const& format, std::string_view text, codecs::error expected,
+                       bool configured_fault) {
+    using format_codec = codecs::codec<Format>;
     auto const defaulted = codecs::decode(format, text);
     BOOST_TEST(!defaulted.has_value() && defaulted.error() == expected);
     if (!configured_fault) {
-        auto const size = armor_codec::decoded_size(format, text);
+        auto const size = format_codec::decoded_size(format, text);
         BOOST_TEST(!size.has_value() && size.error() == expected);
         std::array<std::uint8_t, 128> codec_buffer{};
-        auto const codec_written = armor_codec::decode(format, text, std::span{codec_buffer});
+        auto const codec_written = format_codec::decode(format, text, std::span{codec_buffer});
         BOOST_TEST(!codec_written.has_value() && codec_written.error() == expected);
     }
     std::array<std::uint8_t, 128> buffer{};
@@ -204,7 +360,7 @@ void expect_refusal(formats::armor_t const& format, std::string_view text, codec
     auto const parts = codecs::decode<formats::armor_parts>(format, text);
     BOOST_TEST(!parts.has_value() && parts.error() == expected);
     if (!configured_fault) {
-        auto const reference = test::reference_armor_decode(text, format.label());
+        auto const reference = test::reference_armor_decode(text, test::label_of_format(format));
         if (!BOOST_TEST(reference.fault == std::optional{expected})) {
             std::printf("refused text: [%.*s]\n", static_cast<int>(text.size()), text.data());
         }
@@ -212,17 +368,46 @@ void expect_refusal(formats::armor_t const& format, std::string_view text, codec
 }
 
 /**
- Checks that `format` decodes `text` to `expected` in the buffer, token, default and typed forms,
- its parts giving `label`, and that the reference agrees.
+ Calls `check` with the basic_armor of `format`'s label (D11), when `format` holds a valid one: the
+ armor whose label is in its type is checked on every input the configured armor is.
 */
-void expect_decodes(formats::armor_t const& format, std::string_view text,
-                    std::span<std::uint8_t const> expected, std::string_view label) {
+template <class Check>
+void with_its_basic_armor(formats::armor_t const& format, Check const& check) {
+    if (format.label().empty() || codecs::detail::configuration_fault_of(format)) {
+        return;
+    }
+    bool const known = test::with_basic_armor(format.label(), check);
+    if (!BOOST_TEST(known)) {
+        std::printf("no label type for [%.*s]\n", static_cast<int>(format.label().size()),
+                    format.label().data());
+    }
+}
+
+/**
+ Checks that `format` refuses `text` with `expected` in every form of decode, writing nothing, and,
+ unless `configured_fault`, that the plain reference agrees; the basic_armor of its label the same.
+*/
+void expect_refusal(formats::armor_t const& format, std::string_view text, codecs::error expected,
+                    bool configured_fault = false) {
+    expect_refusal_by(format, text, expected, configured_fault);
+    with_its_basic_armor(format, [&](auto const& basic) {
+        expect_refusal_by(basic, text, expected, configured_fault);
+    });
+}
+
+/**
+ Checks that `format`, an armor_t or a basic_armor, decodes `text` to `expected` in the buffer,
+ token, default and typed forms, its parts giving `label`, and that the reference agrees.
+*/
+template <class Format>
+void expect_decodes_by(Format const& format, std::string_view text,
+                       std::span<std::uint8_t const> expected, std::string_view label) {
     auto const defaulted = codecs::decode(format, text);
     if (!BOOST_TEST(defaulted.has_value() && std::ranges::equal(defaulted.value(), expected))) {
         std::printf("not decoded: [%.*s]\n", static_cast<int>(text.size()), text.data());
         return;
     }
-    auto const size = armor_codec::decoded_size(format, text);
+    auto const size = codecs::codec<Format>::decoded_size(format, text);
     BOOST_TEST(size.has_value() && size.value() == expected.size());
     BOOST_TEST(codecs::max_decoded_size(format, text) >= expected.size());
     std::vector<std::uint8_t> buffer(expected.size() + 1, 0x5a);
@@ -244,18 +429,29 @@ void expect_decodes(formats::armor_t const& format, std::string_view text,
     auto const parts = codecs::decode<formats::armor_parts>(format, text);
     BOOST_TEST(parts.has_value() && parts->label.view() == label &&
                std::ranges::equal(parts->data, expected));
-    auto const reference = test::reference_armor_decode(text, format.label());
+    auto const reference = test::reference_armor_decode(text, test::label_of_format(format));
     BOOST_TEST(!reference.fault.has_value() && reference.label == label &&
                std::ranges::equal(reference.bytes, expected));
 }
 
 /**
- Checks that `bytes` encode under `label` to `text` in every form of encode, and that the
- reference writes the same text.
+ Checks that `format` decodes `text` to `expected` in the buffer, token, default and typed forms,
+ its parts giving `label`, and that the reference agrees; the basic_armor of its label the same.
 */
-void expect_encodes(std::string_view label, std::span<std::uint8_t const> bytes,
-                    std::string_view text) {
-    auto const format = formats::armor(label);
+void expect_decodes(formats::armor_t const& format, std::string_view text,
+                    std::span<std::uint8_t const> expected, std::string_view label) {
+    expect_decodes_by(format, text, expected, label);
+    with_its_basic_armor(
+        format, [&](auto const& basic) { expect_decodes_by(basic, text, expected, label); });
+}
+
+/**
+ Checks that `format`, an armor_t or a basic_armor of `label`, encodes `bytes` to `text` in every
+ form of encode.
+*/
+template <class Format>
+void expect_encodes_by(Format const& format, std::span<std::uint8_t const> bytes,
+                       std::string_view text) {
     auto const encoded =
         codecs::encode(format, std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
     BOOST_TEST(encoded.has_value() && encoded.value() == text);
@@ -273,6 +469,17 @@ void expect_encodes(std::string_view label, std::span<std::uint8_t const> bytes,
     std::string appended{"x"};
     BOOST_TEST(codecs::encode(format, bytes, tokens::append_to(appended)).has_value());
     BOOST_TEST(appended == "x" + std::string{text});
+}
+
+/**
+ Checks that `bytes` encode under `label` to `text` in every form of encode, through armor(label)
+ and the basic_armor of the label, and that the reference writes the same text.
+*/
+void expect_encodes(std::string_view label, std::span<std::uint8_t const> bytes,
+                    std::string_view text) {
+    auto const format = formats::armor(label);
+    expect_encodes_by(format, bytes, text);
+    with_its_basic_armor(format, [&](auto const& basic) { expect_encodes_by(basic, bytes, text); });
     BOOST_TEST(test::reference_armor_encode(label, bytes) == text);
 }
 
@@ -499,13 +706,14 @@ void encode_with_no_label() {
 }
 
 /**
- Checks the reading of `text` by `format` against the plain reference: the same fault, or the same
- bytes, through decode and decoded_size.
+ Checks the reading of `text` by `format`, an armor_t or a basic_armor, against the plain
+ reference: the same fault, or the same bytes, through decode and decoded_size.
 */
-void expect_the_reference_reading(formats::armor_t const& format, std::string_view text) {
+template <class Format>
+void expect_the_reference_reading_by(Format const& format, std::string_view text) {
     test::armor_reference_reading const reference =
-        test::reference_armor_decode(text, format.label());
-    auto const size = armor_codec::decoded_size(format, text);
+        test::reference_armor_decode(text, test::label_of_format(format));
+    auto const size = codecs::codec<Format>::decoded_size(format, text);
     std::vector<std::uint8_t> buffer(codecs::max_decoded_size(format, text));
     auto const written = codecs::decode(format, text, std::span{buffer});
     if (reference.fault) {
@@ -521,6 +729,16 @@ void expect_the_reference_reading(formats::armor_t const& format, std::string_vi
     BOOST_TEST(written.has_value() && written.value() == reference.bytes.size());
     BOOST_TEST(
         std::ranges::equal(std::span{buffer}.first(reference.bytes.size()), reference.bytes));
+}
+
+/**
+ Checks the reading of `text` by `format` against the plain reference; the basic_armor of its label
+ the same.
+*/
+void expect_the_reference_reading(formats::armor_t const& format, std::string_view text) {
+    expect_the_reference_reading_by(format, text);
+    with_its_basic_armor(format,
+                         [&](auto const& basic) { expect_the_reference_reading_by(basic, text); });
 }
 
 /**
@@ -685,6 +903,104 @@ void a_private_key_into_a_secret_type() {
             .error() == codecs::error::invalid_prefix);
 }
 
+/**
+ The armor whose label is in its type (D11) beside the configured one: the spec's "The same text as
+ the configured armor" on OpenSSL's P-256 key, "Another label" on RFC 7468's certificate example,
+ and the typed decode into its parts giving the type's label.
+*/
+void the_same_text_and_another_label() {
+    std::vector<test::armor_vector> const vectors = test::read_armor_vectors();
+    test::armor_vector const& openssl_key = named_vector(vectors, "openssl-p256-spki");
+    test::armor_vector const& certificate = named_vector(vectors, "rfc7468-figure-06-certificate");
+    // The same text as armor("PUBLIC KEY"), OpenSSL's, and both decode it to the DER.
+    auto const typed_text = codecs::encode(public_key_armor{}, openssl_key.der);
+    auto const configured_text = codecs::encode(formats::armor("PUBLIC KEY"), openssl_key.der);
+    BOOST_TEST(typed_text.has_value() && configured_text.has_value() &&
+               typed_text.value() == configured_text.value() &&
+               typed_text.value() == openssl_key.text);
+    auto const typed_der = codecs::decode(public_key_armor{}, openssl_key.text);
+    BOOST_TEST(typed_der.has_value() && typed_der.value() == openssl_key.der);
+    // Another label: RFC 7468's certificate example is invalid_prefix, and decodes under its own.
+    auto const refused = codecs::decode(public_key_armor{}, certificate.text);
+    BOOST_TEST(!refused.has_value() && refused.error() == codecs::error::invalid_prefix);
+    auto const certificate_der =
+        codecs::decode(formats::basic_armor<certificate_label>{}, certificate.text);
+    BOOST_TEST(certificate_der.has_value() && certificate_der.value() == certificate.der);
+    // The parts give the type's label.
+    auto const parts = codecs::decode<formats::armor_parts>(public_key_armor{}, openssl_key.text);
+    BOOST_TEST(parts.has_value() && parts->label.view() == "PUBLIC KEY" &&
+               parts->data == openssl_key.der);
+}
+
+/**
+ The armor whose label is in its type keeps secrets as armor_t does: a PRIVATE KEY payload into a
+ secret type, another label refused; its fixed forms allocate nothing.
+*/
+void a_secret_and_no_heap_through_the_type() {
+    std::vector<std::uint8_t> const key{0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03};
+    auto const key_text = codecs::encode(private_key_armor{}, key);
+    BOOST_TEST(key_text.has_value() &&
+               key_text.value() == codecs::encode(formats::armor("PRIVATE KEY"), key).value());
+    auto const secret =
+        codecs::decode<codecs::secret_byte_vector>(private_key_armor{}, key_text.value());
+    BOOST_TEST(secret.has_value() && std::ranges::equal(secret->view(), key));
+    auto const secret_refused =
+        codecs::decode<codecs::secret_byte_vector>(public_key_armor{}, key_text.value());
+    BOOST_TEST(!secret_refused.has_value() &&
+               secret_refused.error() == codecs::error::invalid_prefix);
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
+    auto const encoded = codecs::encode(public_key_armor{}, digest);
+    static_assert(std::is_same_v<decltype(encoded), codecs::result<codecs::text<97>> const>);
+    bool volatile verdict = false;
+    test::expect_no_allocation("the basic armor's fixed forms", [&] {
+        auto const text = codecs::encode(public_key_armor{}, digest);
+        auto const back = codecs::decode(public_key_armor{}, text.value());
+        auto const into_array = codecs::decode<std::array<std::uint8_t, 32>>(
+            public_key_armor{}, encoded.value().view());
+        std::size_t const back_size = back.has_value() ? back->size() : 0;
+        verdict = text.has_value() && text->size() == 97 && back_size == 32 &&
+                  into_array.has_value() && into_array.value() == digest;
+    });
+    BOOST_TEST(verdict);
+}
+
+/**
+ The armor whose label is in its type composes: over{basic_armor, hex} writes
+ over{armor("PUBLIC KEY"), hex}'s text; Review Focus 11: the armor of 138 bytes under PRIVATE KEY
+ fills text<241> exactly, the text<347> of the configured armor's chain, and every size's text is
+ as long as the bound.
+*/
+void composition_and_the_exact_capacity() {
+    std::vector<std::uint8_t> const bytes = test::random_bytes(40);
+    auto const chain = codecs::over{public_key_armor{}, formats::hex};
+    auto const chain_text = codecs::encode(chain, bytes);
+    auto const configured_chain = codecs::over{formats::armor("PUBLIC KEY"), formats::hex};
+    BOOST_TEST(chain_text.has_value() &&
+               chain_text.value() == codecs::encode(configured_chain, bytes).value());
+    auto const chain_back = codecs::decode(chain, chain_text.value());
+    BOOST_TEST(chain_back.has_value() && chain_back.value() == bytes);
+    auto const chain_refused =
+        codecs::decode(codecs::over{private_key_armor{}, formats::hex}, chain_text.value());
+    BOOST_TEST(!chain_refused.has_value() &&
+               chain_refused.error() == codecs::error::invalid_prefix);
+    test::record_138 record{};
+    std::vector<std::uint8_t> const record_bytes = test::random_bytes(record.held_bytes.size());
+    std::ranges::copy(record_bytes, record.held_bytes.begin());
+    auto const exact = codecs::encode(codecs::over{private_key_armor{}, test::bounded_138}, record);
+    auto const wide =
+        codecs::encode(codecs::over{formats::armor("PRIVATE KEY"), test::bounded_138}, record);
+    BOOST_TEST(exact.has_value() && exact->size() == 241 && wide.has_value() &&
+               exact->view() == wide->view());
+    auto const record_back = codecs::decode<test::record_138>(
+        codecs::over{private_key_armor{}, test::bounded_138}, exact->view());
+    BOOST_TEST(record_back.has_value() && record_back->held_bytes == record.held_bytes);
+    for (std::size_t const size :
+         {std::size_t{0}, std::size_t{1}, std::size_t{48}, std::size_t{49}, std::size_t{138}}) {
+        auto const text = codecs::encode(private_key_armor{}, test::random_bytes(size));
+        BOOST_TEST(text.has_value() && text->size() == private_key_codec::max_encoded_size(size));
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -698,5 +1014,8 @@ int main() {
     empty_input_in_every_form();
     the_fixed_forms_allocate_nothing();
     over_the_armor();
+    the_same_text_and_another_label();
+    a_secret_and_no_heap_through_the_type();
+    composition_and_the_exact_capacity();
     return boost::report_errors();
 }

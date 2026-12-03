@@ -26,6 +26,8 @@ webcpp.example rfc4648.cpp ;
 webcpp.example tokens.cpp ;
 webcpp.example results.cpp ;
 webcpp.example over_chain.cpp ;
+webcpp.example over_value.cpp ;
+webcpp.example value_formats.cpp ;
 webcpp.example stream_flow.cpp ;
 # The allocator that cannot give the memory throws std::bad_alloc, which the
 # program catches.

@@ -29,7 +29,7 @@ codecs allocates through it and through nothing else.
 | `over` with a static bound
 | nothing
 
-| `over` with a bound that is not static
+| `over` with a bound that is not static, a decode under a decode bound of at most 4096 bytes aside
 | its allocator, for the intermediate
 
 | the stream transformers of the native formats, `pipe`, `drain`, and `each` and `buffered` with `codecs::capacity<N>`
@@ -103,6 +103,11 @@ adds no handling.
 
 * The allocator of `over` is for its intermediate alone. The allocator of a
   token is for its result alone. Neither is the other's.
+* The allocator of `over` is not used for a decode whose value codec states
+  a `max_decode_input_size` of at most 4096 bytes: its intermediate is in place,
+  whatever the text's type, and an input past the bound is `input_too_long` before
+  anything is made. A bound above 4096 bytes takes the intermediate, of the exact
+  size written, from the allocator.
 * A `std::pmr::monotonic_buffer_resource` never gives memory back: an encode of a
   megabyte through an arena of a kilobyte throws once, and a loop that reuses the
   arena must release it.

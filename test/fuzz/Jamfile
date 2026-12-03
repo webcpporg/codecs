@@ -74,6 +74,13 @@ codecs-fuzz hex ;
 # over{hex, hex}: the RFC's texts twice encoded, an inner text in upper case,
 # and each link's faults.
 codecs-fuzz over ;
+# A value decoded through over under its value codec's decode bound (design
+# D7): over{hex, test::bounded} or over{armor("RECORD"), test::bounded}, the
+# split seed's first byte even or odd choosing; the record's two forms of 12
+# and 16 bytes in each link, no byte, 17 bytes, 35 hex digits ending in g, an
+# armor with CRLF lines, and an armor of 17 bytes whose last symbol is bad,
+# each file named so that its seed's first byte chooses the link it is for.
+codecs-fuzz over_value ;
 
 # base32 and base32hex: RFC 4648's texts with the padding and without it, in
 # either case, the symbols of each alphabet and the other's, non-zero trailing
@@ -138,6 +145,6 @@ codecs-fuzz percent : <library>/webcpp/codecs//percent ;
 # lines as the format writes them, under the label the parts decode returned.
 codecs-fuzz armor ;
 
-webcpp.lane fuzz : hex_fuzz over_fuzz base32_fuzz base32hex_fuzz base64_fuzz base64url_fuzz
-    bech32_fuzz bech32m_fuzz bech32_words_fuzz base58_fuzz base58_with_checksum_fuzz percent_fuzz
-    armor_fuzz : native ;
+webcpp.lane fuzz : hex_fuzz over_fuzz over_value_fuzz base32_fuzz base32hex_fuzz base64_fuzz
+    base64url_fuzz bech32_fuzz bech32m_fuzz bech32_words_fuzz base58_fuzz base58_with_checksum_fuzz
+    percent_fuzz armor_fuzz : native ;

@@ -1,0 +1,7 @@
+-----BEGIN RECORD-----
+MAoCABAREhMUFRYX
+-----END RECORD-----
+decoded: equal
+16 bytes: decoded
+17 bytes: the input is longer than the format or the buffer allows
+decoded with no heap: yes

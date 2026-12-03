@@ -385,6 +385,24 @@ A label given to the call that is longer than 64 characters or outside the
 grammar is a fault of the configuration, `invalid_prefix` before anything is
 read.
 
+*A label that is in the type.* When the label follows from what the bytes are, as
+a public key's does, a program names it in the type and holds no value that could
+be wrong: `formats::basic_armor<Label>`, where `Label::value` is a
+`std::string_view`, the label. It encodes what `formats::armor("PUBLIC KEY")`
+encodes and decodes what that armor accepts, any other label being
+`invalid_prefix`, and it streams, composes and keeps secrets as the armor does.
+Its capacity is exact: the bound of `over{formats::basic_armor<Label>{}, inner}`
+is the length of the armor of the inner's longest output under that one label,
+where the bound of `armor_t` counts the longest label of 64 characters, so that the
+default result of 138 bytes under `PRIVATE KEY` is a `text<241>` and not a
+`text<347>`. Naming the type checks nothing; a use of it does, and a label that is
+empty, longer than 64 characters or outside RFC 7468's grammar stops the build there.
+
+[source,cpp]
+----
+include::{examples}/pem.cpp[tag=fixed_label,indent=0]
+----
+
 *Composition.* The armor is a format over bytes, so it composes:
 `over{formats::armor("PRIVATE KEY"), inner}` armors the output of any bytes
 format, as the last line of the program does (<<codecs-composition>>).

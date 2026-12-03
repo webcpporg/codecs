@@ -7,14 +7,20 @@
 // Value codecs: the concepts look at each function, the default result follows the stated bound,
 // and the buffer forms write into the caller's bytes or characters, noexcept and allocating
 // nothing. The refusal of a typed decode with no decode is a message case (refused_encode_only).
+// The decode bound: the core reads a value codec's max_decode_input_size, or none, and the order
+// of its two bounds; the encoding of a record whose decode bound is above its encoded bound is
+// still the fixed result of the encoded bound (its order below it is a message case,
+// decode_bound_below_encoded).
 
 #include "support/be16.hpp"
+#include "support/bounded_records.hpp"
 #include "support/letters.hpp"
 
 #include <webcpp/codecs.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -98,6 +104,32 @@ static_assert(!encodes_into<test::number, std::span<char>>);
 static_assert(encodes_into<test::hex_number, std::span<char>>);
 static_assert(!encodes_into<test::hex_number, std::span<std::uint8_t>>);
 
+// The decode bound the core reads: the value codec's, or none (std::dynamic_extent).
+static_assert(codecs::detail::value_decode_bound<test::bounded_t, test::short_record>() == 16);
+static_assert(codecs::detail::value_decode_bound<test::bounded_t, test::sealed_record>() == 16);
+static_assert(codecs::detail::value_decode_bound<test::bounded_t, test::tight_record>() == 15);
+static_assert(codecs::detail::value_decode_bound<test::bounded_t, test::wide_record>() == 4097);
+static_assert(codecs::detail::value_decode_bound<test::bounded_t, test::short_text>() == 20);
+static_assert(codecs::detail::value_decode_bound<test::be16_t, test::number>() ==
+              std::dynamic_extent);
+static_assert(codecs::detail::value_decode_bound<test::be16_t, test::hex_number>() ==
+              std::dynamic_extent);
+static_assert(codecs::detail::has_decode_input_bound<
+              codecs::value_codec<test::bounded_t, test::short_record>>);
+static_assert(
+    !codecs::detail::has_decode_input_bound<codecs::value_codec<test::be16_t, test::number>>);
+// The order of the two bounds: a decode bound at or above the encoded bound, or either missing.
+static_assert(codecs::detail::value_bounds_ordered<test::bounded_t, test::short_record>);
+static_assert(codecs::detail::value_bounds_ordered<test::bounded_t, test::sealed_record>);
+static_assert(codecs::detail::value_bounds_ordered<test::bounded_t, test::tight_record>);
+static_assert(codecs::detail::value_bounds_ordered<test::bounded_t, test::wide_record>);
+static_assert(codecs::detail::value_bounds_ordered<test::bounded_t, test::short_text>);
+static_assert(codecs::detail::value_bounds_ordered<test::be16_t, test::number>);
+static_assert(codecs::detail::value_bounds_ordered<test::be16_t, test::hex_number>);
+// The encoding of a record is the fixed result of its encoded bound, not of its decode bound.
+static_assert(std::is_same_v<decltype(codecs::encode(test::bounded, test::short_record{})),
+                             codecs::result<codecs::bytes<12>>>);
+
 void the_size_is_the_value_codecs() {
     BOOST_TEST_EQ(codecs::encoded_size(test::be16, test::number{}), 2U);
     BOOST_TEST_EQ(codecs::encoded_size(test::be16, test::hex_number{}), 4U);
@@ -162,6 +194,21 @@ void the_round_trip() {
     BOOST_TEST(decoded.value() == test::number{0xa1b2});
 }
 
+void a_record_decoded_encodes_back() {
+    constexpr auto const& version_1 = test::record_version_1_example;
+    auto const decoded = codecs::decode<test::short_record>(test::bounded, version_1);
+    BOOST_TEST(decoded.has_value());
+    codecs::result<codecs::bytes<12>> const encoded =
+        codecs::encode(test::bounded, decoded.value());
+    BOOST_TEST(encoded.has_value());
+    BOOST_TEST(std::ranges::equal(encoded.value().view(), version_1));
+    // The form of version 2 decodes to the same record, which encodes as version 1.
+    constexpr auto const& version_2 = test::record_version_2_example;
+    auto const from_version_2 = codecs::decode<test::short_record>(test::bounded, version_2);
+    BOOST_TEST(from_version_2.has_value());
+    BOOST_TEST(from_version_2.value() == decoded.value());
+}
+
 }  // namespace
 
 int main() {
@@ -171,5 +218,6 @@ int main() {
     the_default_results();
     a_value_of_text_decodes_from_text();
     the_round_trip();
+    a_record_decoded_encodes_back();
     return boost::report_errors();
 }

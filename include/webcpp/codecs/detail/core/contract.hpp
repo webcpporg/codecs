@@ -139,6 +139,8 @@ struct codec;
      static constexpr codecs::output_kind output = codecs::output_kind::bytes;
      static constexpr bool secret = true;                  // optional; false when absent
      static constexpr std::size_t max_encoded_size = 138;  // optional; a fixed result when present
+     // optional; the longest input decode accepts
+     static constexpr std::size_t max_decode_input_size = 138;
      static std::size_t encoded_size(crypto::formats::pkcs8_t const& format_value,
                                      crypto::curves::p256::keypair const& held_value) noexcept;
      static result<std::size_t> encode(crypto::formats::pkcs8_t const& format_value,
@@ -149,6 +151,15 @@ struct codec;
          std::span<std::uint8_t const> input_bytes) noexcept;
  };
  @endcode
+
+ `max_decode_input_size`, optional, is the longest input `decode` accepts, in the elements it reads
+ (bytes, or characters for a value codec of text): its acceptance contract, which the core
+ enforces on every path of a decode, the typed `decode<Value>` and `over`'s call of the value
+ codec alike, by refusing a longer input with @ref error::input_too_long before the value codec is
+ called, after the format's configuration fault; an input of exactly the bound reaches it, and a
+ bound below the longest valid input refuses that input everywhere. A value codec that states both
+ bounds with `max_decode_input_size` below `max_encoded_size` stops the build: its decode would
+ refuse its own longest encoding.
 
  A value codec whose `output` is @ref output_kind::text writes a `std::span<char>` and reads a
  `std::string_view`. The errors it returns, of any category, reach the caller unchanged. Its
@@ -163,6 +174,86 @@ struct codec;
 */
 template <class Format, class Value>
 struct value_codec;
+
+/**
+ A list of formats, by type: what a @ref value_formats declaration states, and what a refusal of a
+ format the type does not have prints, in its failed requirement's template arguments.
+
+ @tparam Formats The formats' types.
+*/
+template <class... Formats>
+struct format_list {};
+
+/** The direction of a conversion, for a reason of a @ref value_formats that holds in one alone. */
+enum class direction : unsigned char {
+    /** From the value to its encoding. */
+    encode,
+    /** From the encoding to the value. */
+    decode,
+};
+
+/**
+ The formats a value type has, declared by the library that owns the type: declared by the core,
+ never defined, as @ref value_codec is, and specialized for a type, fully or by a partial
+ specialization constrained by a concept (a library's family of types at once).
+
+ A value codec is one pair; the declaration is the type's whole list, so that a refusal says what
+ the type has, and the place of a library's reasons, so that a refusal says why in the library's
+ words:
+
+ @code
+ template <> struct value_formats<toy::point> {
+     // Required: the formats the type has, printed by a refusal.
+     using formats = codecs::format_list<toy::raw_t, toy::spki_t>;
+
+     // Optional: whether the type has Format, for a list that names a family;
+     // by default, Format is one of formats.
+     template <class Format>
+     static constexpr bool has_format =
+         std::same_as<Format, toy::raw_t> || std::same_as<Format, toy::spki_t>;
+
+     // Optional, together: whether the pair has a reason of its own in Direction,
+     // and the library's sentence, a static_assert false for those pairs alone.
+     template <class Format, codecs::direction Direction>
+     static constexpr bool has_reason =
+         std::same_as<Format, toy::raw_t> && Direction == codecs::direction::decode;
+     template <class Format, codecs::direction Direction>
+     static constexpr void refuse() noexcept {
+         static_assert(!has_reason<Format, Direction>, "toy: a point decodes from its spki form");
+     }
+ };
+ @endcode
+
+ For a declared `Value`, the pair of `Format` and `Value` converts in a direction exactly when it
+ has no reason of its own in that direction (`has_reason` false or absent); the type has the
+ format (`has_format<Format>`, by default `Format` in `formats`), or `Format` is
+ `over<Outer, Inner, Allocator>` and the pair of `Inner` and `Value` converts in that direction
+ (a declared type composes under any outer codec, unless a reason refuses the composition); and a
+ value codec of the pair converts in that direction. @ref encodable and @ref decodable are true
+ exactly then. Every operation that converts a value (`encode` in every form, `encoded_size`, the
+ typed `decode<Value>`) and @ref check_conversion refuse any other pair with one error, the first
+ that applies: the declaration's `refuse<Format, Direction>()`; for a format the type does not
+ have, codecs' assertion whose requirement,
+ `webcpp::codecs::detail::format_listed<Format, Value, List>`, prints the declaration's `formats`
+ as `List`; for a format the type has and no value codec of the pair converts, codecs' assertion
+ that the type lists the format and no value codec of the pair encodes it (or decodes it). A
+ composition the type does not have is refused as its inner link is, after any reason given for
+ the composition itself.
+
+ The members' shapes are fixed: `has_format` takes the format alone, and `has_reason` and
+ `refuse` take the format and then the direction, as above; a member of another shape is not
+ found, and the type is read as not stating it. `refuse<Format, Direction>()` must stop the build
+ for every pair whose `has_reason` is true, its sentence the build's one error: codecs calls it
+ instead of converting, and an operation it does not stop returns an error, never a value. A type
+ with no declaration converts and is refused as before: the declaration governs a value codec's
+ pairs only, never the bytes a `codec` encodes or decodes. A pair that has a value codec is a value
+ codec's pair even when the type is also a byte input or a byte result: its declaration governs it,
+ and the pair is never converted as bytes instead.
+
+ @tparam Value The value's type.
+*/
+template <class Value>
+struct value_formats;
 
 /** The fixed text result: `N` characters in place and a size (defined in results.hpp). */
 template <std::size_t N>
@@ -555,6 +646,31 @@ using value_input_view =
     std::conditional_t<value_codec<Format, Value>::output == output_kind::bytes,
                        std::span<std::uint8_t const>, std::string_view>;
 
+/** Whether `Codec`, a value codec, states `max_encoded_size`: its result is a fixed one. */
+template <class Codec>
+concept has_encoded_bound = requires {
+    { Codec::max_encoded_size } -> std::convertible_to<std::size_t>;
+};
+
+/** Whether `Codec`, a value codec, states `max_decode_input_size`: the longest input it decodes. */
+template <class Codec>
+concept has_decode_input_bound = requires {
+    { Codec::max_decode_input_size } -> std::convertible_to<std::size_t>;
+};
+
+/**
+ The decode bound `value_codec<F, V>` states, its `max_decode_input_size`, or
+ `std::dynamic_extent` (equal to `SIZE_MAX`, which bounds nothing) when it states none.
+*/
+template <class F, class V>
+[[nodiscard]] consteval std::size_t value_decode_bound() noexcept {
+    if constexpr (has_decode_input_bound<value_codec<F, V>>) {
+        return value_codec<F, V>::max_decode_input_size;
+    } else {
+        return std::dynamic_extent;
+    }
+}
+
 /** Whether `value_codec<F, V>` is specialized with `output`, `encoded_size` and `encode`. */
 template <class V, class F>
 concept value_encodable =
@@ -579,11 +695,146 @@ concept value_decodable = requires {
     } -> std::same_as<result<std::remove_cvref_t<V>>>;
 };
 
+/** Whether `value_formats<V>` is specialized for `V` (its cv and reference removed): declared. */
+template <class Value>
+inline constexpr bool declared_v = requires { sizeof(value_formats<std::remove_cvref_t<Value>>); };
+
+/**
+ The requirement of the refusal of a format a declared type does not have: false for every pair,
+ so that its static assertion prints the format's type, the value's type and `List`, the
+ declaration's @ref format_list.
+*/
+template <class Format, class Value, class List>
+inline constexpr bool format_listed = false;
+
+/** Whether `Format` is one of the formats of `List`, a @ref format_list. */
+template <class Format, class List>
+inline constexpr bool in_format_list = false;
+
+/** One of the formats of a @ref format_list. */
+template <class Format, class... Formats>
+inline constexpr bool in_format_list<Format, format_list<Formats...>> =
+    (std::same_as<Format, Formats> || ...);
+
+/**
+ The inner link of a composition, `over<Outer, Inner, Allocator>` (its `type`, specialized in
+ over.hpp), and nothing for another format.
+*/
+template <class Format>
+struct composition_inner {};
+
+/** Whether `Format` is a composition, `over<Outer, Inner, Allocator>`. */
+template <class Format>
+concept composition = requires { typename composition_inner<Format>::type; };
+
+/** Whether a value codec of `Format` and `Value` converts in `Direction`, as the genesis says. */
+template <direction Direction, class Value, class Format>
+[[nodiscard]] consteval bool value_converts() noexcept {
+    if constexpr (Direction == direction::encode) {
+        return value_encodable<Value, Format>;
+    } else {
+        return value_decodable<Value, Format>;
+    }
+}
+
+/**
+ Whether `Declaration`, a @ref value_formats, states `has_format<Format>`. A partial specialization
+ over `std::void_t`, where MSVC 14.3 finds no member variable template through a requires
+ expression.
+*/
+template <class Declaration, class Format, class = void>
+inline constexpr bool states_has_format = false;
+
+/** A declaration that states `has_format<Format>`. */
+template <class Declaration, class Format>
+inline constexpr bool states_has_format<
+    Declaration, Format,
+    std::void_t<std::bool_constant<static_cast<bool>(Declaration::template has_format<Format>)>>> =
+    true;
+
+/** Whether `Declaration`, a @ref value_formats, states `has_reason<Format, Direction>`. */
+template <class Declaration, class Format, direction Direction, class = void>
+inline constexpr bool states_has_reason = false;
+
+/** A declaration that states `has_reason<Format, Direction>`. */
+template <class Declaration, class Format, direction Direction>
+inline constexpr bool
+    states_has_reason<Declaration, Format, Direction,
+                      std::void_t<std::bool_constant<static_cast<bool>(
+                          Declaration::template has_reason<Format, Direction>)>>> = true;
+
+/**
+ Whether `Value`'s declaration has `Format`: its `has_format<Format>` when it has one, else
+ `Format` in its `formats`.
+*/
+template <class Format, class Value>
+[[nodiscard]] consteval bool declared_format() noexcept {
+    using declaration = value_formats<Value>;
+    if constexpr (states_has_format<declaration, Format>) {
+        return static_cast<bool>(declaration::template has_format<Format>);
+    } else {
+        return in_format_list<Format, typename declaration::formats>;
+    }
+}
+
+/** Whether `Value`'s declaration gives the pair of `Format` a reason of its own in `Direction`. */
+template <direction Direction, class Format, class Value>
+[[nodiscard]] consteval bool declared_reason() noexcept {
+    using declaration = value_formats<Value>;
+    if constexpr (states_has_reason<declaration, Format, Direction>) {
+        return static_cast<bool>(declaration::template has_reason<Format, Direction>);
+    } else {
+        return false;
+    }
+}
+
+template <direction Direction, class Format, class Value>
+[[nodiscard]] consteval bool pair_converts() noexcept;
+
+/**
+ Whether a declared `Value` has `Format` in `Direction` (design D9's second condition): the
+ declaration has the format, or the format is a composition whose inner link's pair converts.
+*/
+template <direction Direction, class Format, class Value>
+[[nodiscard]] consteval bool declared_or_composed() noexcept {
+    if constexpr (declared_format<Format, Value>()) {
+        return true;
+    } else if constexpr (composition<Format>) {
+        using inner_type = composition_inner<Format>::type;
+        return pair_converts<Direction, inner_type, Value>();
+    } else {
+        return false;
+    }
+}
+
+/**
+ Whether the pair of `Format` and `Value` converts in `Direction` (design D9): for a declared
+ `Value`, no reason of its own, the type has the format or the format is a composition whose inner
+ link's pair converts, and a value codec of the pair converts; for a type with no declaration, a
+ value codec of the pair converts (the genesis' rule).
+*/
+template <direction Direction, class Format, class Value>
+[[nodiscard]] consteval bool pair_converts() noexcept {
+    using value_type = std::remove_cvref_t<Value>;
+    if constexpr (declared_v<value_type>) {
+        return !declared_reason<Direction, Format, value_type>() &&
+               declared_or_composed<Direction, Format, value_type>() &&
+               value_converts<Direction, value_type, Format>();
+    } else {
+        return value_converts<Direction, value_type, Format>();
+    }
+}
+
 }  // namespace detail
 
 /**
- Whether a value of type `V` encodes in the format `F`: `V` is a byte input and `codec<F>` is
- specialized, or `value_codec<F, V>` is specialized with `encode` and `encoded_size`.
+ Whether a value of type `V` encodes in the format `F`: `V` is a byte input, `codec<F>` is
+ specialized and no value codec of the pair encodes it, or `value_codec<F, V>` is specialized with
+ `encode` and `encoded_size` and, when `V` declares its formats (@ref value_formats), the pair
+ converts by that declaration, so that the concept is true exactly where `encode` builds.
+
+ A pair with a value codec is the value codec's, a byte input's included: its declaration governs
+ it.
 
  A byte input is a contiguous sized range of `std::uint8_t`, `unsigned char`, `char` or
  `std::byte`, a type with a static constexpr `size()` that converts to
@@ -595,20 +846,29 @@ concept value_decodable = requires {
 */
 template <class V, class F>
 concept encodable =
-    format<F> && ((detail::byte_input<V> && detail::has_codec<F>) || detail::value_encodable<V, F>);
+    format<F> &&
+    ((detail::byte_input<V> && detail::has_codec<F> && !detail::value_encodable<V, F>) ||
+     (detail::value_encodable<V, F> && detail::pair_converts<direction::encode, F, V>()));
 
 /**
  Whether a value of type `V` decodes from the format `F`: `V` is a byte result the core builds
  (`std::string`, `std::vector<std::uint8_t>`, `std::array<std::uint8_t, N>`, `bytes<N>`, or a
- library's fixed type with a `fixed_byte_storage`) and `codec<F>` is specialized, or
- `value_codec<F, V>` is specialized with `decode`.
+ library's fixed type with a `fixed_byte_storage`), `codec<F>` is specialized and no value codec of
+ the pair decodes it, or `value_codec<F, V>` is specialized with `decode` and, when `V` declares its
+ formats (@ref value_formats), the pair converts by that declaration, so that the concept is true
+ exactly where the typed `decode<V>` builds.
+
+ A pair with a value codec is the value codec's, a byte result's included: its declaration governs
+ it.
 
  @tparam V The value's type.
  @tparam F The format's type.
 */
 template <class V, class F>
-concept decodable = format<F> && ((detail::byte_result<V> && detail::has_codec<F>) ||
-                                  detail::value_decodable<V, F>);
+concept decodable =
+    format<F> &&
+    ((detail::byte_result<V> && detail::has_codec<F> && !detail::value_decodable<V, F>) ||
+     (detail::value_decodable<V, F> && detail::pair_converts<direction::decode, F, V>()));
 
 namespace detail {
 
@@ -636,6 +896,116 @@ constexpr void refuse() noexcept {
                   "webcpp::codecs: this format does not convert this type; include the format's "
                   "header, or specialize webcpp::codecs::value_codec for the format and the type");
 }
+
+/**
+ Stops the build: the pair of `Format` and `Value` does not convert in `Direction`, with one error,
+ the first of design D10 that applies. For a declared `Value`: the declaration's
+ `refuse<Format, Direction>()`, the library's sentence; else, for a format the type does not have,
+ the assertion whose requirement, `format_listed`, prints the declaration's list; else, for a
+ format it has, the assertion that no value codec of the pair converts in `Direction`; for a
+ composition it does not have, its inner link's refusal. For a type with no declaration, the
+ genesis' @ref refuse. Called only for a pair that does not convert.
+*/
+template <direction Direction, class Value, class Format>
+constexpr void refuse_conversion() noexcept {
+    using value_type = std::remove_cvref_t<Value>;
+    if constexpr (!declared_v<value_type>) {
+        refuse<Value, Format>();
+    } else if constexpr (declared_reason<Direction, Format, value_type>()) {
+        value_formats<value_type>::template refuse<Format, Direction>();
+    } else if constexpr (declared_format<Format, value_type>()) {
+        // Qualified, so that the compiler's message names the requirement as the core's.
+        if constexpr (Direction == direction::encode) {
+            static_assert(webcpp::codecs::detail::converts<value_type, Format>,
+                          "webcpp::codecs: this type lists the format, and no value_codec of the "
+                          "pair encodes it");
+        } else {
+            static_assert(webcpp::codecs::detail::converts<value_type, Format>,
+                          "webcpp::codecs: this type lists the format, and no value_codec of the "
+                          "pair decodes it");
+        }
+    } else if constexpr (composition<Format>) {
+        using inner_type = composition_inner<Format>::type;
+        if constexpr (!pair_converts<Direction, inner_type, value_type>()) {
+            refuse_conversion<Direction, value_type, inner_type>();
+        } else {
+            // The inner link converts and the chain has no value codec (an outer link with no
+            // codec): the genesis' refusal of the chain.
+            refuse<Value, Format>();
+        }
+    } else {
+        // Qualified, so that the compiler's message names the requirement as the core's.
+        static_assert(
+            webcpp::codecs::detail::format_listed<Format, value_type,
+                                                  typename value_formats<value_type>::formats>,
+            "webcpp::codecs: this type has no such format; the formats it has are the "
+            "format_list named in this assertion");
+    }
+}
+
+/** Whether the pair of `Format` and `Value` converts in `Direction`, as the concepts say. */
+template <direction Direction, class Value, class Format>
+[[nodiscard]] consteval bool converts_in() noexcept {
+    if constexpr (Direction == direction::encode) {
+        return encodable<Value, Format>;
+    } else {
+        return decodable<Value, Format>;
+    }
+}
+
+/**
+ Whether a declared `Value` refuses the pair of `Format` in `Direction`: the operations of codecs
+ take such a pair (a buffer form among them, which would otherwise drop it from overload
+ resolution) and refuse it in their body with @ref refuse_conversion, their declaration and
+ exception specification well-formed, so that the refusal is the build's only error.
+*/
+template <direction Direction, class Value, class Format>
+concept declaration_refuses = declared_v<Value> && !converts_in<Direction, Value, Format>();
+
+/**
+ Stops the build: a typed decode gave a value codec whose `output` is `Output` an input it does
+ not read, a byte input to a value codec of text or a text to one of bytes (ruling R25); the
+ requirement names the input's type and the format's type.
+*/
+template <class Input, class Format, output_kind Output>
+constexpr void refuse_input() noexcept {
+    // Qualified, so that the compiler's message names the requirement as the core's.
+    if constexpr (Output == output_kind::bytes) {
+        static_assert(webcpp::codecs::detail::converts<Input, Format>,
+                      "webcpp::codecs: this value codec decodes from bytes: a "
+                      "std::span<std::uint8_t const>, or a byte input");
+    } else {
+        static_assert(webcpp::codecs::detail::converts<Input, Format>,
+                      "webcpp::codecs: this value codec decodes from text: a std::string_view, or "
+                      "a contiguous sized range of char");
+    }
+}
+
+}  // namespace detail
+
+/**
+ Checks, for a library's own entry point that converts a value and is not one of codecs' verbs (a
+ decode that takes a memory resource), that the pair of `Format` and `Value` converts in
+ `Direction`, with the refusal codecs' verbs have.
+
+ It does nothing for a pair that converts in `Direction` (@ref encodable or @ref decodable), and
+ stops the build for any other with one error, as `encode` and `decode` do: for a type that
+ declares its formats (@ref value_formats), the declaration's reason, else the list's assertion,
+ else the assertion that no value codec of the pair converts; for a type with no declaration, the
+ assertion that the format does not convert this type.
+
+ @tparam Direction The direction of the conversion.
+ @tparam Value The value's type.
+ @tparam Format The format's type.
+*/
+template <direction Direction, class Value, class Format>
+constexpr void check_conversion() noexcept {
+    if constexpr (!detail::converts_in<Direction, Value, Format>()) {
+        detail::refuse_conversion<Direction, Value, Format>();
+    }
+}
+
+namespace detail {
 
 /**
  The requirement of a token's refusal: false for every pair, so that its static assertion, which
