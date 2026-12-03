@@ -831,8 +831,10 @@ template <direction Direction, class Format, class Value>
  Whether a value of type `V` encodes in the format `F`: `V` is a byte input, `codec<F>` is
  specialized and no value codec of the pair encodes it, or `value_codec<F, V>` is specialized with
  `encode` and `encoded_size` and, when `V` declares its formats (@ref value_formats), the pair
- converts by that declaration, so that the concept is true exactly where `encode` builds. A pair
- with a value codec is the value codec's, a byte input's included: its declaration governs it.
+ converts by that declaration, so that the concept is true exactly where `encode` builds.
+
+ A pair with a value codec is the value codec's, a byte input's included: its declaration governs
+ it.
 
  A byte input is a contiguous sized range of `std::uint8_t`, `unsigned char`, `char` or
  `std::byte`, a type with a static constexpr `size()` that converts to
@@ -854,8 +856,10 @@ concept encodable =
  library's fixed type with a `fixed_byte_storage`), `codec<F>` is specialized and no value codec of
  the pair decodes it, or `value_codec<F, V>` is specialized with `decode` and, when `V` declares its
  formats (@ref value_formats), the pair converts by that declaration, so that the concept is true
- exactly where the typed `decode<V>` builds. A pair with a value codec is the value codec's, a byte
- result's included: its declaration governs it.
+ exactly where the typed `decode<V>` builds.
+
+ A pair with a value codec is the value codec's, a byte result's included: its declaration governs
+ it.
 
  @tparam V The value's type.
  @tparam F The format's type.
