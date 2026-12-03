@@ -124,7 +124,7 @@ int main() {
 
     // A payload of 17 bytes is past the bound: input_too_long, before the intermediate is made
     // and before the value codec is called.
-    std::array<std::uint8_t, version_2_size + 1> too_long{};
+    std::array<std::uint8_t, version_2_size + 1> const too_long{};
     auto const too_long_text = codecs::encode(formats::armor("RECORD"), too_long);
     if (!too_long_text) {
         return 1;
