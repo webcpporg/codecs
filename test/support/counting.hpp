@@ -6,7 +6,8 @@
 
 // Copied from webcpp::secure's test/support/counting.hpp at 951401a, with its namespace
 // webcpp::secure::test renamed webcpp::codecs::test and its include guard renamed; nothing else
-// differs, and the references below (spec section 8.5, N1) are secure's. codecs keeps its own
+// differs (the <mm_malloc.h> include before the C library's replacements came later, to both),
+// and the references below (spec section 8.5, N1) are secure's. codecs keeps its own
 // test support, as secure does, until webcpp::core holds it (the design's O5).
 //
 // Counts every allocation of the program that includes this header once (spec section 8.5):
@@ -262,6 +263,14 @@ void __libc_free(void*);
 #define WEBCPP_TEST_C(name) __libc_##name
 // glibc declares these with __THROW, noexcept in C++11 and later: a replacement must match.
 #define WEBCPP_TEST_C_NOEXCEPT noexcept
+// Clang's <mm_malloc.h>, which the x86 intrinsic headers include (<emmintrin.h>, included by
+// Boost.URL and Boost.JSON among others), redeclares posix_memalign without an exception
+// specification. Clang accepts that redeclaration only when the declaration before it is a
+// system header's (glibc's), so <mm_malloc.h> comes before the replacement below: included after
+// it, it fails to compile ("'posix_memalign' is missing exception specification").
+#if __has_include(<mm_malloc.h>)
+#include <mm_malloc.h>
+#endif
 #else
 #define WEBCPP_TEST_C(name) emscripten_builtin_##name
 // Emscripten's musl declares them without an exception specification.
