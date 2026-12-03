@@ -42,7 +42,9 @@ struct der_t {
 inline constexpr raw_t raw{};
 inline constexpr spki_t spki{};
 
-// A point of 8 bytes.
+// A point of 8 bytes: a library's type has external linkage, as the declaration of its formats
+// needs for a member that no verb of this program calls.
+// NOLINTNEXTLINE(misc-use-internal-linkage): the type is the library's, public by intent
 struct point {
     std::array<std::uint8_t, 8> bytes{};
 };
