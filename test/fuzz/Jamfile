@@ -91,6 +91,15 @@ codecs-fuzz over_value ;
 codecs-fuzz base32 ;
 codecs-fuzz base32hex ;
 
+# z-base-32: pkarr's keys, its invalid key (a trailing bit set) and that key in
+# upper case, padded and cut, the document's texts, the alphabet, a text of
+# each length of the last group and of 64 bytes, each length no byte count
+# has, non-zero trailing bits of each length of the last group, one of each
+# class of character that is no symbol (RFC 4648's letters and digits that
+# z-base-32 lacks, `=`, NUL, a space, high bytes), and two faults. Decode is
+# canonical: the round trip is the same text.
+codecs-fuzz zbase32 ;
+
 # base64 and base64url: RFC 4648's texts with the padding and without it, the
 # symbols of each alphabet and the other's, non-zero trailing bits, a length no
 # encoding has, padding out of place, one of each class of character that is no
@@ -145,6 +154,6 @@ codecs-fuzz percent : <library>/webcpp/codecs//percent ;
 # lines as the format writes them, under the label the parts decode returned.
 codecs-fuzz armor ;
 
-webcpp.lane fuzz : hex_fuzz over_fuzz over_value_fuzz base32_fuzz base32hex_fuzz base64_fuzz
-    base64url_fuzz bech32_fuzz bech32m_fuzz bech32_words_fuzz base58_fuzz base58_with_checksum_fuzz
-    percent_fuzz armor_fuzz : native ;
+webcpp.lane fuzz : hex_fuzz over_fuzz over_value_fuzz base32_fuzz base32hex_fuzz zbase32_fuzz
+    base64_fuzz base64url_fuzz bech32_fuzz bech32m_fuzz bech32_words_fuzz base58_fuzz
+    base58_with_checksum_fuzz percent_fuzz armor_fuzz : native ;

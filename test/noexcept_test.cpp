@@ -22,6 +22,7 @@
 #include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
+#include <webcpp/codecs/zbase32.hpp>
 #include <webcpp/secure/secret.hpp>
 
 #include <array>
@@ -788,6 +789,42 @@ static_assert(noexcept(std::declval<base32_decoder&>().reset()));
 static_assert(noexcept(std::declval<secret_base32_encoder&>().receive(std::span<char>{})));
 static_assert(noexcept(std::declval<secret_base32_decoder&>().receive(std::span<std::uint8_t>{})));
 static_assert(noexcept(std::declval<secret_base32_decoder&>().flush()));
+
+// z-base-32 (the change zbase32): base32's implementation over its alphabet, so the same: the
+// codec's six functions, the buffer forms, the fixed and secret fixed results and every call of the
+// streams, public and secret, are noexcept; a heap result is not.
+using zbase32_codec = codecs::codec<formats::zbase32_t>;
+static_assert(noexcept(zbase32_codec::max_encoded_size(0)));
+static_assert(noexcept(zbase32_codec::max_decoded_size(0)));
+static_assert(noexcept(zbase32_codec::encoded_size(formats::zbase32,
+                                                   std::span<std::uint8_t const>{})));
+static_assert(noexcept(zbase32_codec::decoded_size(formats::zbase32, std::string_view{})));
+static_assert(noexcept(zbase32_codec::encode(formats::zbase32, std::span<std::uint8_t const>{},
+                                             std::span<char>{})));
+static_assert(noexcept(zbase32_codec::decode(formats::zbase32, std::string_view{},
+                                             std::span<std::uint8_t>{})));
+static_assert(noexcept(codecs::encode(formats::zbase32, std::array<std::uint8_t, 32>{})));
+static_assert(noexcept(codecs::decode(formats::zbase32, codecs::text<52>{})));
+static_assert(noexcept(codecs::decode<std::array<std::uint8_t, 32>>(formats::zbase32, "yy")));
+static_assert(noexcept(codecs::decode<webcpp::secure::secret<32>>(formats::zbase32, "yy")));
+static_assert(noexcept(codecs::encode(formats::zbase32,
+                                      std::declval<webcpp::secure::secret<32>>())));
+static_assert(!noexcept(codecs::encode(formats::zbase32, std::vector<std::uint8_t>{})));
+static_assert(!noexcept(codecs::decode(formats::zbase32, std::string_view{})));
+using zbase32_encoder = decltype(codecs::encoder(formats::zbase32));
+using secret_zbase32_decoder =
+    decltype(codecs::decoder(formats::zbase32, codecs::secret_operation));
+static_assert(noexcept(codecs::encoder(formats::zbase32)));
+static_assert(noexcept(codecs::decoder(formats::zbase32, codecs::secret_operation)));
+static_assert(std::is_nothrow_move_constructible_v<zbase32_encoder>);
+static_assert(std::is_nothrow_move_assignable_v<secret_zbase32_decoder>);
+static_assert(noexcept(std::declval<zbase32_encoder&>().send(std::span<std::uint8_t const>{})));
+static_assert(noexcept(std::declval<zbase32_encoder&>().receive(std::span<char>{})));
+static_assert(noexcept(std::declval<zbase32_encoder&>().flush()));
+static_assert(noexcept(std::declval<secret_zbase32_decoder&>().send(std::span<char const>{})));
+static_assert(noexcept(std::declval<secret_zbase32_decoder&>().receive(std::span<std::uint8_t>{})));
+static_assert(noexcept(std::declval<secret_zbase32_decoder&>().flush()));
+static_assert(noexcept(std::declval<secret_zbase32_decoder&>().reset()));
 
 // bech32 and bech32m (Task 17): every instance's codec, the configuring calls, the word helper
 // that writes into a span, the buffer, fixed, secret fixed and parts forms, and every call of the

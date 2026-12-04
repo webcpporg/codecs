@@ -85,8 +85,12 @@ static_assert(codecs::encoded_size(formats::base32hex(formats::padding{9}),
 
 // Their codecs: constant time; one implementation, the same functions under both names.
 static_assert(base32_codec::constant_time && base32hex_codec::constant_time);
-static_assert(std::is_base_of_v<detail::base32_codec<false, formats::base32_t>, base32_codec>);
-static_assert(std::is_base_of_v<detail::base32_codec<true, formats::base32hex_t>, base32hex_codec>);
+static_assert(
+    std::is_base_of_v<detail::base32_codec<detail::base32_alphabet<false>, formats::base32_t>,
+                      base32_codec>);
+static_assert(
+    std::is_base_of_v<detail::base32_codec<detail::base32_alphabet<true>, formats::base32hex_t>,
+                      base32hex_codec>);
 
 // The spec's "The exact size and the bound": "foob" is 8 characters and "MZXW6YQ=" holds at most 5
 // bytes, in a static_assert, and decode writes 4 (below).

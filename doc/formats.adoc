@@ -19,7 +19,7 @@ A decode reads its whole text before it writes a byte, so that on every error
 nothing is written; its buffer form leaves the bytes past the result as they
 were. Which formats decode into the text's own storage, which the table in
 <<codecs-overview>> lists, is a promise of the format's page and not of the
-core: hex, base32 and base64 write byte `i` after the characters it comes from
+core: hex, base32, z-base-32 and base64 write byte `i` after the characters it comes from
 are read, and base58, bech32, the armor and percent ask that the input and the
 output do not overlap (percent's decode is Boost.URL's, which promises nothing
 of overlapping buffers).
@@ -95,6 +95,45 @@ include::{examples}/rfc4648.expected[]
   group is not the last, or until `flush`. A stream that has delivered less
   than the text seems to give is not stuck: it waits for the next character or
   for `flush`.
+
+[#codecs-zbase32]
+=== z-base-32
+
+`formats::zbase32` is z-base-32, Zooko O'Whielacronx's human-oriented base-32
+encoding: base32's grouping of five bytes as eight symbols, over the alphabet
+`ybndrfg8ejkmcpqxot1uwisza345h769`, in lower case and with no padding. pkarr
+writes an Ed25519 public key in it, 32 bytes as the 52 characters of a name,
+and iroh reaches pkarr's names. It has no option. Encode writes the exact size,
+so a 32-byte key is a `text<52>`, and decode is canonical: an upper-case
+letter, a `=` and any other character that is no symbol are
+`invalid_character`, a length no byte count has is `invalid_length`, and
+non-zero bits past the last byte are `invalid_padding`. It is constant time on
+every call and streams natively, by base32's implementation over its own
+alphabet.
+
+[source,cpp]
+----
+include::{examples}/zbase32_pkarr.cpp[tag=example,indent=0]
+----
+
+[listing]
+----
+include::{examples}/zbase32_pkarr.expected[]
+----
+
+*Pitfalls.*
+
+* z-base-32 is lower case alone. A name that went through a system that
+  changes case (a DNS label is compared without case) is lowered by the
+  program before it is decoded.
+* pkarr's decoder is more lenient than this one: it ignores the bits past the
+  last byte and truncates a length no byte count has. A key's 52nd character is
+  `y` or `o`; a text that pkarr takes and codecs refuses is no text a z-base-32
+  encoder writes.
+* The document's bit-length mode, a length in bits known to both sides, is not
+  codecs': the format converts bytes.
+* codecs reads the text alone: a `pk:` prefix, a key in a URL's host and the
+  check that the bytes are a point of the curve are the program's, or pkarr's.
 
 [#codecs-base64]
 === base64 and base64url

@@ -10,8 +10,8 @@ specific to codecs.
 ## What codecs is
 
 - **webcpp's own library** (`"port-of": null`): one contract for converting bytes and typed
-  values to text and back, and any data through one-shot and stream transformers, with seven
-  formats (hex, base32, base58, base64, bech32, percent-encoding and RFC 7468's armor).
+  values to text and back, and any data through one-shot and stream transformers, with eight
+  formats (hex, base32, z-base-32, base58, base64, bech32, percent-encoding and RFC 7468's armor).
 - **Header-only**, built on secure (`<library>/webcpp/secure//secure`) and config. percent alone
   depends on Boost.URL, through the target `/webcpp/codecs//percent`.
 

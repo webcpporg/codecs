@@ -28,8 +28,8 @@ rule codecs-compile ( name : sources + : requirements * : targets * )
 
 webcpp.headers-alone codecs : ../include :
     codecs.hpp codecs/config.hpp codecs/detail/core/*.hpp
-    codecs/hex.hpp codecs/base32.hpp codecs/base58.hpp codecs/base64.hpp codecs/bech32.hpp
-    codecs/armor.hpp
+    codecs/hex.hpp codecs/base32.hpp codecs/zbase32.hpp codecs/base58.hpp codecs/base64.hpp
+    codecs/bech32.hpp codecs/armor.hpp
     codecs/detail/formats/*.hpp ;
 # percent.hpp alone includes Boost.URL, whose decode is compiled: its target.
 webcpp.headers-alone codecs : ../include : codecs/percent.hpp
@@ -131,6 +131,16 @@ codecs-run base32 : base32_test.cpp ;
 # come after flush, a secret stream's pending state is wiped as secure's wipe
 # seam records it.
 codecs-run base32_stream : base32_stream_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
+# z-base-32 (the change zbase32): pkarr's key with its bytes, pkarr's other
+# keys and refused keys, the document's byte examples, every error of the
+# format and the lowest of two faults, every byte value as a character at every
+# place of a group against a plain reference, a text decoded in its own
+# storage, the exact sizes and the bounds at SIZE_MAX.
+codecs-run zbase32 : zbase32_test.cpp ;
+# z-base-32 as a stream (D20): every chunking equals the one-shot form, its
+# errors come after flush, a secret stream's pending state is wiped as secure's
+# wipe seam records it.
+codecs-run zbase32_stream : zbase32_stream_test.cpp : <define>WEBCPP_SECURE_TEST_WIPE_RECORD ;
 
 # base64 and base64url (D13): RFC 4648's vectors in both alphabets and both
 # paddings, every error of the format, every byte value as a character at each

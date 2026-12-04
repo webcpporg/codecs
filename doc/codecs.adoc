@@ -16,9 +16,9 @@ codecs is the conversion library of
 https://github.com/webcpporg/webcpp[webcpp], for a {cpp}20 program on every
 target webcpp has: one contract for converting bytes and typed values to text
 and back, and any data through one-shot and stream transformers, with hex,
-base32, base58, base64, bech32, percent-encoding and RFC 7468's armor. It is
-built on webcpp::secure, so that the conversions of secrets keep their timing
-and their memory clean.
+base32, z-base-32, base58, base64, bech32, percent-encoding and RFC 7468's
+armor. It is built on webcpp::secure, so that the conversions of secrets keep
+their timing and their memory clean.
 
 The page teaches the library in the order a program meets it. <<codecs-overview>>
 says what codecs is and what it is not, <<codecs-formats>> has one section for

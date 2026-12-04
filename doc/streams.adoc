@@ -136,7 +136,7 @@ before it returns, by every path.
 | `hex`
 | an encoder that holds the low digit of a byte, a decoder that holds one digit of a pair
 
-| `base32`, `base32hex`, `base64`, `base64url`
+| `base32`, `base32hex`, `zbase32`, `base64`, `base64url`
 | an encoder that holds the bytes of a group not yet whole, a decoder that holds the bits of a group; a padded decoder holds the bytes of the group's last places until the next character or `flush`
 
 | `percent`

@@ -27,6 +27,7 @@
 #include <webcpp/codecs/config.hpp>
 #include <webcpp/codecs/hex.hpp>
 #include <webcpp/codecs/percent.hpp>
+#include <webcpp/codecs/zbase32.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 
@@ -53,6 +54,8 @@ int main() {
     BOOST_TEST(base64.value().view() == "Aav/");
     auto const base32 = codecs::encode(formats::base32, bytes);
     BOOST_TEST(base32.value().view() == "AGV76===");
+    auto const zbase32 = codecs::encode(formats::zbase32, bytes);
+    BOOST_TEST(zbase32.value().view() == "ygi96");
     auto const base58 = codecs::encode(formats::base58, bytes);
     auto const back = codecs::decode(formats::base58, base58.value());
     BOOST_TEST(back.has_value() && back->size() == 3);
