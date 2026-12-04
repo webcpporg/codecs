@@ -5,15 +5,17 @@
 // https://www.boost.org/LICENSE_1_0.txt)
 
 /**
- The arithmetic of base32 and base32hex, which their codec and stream codec share
- (`<webcpp/codecs/base32.hpp>`): a 5-bit value to its symbol and a symbol to its 5-bit value by
- webcpp::secure's constant-time blocks, as base64's 6-bit ones are, with no table indexed by a data
- byte and no branch on one, the 5-byte group to its 8 symbols, and the decoder's state machine, one
- character at a time, whose verdict is accumulated over the whole text and passes through
- `secure::declassify` before its one branch (D12).
+ The arithmetic of base32 and base32hex, and of every format of five bytes as eight symbols, which
+ their codec and stream codec share (`base32_codec.hpp`): a 5-bit value to its symbol and a symbol
+ to its 5-bit value by webcpp::secure's constant-time blocks, as base64's 6-bit ones are, with no
+ table indexed by a data byte and no branch on one, the 5-byte group to its 8 symbols, and the
+ decoder's state machine, one character at a time, whose verdict is accumulated over the whole text
+ and passes through `secure::declassify` before its one branch (D12).
 
- The two alphabets differ in where their digits and letters lie alone, so that one template, by a
- flag, is the implementation of both formats (RFC 4648's section 6 and section 7).
+ RFC 4648's two alphabets differ in where their digits and letters lie alone, so that one
+ template, by a flag, is the arithmetic of both (section 6 and section 7), `base32_alphabet<Hex>`.
+ The templates below take any alphabet of that shape: z-base-32's
+ (`detail/formats/zbase32.hpp`) is the other.
 */
 #ifndef WEBCPP_CODECS_DETAIL_FORMATS_BASE32_HPP
 #define WEBCPP_CODECS_DETAIL_FORMATS_BASE32_HPP
@@ -98,6 +100,41 @@ template <bool Hex>
 
 namespace webcpp::codecs::detail {
 
+/**
+ The alphabet of base32 (RFC 4648 section 6) or of base32hex (section 7), as the templates of this
+ header and of `base32_codec.hpp` read an alphabet: a 5-bit value's symbol, a symbol's 5-bit value
+ and its fault, by the masks of @ref base32_arithmetic, and `=` as the padding.
+
+ @tparam Hex Whether the alphabet is the extended hex one of RFC 4648 section 7.
+*/
+template <bool Hex>
+struct base32_alphabet {
+    /** `=` completes the last group, when the format writes its padding. */
+    static constexpr bool has_padding = true;
+
+    /**
+     The symbol of a 5-bit value, in upper case.
+
+     @param five_bits A value of 0 to 31, which may be secret; a value above 31 gives `\0`.
+     @return The symbol.
+    */
+    [[nodiscard]] static constexpr std::uint8_t symbol_of(std::uint8_t five_bits) noexcept {
+        return base32_arithmetic::symbol_of<Hex>(five_bits);
+    }
+
+    /**
+     The 5-bit value of a symbol in either case, and whether it is no symbol of the alphabet.
+
+     @param symbol The byte of the character, which may be secret.
+     @param error_mask Set to all ones when `symbol` is no symbol; left as it was otherwise.
+     @return The value, 0 for a byte that is no symbol.
+    */
+    [[nodiscard]] static constexpr std::uint8_t five_bits_of(std::uint8_t symbol,
+                                                             std::uint8_t& error_mask) noexcept {
+        return base32_arithmetic::five_bits_of<Hex>(symbol, error_mask);
+    }
+};
+
 /** The padding character of RFC 4648 section 3.2. */
 inline constexpr char base32_padding_character = '=';
 
@@ -111,13 +148,13 @@ inline constexpr std::size_t base32_group_characters = 8;
  symbol's missing bits zero, written as `(8 * group_bytes.size() + 4) / 5` symbols (2, 4, 5, 7 or 8)
  at the start of `symbols`.
 
- @tparam Hex Whether the alphabet is the extended hex one.
+ @tparam Alphabet The alphabet: its symbols, and whether `=` is its padding.
  @param group_bytes One to five bytes, which may be secret; their count is public.
  @param symbols Room for the symbols of the group at least; the ones past them are left as they
  were.
  @return The symbols written: 2, 4, 5, 7 or 8.
 */
-template <bool Hex>
+template <class Alphabet>
 constexpr std::size_t base32_group_symbols(std::span<std::uint8_t const> group_bytes,
                                            std::span<char> symbols) noexcept {
     std::uint64_t bits = 0;
@@ -127,7 +164,7 @@ constexpr std::size_t base32_group_symbols(std::span<std::uint8_t const> group_b
     std::size_t const count = ((8 * group_bytes.size()) + 4) / 5;
     for (std::size_t index = 0; index < count; ++index) {
         auto const five_bits = static_cast<std::uint8_t>((bits >> (35U - (5U * index))) & 31U);
-        symbols[index] = static_cast<char>(base32_arithmetic::symbol_of<Hex>(five_bits));
+        symbols[index] = static_cast<char>(Alphabet::symbol_of(five_bits));
     }
     // Nothing of the group stays in a temporary but this word, which the caller's bytes made.
     return count;
@@ -137,16 +174,16 @@ constexpr std::size_t base32_group_symbols(std::span<std::uint8_t const> group_b
  The characters of the last group of one to four bytes, its padding `=` written when the format
  writes it.
 
- @tparam Hex Whether the alphabet is the extended hex one.
+ @tparam Alphabet The alphabet: its symbols, and whether `=` is its padding.
  @param group_bytes One to four bytes, which may be secret.
  @param padded Whether the padding is written, which is public.
  @param characters Room for the characters of the group: 8 when padded, else 2, 4, 5 or 7.
  @return The characters of the group: 8 when padded, else 2, 4, 5 or 7.
 */
-template <bool Hex>
+template <class Alphabet>
 constexpr std::size_t base32_last_group(std::span<std::uint8_t const> group_bytes, bool padded,
                                         std::span<char> characters) noexcept {
-    std::size_t const symbol_count = base32_group_symbols<Hex>(group_bytes, characters);
+    std::size_t const symbol_count = base32_group_symbols<Alphabet>(group_bytes, characters);
     if (!padded) {
         return symbol_count;
     }
@@ -160,27 +197,27 @@ constexpr std::size_t base32_last_group(std::span<std::uint8_t const> group_byte
  Writes the text of `input_bytes`: eight characters for each group of five bytes, then the last
  group of one to four bytes as @ref base32_last_group gives it.
 
- @tparam Hex Whether the alphabet is the extended hex one.
+ @tparam Alphabet The alphabet: its symbols, and whether `=` is its padding.
  @param input_bytes The bytes, which may be secret.
  @param output_characters The text, exactly as many characters as the format writes for the bytes.
  @param padded Whether the padding is written.
 */
-template <bool Hex>
+template <class Alphabet>
 constexpr void base32_encode_bytes(std::span<std::uint8_t const> input_bytes,
                                    std::span<char> output_characters, bool padded) noexcept {
     std::size_t byte_index = 0;
     std::size_t character_index = 0;
     for (; input_bytes.size() - byte_index >= base32_group_bytes;
          byte_index += base32_group_bytes, character_index += base32_group_characters) {
-        static_cast<void>(base32_group_symbols<Hex>(
+        static_cast<void>(base32_group_symbols<Alphabet>(
             input_bytes.subspan(byte_index, base32_group_bytes),
             output_characters.subspan(character_index).template first<base32_group_characters>()));
     }
     // The last group straight into the output, which has exactly its room: no secret symbol is
     // left in a temporary.
     if (byte_index != input_bytes.size()) {
-        static_cast<void>(base32_last_group<Hex>(input_bytes.subspan(byte_index), padded,
-                                                 output_characters.subspan(character_index)));
+        static_cast<void>(base32_last_group<Alphabet>(input_bytes.subspan(byte_index), padded,
+                                                      output_characters.subspan(character_index)));
     }
 }
 
@@ -244,7 +281,7 @@ constexpr void base32_encode_bytes(std::span<std::uint8_t const> input_bytes,
 }
 
 /**
- The decoder's state machine, one character at a time, for the alphabet of `Hex` and the format's
+ The decoder's state machine, one character at a time, for the alphabet `Alphabet` and the format's
  padding, written or omitted.
 
  Each character is read by masks alone, and the reader decides nothing in the open about a
@@ -262,11 +299,14 @@ constexpr void base32_encode_bytes(std::span<std::uint8_t const> input_bytes,
  error::invalid_padding. Nothing else passes through `secure::declassify`: for an invalid text,
  where its `=` are stays secret.
 
+ In an alphabet that has no padding (`Alphabet::has_padding` false), `=` is a character that is no
+ symbol, @ref error::invalid_character, and the padding faults are the non-zero bits at the end.
+
  The state is what a stream decoder holds, and is wiped by a secret one and by the one-shot form.
 
- @tparam Hex Whether the alphabet is the extended hex one.
+ @tparam Alphabet The alphabet: its symbols, and whether `=` is its padding.
 */
-template <bool Hex>
+template <class Alphabet>
 class base32_reader {
 public:
     /**
@@ -300,9 +340,12 @@ public:
     [[nodiscard]] std::uint8_t read(char character) noexcept {
         auto const code = static_cast<std::uint8_t>(character);
         std::uint8_t symbol_error = 0;
-        unsigned const value = base32_arithmetic::five_bits_of<Hex>(code, symbol_error);
-        unsigned const padding_mask =
-            secure::constant_time::is_equal_mask(unsigned{code}, unsigned{'='});
+        unsigned const value = Alphabet::five_bits_of(code, symbol_error);
+        // `=` is a padding character only in an alphabet that has one; elsewhere it is a character
+        // that is no symbol, as any other.
+        unsigned const padding_mask = Alphabet::has_padding ? secure::constant_time::is_equal_mask(
+                                                                  unsigned{code}, unsigned{'='})
+                                                            : 0U;
         unsigned const not_a_symbol = unsigned{symbol_error} & ~padding_mask;
         auto const padding_in_group = static_cast<unsigned>(state_.padding_in_group);
         // Every character after a group that ended in padding is a fault, and so is a symbol

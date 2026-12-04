@@ -103,9 +103,11 @@ static_assert(!std::is_copy_constructible_v<secret_base32_encoder>);
 static_assert(!std::is_copy_constructible_v<secret_base32_decoder>);
 static_assert(std::is_copy_constructible_v<base32_encoder>);
 // One implementation: the stream codecs of the two formats are the same templates.
-static_assert(std::is_base_of_v<codecs::detail::base32_stream_codec<false, formats::base32_t>,
+static_assert(std::is_base_of_v<codecs::detail::base32_stream_codec<
+                                    codecs::detail::base32_alphabet<false>, formats::base32_t>,
                                 codecs::stream_codec<formats::base32_t>>);
-static_assert(std::is_base_of_v<codecs::detail::base32_stream_codec<true, formats::base32hex_t>,
+static_assert(std::is_base_of_v<codecs::detail::base32_stream_codec<
+                                    codecs::detail::base32_alphabet<true>, formats::base32hex_t>,
                                 codecs::stream_codec<formats::base32hex_t>>);
 
 /** Whether a format of the pair is the extended hex one, which the reference reads. */
