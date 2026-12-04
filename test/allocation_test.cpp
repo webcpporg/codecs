@@ -29,6 +29,7 @@
 #include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
+#include <webcpp/codecs/zbase32.hpp>
 #include <webcpp/secure/secret.hpp>
 
 #include <boost/core/lightweight_test.hpp>
@@ -1334,6 +1335,60 @@ void check_base32_streams() {
 }
 
 /**
+ z-base-32's buffer forms, fixed results, typed decodes into fixed types, secret fixed results and
+ streams allocate nothing, in the window of each: a pkarr key's 32 bytes in text<52> and back.
+*/
+void check_zbase32() {
+    namespace formats = codecs::formats;
+    std::array<std::uint8_t, 32> const digest = test::digest_bytes();
+    webcpp::secure::secret<32> const key;
+    std::array<char, 52> text{};
+    std::array<std::uint8_t, 32> decoded{};
+    auto const fixed_text = codecs::encode(formats::zbase32, digest);  // built before the windows
+    bool volatile verdict = false;
+    test::expect_no_allocation("z-base-32's buffer forms and refusals", [&] {
+        auto const written = codecs::encode(formats::zbase32, digest, text);
+        auto const back = codecs::decode(formats::zbase32,
+                                         std::string_view{text.data(), written.value()}, decoded);
+        verdict = written.has_value() && written.value() == 52 && back.has_value() &&
+                  back.value() == 32 && decoded == digest &&
+                  !codecs::decode(formats::zbase32, std::string_view{"yb"}, decoded).has_value() &&
+                  !codecs::decode(formats::zbase32, std::string_view{"Yy"}, decoded).has_value() &&
+                  !codecs::encode(formats::zbase32, digest, std::span{text}.first(51)).has_value();
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("z-base-32's fixed and secret fixed results", [&] {
+        auto const encoded = codecs::encode(formats::zbase32, digest);
+        auto const back = codecs::decode(formats::zbase32, encoded.value());
+        auto const into_array = codecs::decode<std::array<std::uint8_t, 32>>(
+            formats::zbase32, fixed_text.value().view());
+        auto const from_key = codecs::encode(formats::zbase32, key);
+        auto const into_secret =
+            codecs::decode<webcpp::secure::secret<32>>(formats::zbase32, fixed_text.value().view());
+        auto const secret_back =
+            codecs::decode(formats::zbase32, fixed_text.value(), codecs::tokens::secret);
+        verdict = encoded.has_value() && back.has_value() && back.value().size() == 32 &&
+                  into_array.has_value() && from_key.has_value() && into_secret.has_value() &&
+                  secret_back.has_value();
+    });
+    BOOST_TEST(verdict);
+    test::expect_no_allocation("encoder(zbase32) and a secret decoder(zbase32)", [&] {
+        auto encoder = codecs::encoder(formats::zbase32);
+        bool streamed = encoder.send(digest).has_value() &&
+                        encoder.receive(std::span{text}.first(7)).has_value() &&
+                        encoder.flush().has_value() &&
+                        encoder.receive(std::span{text}.subspan(7)).has_value();
+        auto decoder = codecs::decoder(formats::zbase32, codecs::secret_operation);
+        streamed = streamed && decoder.send(std::span<char const>{text}).has_value() &&
+                   decoder.receive(decoded).has_value() && decoder.flush().has_value();
+        auto moved{std::move(decoder)};
+        moved.reset();
+        verdict = streamed && decoded == digest;
+    });
+    BOOST_TEST(verdict);
+}
+
+/**
  bech32's buffer forms, fixed results, typed decodes into fixed types and into its parts, and
  secret fixed results allocate nothing, in the window of each: every form of bech32 is in place
  (owner decision 27).
@@ -1694,6 +1749,7 @@ int main() {
     check_base32_one_shot_forms();
     check_base32_mebibyte();
     check_base32_streams();
+    check_zbase32();
     check_bech32_one_shot_forms();
     check_bech32_mebibyte();
     check_base58_one_shot_forms();

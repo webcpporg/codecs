@@ -13,6 +13,7 @@
                 "webcpp/codecs/bech32",
                 "webcpp/codecs/percent",
                 "webcpp/codecs/armor",
+                "webcpp/codecs/zbase32",
                 "webcpp/codecs/detail/formats",
                 "boost/url"
             ],
@@ -30,6 +31,7 @@
                 "webcpp/codecs/bech32",
                 "webcpp/codecs/percent",
                 "webcpp/codecs/armor",
+                "webcpp/codecs/zbase32",
                 "boost/url"
             ],
             "why": "a format's arithmetic includes no public format header and no Boost.URL, but may include another format's arithmetic (armor reuses base64's, D20)"
