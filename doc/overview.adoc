@@ -48,6 +48,13 @@ typed decode gives the digest back as a `std::array`, and a fault is a value of
 | yes
 | <<codecs-base32>>
 
+| `zbase32`
+| `<webcpp/codecs/zbase32.hpp>`
+| always
+| yes
+| yes
+| <<codecs-zbase32>>
+
 | `base64`, `base64url`
 | `<webcpp/codecs/base64.hpp>`
 | always
@@ -118,7 +125,7 @@ The values are fixed and never reused:
 
 | 1 | `invalid_character` | a character is outside the format's alphabet (a byte of 128 or more included), or a word of bech32 is above 31
 | 2 | `invalid_length` | the length is one no encoding of the format has, or a typed decode into a `std::array` finds another number of bytes than the array's size
-| 3 | `invalid_padding` | the padding is missing, misplaced or not zero: base32 and base64's `=` and trailing bits, bech32's padding bits
+| 3 | `invalid_padding` | the padding is missing, misplaced or not zero: base32 and base64's `=` and trailing bits, z-base-32's trailing bits, bech32's padding bits
 | 4 | `checksum_mismatch` | the checksum of bech32 or of a base58 with a checksum is wrong
 | 5 | `invalid_prefix` | the human-readable part or the label is not the format's, or is a fault of the format's configuration
 | 6 | `mixed_case` | a bech32 text holds both cases

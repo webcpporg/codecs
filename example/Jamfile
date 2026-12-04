@@ -23,6 +23,7 @@ webcpp.example percent_segment.cpp : <library>/webcpp/codecs//percent ;
 webcpp.example base58_address.cpp ;
 webcpp.example own_format.cpp ;
 webcpp.example rfc4648.cpp ;
+webcpp.example zbase32_pkarr.cpp ;
 webcpp.example tokens.cpp ;
 webcpp.example results.cpp ;
 webcpp.example over_chain.cpp ;

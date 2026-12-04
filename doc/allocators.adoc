@@ -23,7 +23,7 @@ codecs allocates through it and through nothing else.
 | `text<N>`, `bytes<N>`, `tokens::fixed<N>`, and the secret results in place
 | nothing
 
-| the conversion of every format, in every form: hex, base32, base58, base64, bech32, percent and the armor
+| the conversion of every format, in every form: hex, base32, z-base-32, base58, base64, bech32, percent and the armor
 | nothing: the scratch of each is in place; a result on the heap, as the default result of a run-time size or `armor_parts`, allocates through its own allocator
 
 | `over` with a static bound

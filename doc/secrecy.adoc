@@ -58,7 +58,7 @@ and is not offered on a temporary.
 
 === What is constant time
 
-The encode and decode of `hex`, `base32`, `base32hex`, `base64`, `base64url`,
+The encode and decode of `hex`, `base32`, `base32hex`, `zbase32`, `base64`, `base64url`,
 `bech32`, `bech32m` and the armor's payload are constant time on every call, one-shot and
 streamed, public or secret: they index no table by a data byte and branch on no
 data byte, a decode accumulates its verdict over the whole input and reports it
