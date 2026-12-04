@@ -84,28 +84,45 @@ struct pkarr_refused_key {
  `"a".repeat(53)` written out.
 */
 inline constexpr std::array<pkarr_refused_key, 7> pkarr_refused_keys{
-    pkarr_refused_key{.text = "c1bkg8tfsyy8wcedtmw4fwhdmm7bbzhgg3z58tf43m5ow8w9mbus",
-                      .error = codecs::error::invalid_padding,
-                      .byte_count = 0},
-    pkarr_refused_key{.text = "", .error = std::nullopt, .byte_count = 0},
+    pkarr_refused_key{
+        .text = "c1bkg8tfsyy8wcedtmw4fwhdmm7bbzhgg3z58tf43m5ow8w9mbus",
+        .error = codecs::error::invalid_padding,
+        .byte_count = 0,
+    },
+    pkarr_refused_key{
+        .text = "",
+        .error = std::nullopt,
+        .byte_count = 0,
+    },
     // `v` and `l` are no symbols of z-base-32.
     pkarr_refused_key{
-        .text = "invalid", .error = codecs::error::invalid_character, .byte_count = 0},
+        .text = "invalid",
+        .error = codecs::error::invalid_character,
+        .byte_count = 0,
+    },
     // 51 characters: a remainder of 3, which no byte count has.
-    pkarr_refused_key{.text = "111111111111111111111111111111111111111111111111111",
-                      .error = codecs::error::invalid_length,
-                      .byte_count = 0},
+    pkarr_refused_key{
+        .text = "111111111111111111111111111111111111111111111111111",
+        .error = codecs::error::invalid_length,
+        .byte_count = 0,
+    },
     // 53 characters, 33 bytes, its one bit past the last byte zero (`a` is 24, 11000).
-    pkarr_refused_key{.text = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                      .error = std::nullopt,
-                      .byte_count = 33},
+    pkarr_refused_key{
+        .text = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        .error = std::nullopt,
+        .byte_count = 33,
+    },
     // Upper case: z-base-32 is lower case alone (design R2).
-    pkarr_refused_key{.text = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                      .error = codecs::error::invalid_character,
-                      .byte_count = 0},
-    pkarr_refused_key{.text = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!",
-                      .error = codecs::error::invalid_character,
-                      .byte_count = 0},
+    pkarr_refused_key{
+        .text = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        .error = codecs::error::invalid_character,
+        .byte_count = 0,
+    },
+    pkarr_refused_key{
+        .text = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!",
+        .error = codecs::error::invalid_character,
+        .byte_count = 0,
+    },
 };
 
 }  // namespace webcpp::codecs::test

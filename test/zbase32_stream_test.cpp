@@ -125,9 +125,11 @@ void every_chunking_equals_the_one_shot_form() {
     for (std::size_t const size : std::array<std::size_t, 4>{31, 32, 33, 200}) {
         expect_every_chunking_of(test::random_bytes(size));
     }
-    for (std::string_view const text :
-         {test::pkarr_key.text, test::zbase32_document_vectors[0].text,
-          test::zbase32_document_vectors[1].text}) {
+    for (std::string_view const text : {
+             test::pkarr_key.text,
+             test::zbase32_document_vectors[0].text,
+             test::zbase32_document_vectors[1].text,
+         }) {
         auto const bytes = codecs::decode(formats::zbase32, text);
         BOOST_TEST(bytes.has_value());
         if (bytes) {

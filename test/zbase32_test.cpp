@@ -155,11 +155,10 @@ std::vector<std::uint8_t> bytes_of_hex(std::string_view hex_digits) {
 }
 
 /**
- One vector through every form: the default form, the buffer form (the characters past the text
- unchanged, a short buffer refused), the tokens and the size; then its decode through the default,
- typed, token and buffer forms and the codec's own.
+ One vector's encode through every form: the default form, the buffer form (the characters past the
+ text unchanged, a short buffer refused), the tokens and the size.
 */
-void expect_vector(std::vector<std::uint8_t> const& bytes, std::string_view text) {
+void expect_encodes(std::vector<std::uint8_t> const& bytes, std::string_view text) {
     // The reference agrees with the source.
     BOOST_TEST(test::reference_zbase32_encode(bytes) == text);
     auto const defaulted = codecs::encode(formats::zbase32, bytes);
@@ -185,7 +184,10 @@ void expect_vector(std::vector<std::uint8_t> const& bytes, std::string_view text
     BOOST_TEST(appended == "<" + std::string{text});
     auto const fixed = codecs::encode(formats::zbase32, bytes, tokens::fixed<64>{});
     BOOST_TEST(fixed.has_value() && fixed.value().view() == text);
+}
 
+/** One vector's decode through the default, typed, token and buffer forms and the codec's own. */
+void expect_decodes(std::vector<std::uint8_t> const& bytes, std::string_view text) {
     auto const decoded = codecs::decode(formats::zbase32, text);
     BOOST_TEST(decoded.has_value() && decoded.value() == bytes);
     auto const typed = codecs::decode<std::vector<std::uint8_t>>(formats::zbase32, text);
@@ -208,6 +210,12 @@ void expect_vector(std::vector<std::uint8_t> const& bytes, std::string_view text
             return zbase32_codec::decode(formats::zbase32, text, output);
         },
         bytes);
+}
+
+/** One vector through every form, both directions. */
+void expect_vector(std::vector<std::uint8_t> const& bytes, std::string_view text) {
+    expect_encodes(bytes, text);
+    expect_decodes(bytes, text);
 }
 
 /**
@@ -335,8 +343,18 @@ void every_error() {
     expect_refusal("ybY", character);
     expect_refusal("ybb", length);
     // The valid texts of the same shapes.
-    for (std::string_view const valid : {"yy", "yyyy", "yyyyy", "yyyyyyy", "yyyyyyyy", "ya", "yyyo",
-                                         "yyyyo", "yyyyyye", "yyyyyyyyya"}) {
+    for (std::string_view const valid : {
+             "yy",
+             "yyyy",
+             "yyyyy",
+             "yyyyyyy",
+             "yyyyyyyy",
+             "ya",
+             "yyyo",
+             "yyyyo",
+             "yyyyyye",
+             "yyyyyyyyya",
+         }) {
         BOOST_TEST(codecs::decode(formats::zbase32, valid).has_value());
     }
 }
