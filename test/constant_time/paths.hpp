@@ -14,7 +14,8 @@
 // of 7 elements (a fixed, public size), received into spans of 5, every input marked secret with
 // Checker::mark_secret; base32's and base32hex's, with the padding written and omitted, the same
 // over the same 64 bytes (104 characters with the padding, 103 without: the last group's padding is
-// the result's public length) and over invalid texts of the three faults the data can have;
+// the result's public length) and over invalid texts of the three faults the data can have, and
+// z-base-32's by the same paths (103 characters, `=` no symbol of it);
 // base64's and base64url's, with the padding written and omitted, the same
 // over the same 64 bytes (88 characters with the padding, 86 without: the last group's padding is
 // the result's public length) and over invalid texts of the three faults the data can have;
@@ -64,6 +65,7 @@
 #include "../support/bech32_reference.hpp"
 #include "../support/bounded_records.hpp"
 #include "../support/constant_time_marks.hpp"
+#include "../support/zbase32_reference.hpp"
 
 #include <webcpp/codecs.hpp>
 #include <webcpp/codecs/armor.hpp>
@@ -72,6 +74,7 @@
 #include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
+#include <webcpp/codecs/zbase32.hpp>
 #include <webcpp/secure/secret.hpp>
 
 #include <boost/system/error_code.hpp>
@@ -604,6 +607,15 @@ struct base32_configuration {
     /** The characters of the 64 bytes: eight a group, the padding written or omitted. */
     static constexpr std::size_t text_size = Padded ? 104 : 103;
 
+    /** The symbol of the value 1, which sets a trailing bit in the last group's seventh place. */
+    static constexpr char symbol_of_one = 'B';
+
+    /** Where a `=` is out of place: the last group's second place, or the unpadded text's last. */
+    static constexpr std::size_t misplaced_padding_place = Padded ? 97 : text_size - 1;
+
+    /** The error of a `=` out of place. */
+    static constexpr error misplaced_padding_error = error::invalid_padding;
+
     /** The format of the configuration. */
     static auto format() noexcept {
         namespace formats = codecs::formats;
@@ -663,10 +675,51 @@ struct base32_configuration {
     }
 };
 
+/**
+ The configuration of the z-base-32 block (the change zbase32), which base32's paths run: the same
+ 64 bytes, 103 characters with no padding, its alphabet's symbol of 1, and `=`, which is no symbol
+ of it, invalid_character.
+*/
+struct zbase32_configuration {
+    /** The characters of the 64 bytes: eight a group, no padding. */
+    static constexpr std::size_t text_size = 103;
+
+    /** The symbol of the value 1, which sets a trailing bit in the last group's seventh place. */
+    static constexpr char symbol_of_one = 'b';
+
+    /** Where a `=` is put: the text's last place. */
+    static constexpr std::size_t misplaced_padding_place = text_size - 1;
+
+    /** `=` is no symbol of z-base-32 (its design R3). */
+    static constexpr error misplaced_padding_error = error::invalid_character;
+
+    /** The format. */
+    static auto format() noexcept { return codecs::formats::zbase32; }
+
+    /** The configuration's name, for a failed check's line. */
+    static constexpr char const* encode_name() noexcept { return "zbase32 encode"; }
+
+    /** The configuration's name, for a failed check's line. */
+    static constexpr char const* decode_name() noexcept { return "zbase32 decode"; }
+
+    /** The configuration's name for its invalid texts, for a failed check's line. */
+    static constexpr char const* invalid_name() noexcept {
+        return "zbase32 decode of an invalid text";
+    }
+
+    /** The text of `hex_plain_bytes`, written plainly from public bytes by the reference. */
+    static std::array<char, text_size> plain_text() {
+        std::string const text = reference_zbase32_encode(hex_plain_bytes());
+        std::array<char, text_size> characters{};
+        std::ranges::copy(text, characters.begin());
+        return characters;
+    }
+};
+
 /** base32's encode of 64 secret bytes: one-shot, the buffer form, secret_text and the stream. */
-template <class Checker, bool Hex, bool Padded>
+template <class Checker, class Configuration>
 int base32_encode_paths() {
-    using configuration = base32_configuration<Hex, Padded>;
+    using configuration = Configuration;
     constexpr std::size_t text_size = configuration::text_size;
     auto const format = configuration::format();
     char const* const name = configuration::encode_name();
@@ -721,10 +774,10 @@ int base32_encode_paths() {
  decode into secure::secret<64> and the stream, each verdict held public after the library's
  declassify.
 */
-template <class Checker, bool Hex, bool Padded>
+template <class Checker, class Configuration>
 int base32_decode_paths() {
     namespace tokens = codecs::tokens;
-    using configuration = base32_configuration<Hex, Padded>;
+    using configuration = Configuration;
     constexpr std::size_t text_size = configuration::text_size;
     auto const format = configuration::format();
     char const* const name = configuration::decode_name();
@@ -789,9 +842,9 @@ int base32_decode_paths() {
  (invalid_padding): the verdict is accumulated over the whole text and reported once, after the
  library's declassify, in the buffer form and through the secret stream.
 */
-template <class Checker, bool Hex, bool Padded>
+template <class Checker, class Configuration>
 int base32_invalid_paths() {
-    using configuration = base32_configuration<Hex, Padded>;
+    using configuration = Configuration;
     constexpr std::size_t text_size = configuration::text_size;
     auto const format = configuration::format();
     char const* const name = configuration::invalid_name();
@@ -815,25 +868,26 @@ int base32_invalid_paths() {
     std::array<char, text_size> text = configuration::plain_text();
     text[41] = '*';
     expect_the_error(text, error::invalid_character);
-    // The last group's seventh symbol holds the last byte's bits and three zero ones: 'B' (1)
-    // sets one.
+    // The last group's seventh symbol holds the last byte's bits and three zero ones: the symbol
+    // of 1 sets one.
     text = configuration::plain_text();
-    text[102] = 'B';
+    text[102] = configuration::symbol_of_one;
     expect_the_error(text, error::invalid_padding);
     // A `=` where a symbol is: the last group's second place, where no padding starts, or in the
-    // unpadded text, which has no padding, its last place.
+    // unpadded text, which has no padding, its last place; in an alphabet with no padding, `=` is
+    // no symbol.
     text = configuration::plain_text();
-    text[Padded ? 97 : text_size - 1] = '=';
-    expect_the_error(text, error::invalid_padding);
+    text[configuration::misplaced_padding_place] = '=';
+    expect_the_error(text, configuration::misplaced_padding_error);
     return failures;
 }
 
 /** base32's block in a configuration. */
-template <class Checker, bool Hex, bool Padded>
+template <class Checker, class Configuration>
 int base32_configuration_paths() {
-    return base32_encode_paths<Checker, Hex, Padded>() +
-           base32_decode_paths<Checker, Hex, Padded>() +
-           base32_invalid_paths<Checker, Hex, Padded>();
+    return base32_encode_paths<Checker, Configuration>() +
+           base32_decode_paths<Checker, Configuration>() +
+           base32_invalid_paths<Checker, Configuration>();
 }
 
 /** The configuration of a bech32 block: the format, its names and its text. */
@@ -1600,10 +1654,11 @@ int format_paths() {
            base64_configuration_paths<Checker, false, false>() +
            base64_configuration_paths<Checker, true, false>() +
            base64_configuration_paths<Checker, true, true>() +
-           base32_configuration_paths<Checker, false, true>() +
-           base32_configuration_paths<Checker, false, false>() +
-           base32_configuration_paths<Checker, true, true>() +
-           base32_configuration_paths<Checker, true, false>() +
+           base32_configuration_paths<Checker, base32_configuration<false, true>>() +
+           base32_configuration_paths<Checker, base32_configuration<false, false>>() +
+           base32_configuration_paths<Checker, base32_configuration<true, true>>() +
+           base32_configuration_paths<Checker, base32_configuration<true, false>>() +
+           base32_configuration_paths<Checker, zbase32_configuration>() +
            bech32_configuration_paths<Checker, false>() +
            bech32_configuration_paths<Checker, true>() + base58_paths<Checker>() +
            armor_paths<Checker>() + over_value_paths<Checker>();

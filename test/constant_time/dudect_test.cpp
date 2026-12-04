@@ -21,7 +21,9 @@
 // class 1 random), and base32's decode of an invalid text of 64 characters, one-shot and through
 // the secret stream, whose `=` lie where a class puts them (class 0 in the last group alone, class
 // 1 also at the third to eighth places of the 7 groups before it, drawn at random), the verdict
-// invalid_padding in both; bech32's decode of the 61 characters
+// invalid_padding in both; z-base-32's decode of 64 characters into a secure::secret<40> against
+// its text (class 0 every character 'y', class 1 random symbols) and its encode of a
+// secure::secret<40> (class 0 zeros, class 1 random); bech32's decode of the 61 characters
 // of 32 bytes under "bc" into a secure::secret<32> (class 0 the text of zeros, class 1 the text of
 // random bytes, both valid, encoded unmeasured by the constant-time conversion of a
 // secure::secret<32>), the same text through the secret stream decoder,
@@ -59,6 +61,7 @@
 #include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/bech32.hpp>
 #include <webcpp/codecs/hex.hpp>
+#include <webcpp/codecs/zbase32.hpp>
 #include <webcpp/secure/secret.hpp>
 
 #include <algorithm>
@@ -297,6 +300,62 @@ void measure_base32_cases(test::case_results& results, test::case_selection cons
 }
 
 /**
+ * The z-base-32 symbol of a drawn byte, by the library's own arithmetic (the class's input is
+ * prepared by the same instructions for both classes, unmeasured): its low five bits' symbol; the
+ * byte 0 gives 'y', the class 0 input.
+ */
+char zbase32_symbol_of(std::uint8_t drawn) {
+    return static_cast<char>(
+        codecs::detail::zbase32_alphabet::symbol_of(static_cast<std::uint8_t>(drawn & 31U)));
+}
+
+/**
+ * Measures z-base-32's cases (the change zbase32), each with its A/A control, when selected: the
+ * decode of 64 characters (40 bytes, a whole number of groups) into a secure::secret<40>, every one
+ * 'y' against random symbols of the alphabet, and the encode of a secure::secret<40>, zeros against
+ * random bytes. Its alphabet is read by masks over its 32 symbols, which no range of ASCII holds.
+ * @param results Where each case measured is recorded.
+ * @param selection The cases to measure.
+ */
+void measure_zbase32_cases(test::case_results& results, test::case_selection const& selection) {
+    std::uint8_t volatile byte_sink = 0;  // keeps an operation from being optimised away
+    char volatile character_sink = 0;
+    std::array<std::uint8_t, 64> const zero_symbols{};
+    std::array<std::uint8_t, 64> symbol_draws{};
+    std::array<char, 64> symbols{};
+    measure_with_control(
+        results, selection, "zbase32_decode",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_symbols, symbol_draws);
+            std::ranges::transform(symbol_draws, symbols.begin(), zbase32_symbol_of);
+        },
+        [&] {
+            auto const key = codecs::decode<secure::secret<40>>(
+                formats::zbase32, std::string_view{symbols.data(), symbols.size()});
+            byte_sink = key ? key->bytes()[0] : std::uint8_t{0};
+        },
+        {{"symbols", symbols.data()}});
+
+    std::array<std::uint8_t, 40> const zero_bytes{};
+    std::array<std::uint8_t, 40> drawn_bytes{};
+    secure::secret<40> key;
+    measure_with_control(
+        results, selection, "zbase32_encode",
+        [&]<bool Control>(int which, auto& generator) {
+            test::choose<Control>(which, generator, zero_bytes, drawn_bytes);
+            std::ranges::copy(drawn_bytes, key.writable().begin());
+        },
+        [&] {
+            auto const encoded = codecs::encode(formats::zbase32, key);
+            character_sink = encoded ? encoded->data()[0] : '\0';
+        },
+        {{"key", key.bytes().data()}});
+
+    static_cast<void>(byte_sink);
+    static_cast<void>(character_sink);
+}
+
+/**
  * base58's cases, its secret operations: 32 bytes, 0xc0 then zeros for class 0 and random for
  * class 1, their two top bits set in both by the same instructions, so that every text is of one
  * length (44 characters, 50 with the tests' checksum) and decodes to 32 bytes; each text encoded
@@ -470,6 +529,10 @@ int main(int argc, char** argv) {
                                                  "base32_padding_layout_aa",
                                                  "base32_stream_padding_layout",
                                                  "base32_stream_padding_layout_aa",
+                                                 "zbase32_decode",
+                                                 "zbase32_decode_aa",
+                                                 "zbase32_encode",
+                                                 "zbase32_encode_aa",
                                                  "bech32_decode",
                                                  "bech32_decode_aa",
                                                  "bech32_stream_decode",
@@ -625,6 +688,7 @@ int main(int argc, char** argv) {
         {{"text", layout_text.data()}});
 
     measure_base32_cases(results, *selection);
+    measure_zbase32_cases(results, *selection);
 
     // bech32 decode: the text of 32 zero bytes under "bc", against the text of random bytes, each
     // encoded unmeasured: the same length, both valid. Each text is encoded by the constant-time
