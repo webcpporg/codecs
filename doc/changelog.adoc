@@ -16,7 +16,7 @@ of every version are on webcpp's index page.
 === Unreleased
 
 // tag::unreleased[]
-* Added codecs.hpp and config.hpp: encode, decode, tokens, results, secrecy and over, errors as values, value_formats for a library's value types, and max_decode_input_size as a value codec's bound on every path.
+* Added codecs.hpp and config.hpp: encode, decode, tokens, results, secrecy and over, errors as values, value_formats for a library's value types, max_decode_input_size bounds, and operation-entry hooks with diagnostic-free exact sizing.
 * Added the stream contract: one-shot and stream transformers, pipe, drain, each, buffered, encoder and decoder.
 * Added hex.hpp: hex, constant time, streaming natively and decoding in place.
 * Added base32.hpp and zbase32.hpp: base32 and base32hex of RFC 4648, padding an option, and z-base-32, pkarr's keys, constant time, streaming natively and decoding in place.

@@ -287,3 +287,9 @@ include::{examples}/own_format.cpp[tag=stream_codec,indent=0]
 * A format that claims `constant_time` indexes no table by a data byte and
   branches on none: use the blocks of `secure::constant_time` and declassify the
   verdict once.
+
+=== Observing public conversions
+
+Specialize `operation_entry<Format>` with `static void begin(Format const&) noexcept` to reset caller-owned operation state. Every public `encode` and `decode` overload invokes it once before configuration checks, capacity checks, token preparation or allocation. Size queries and internal conversion phases never invoke it. A composition forwards entry once to each link.
+
+A value codec that reports native diagnostics can provide `encode_for_size` with the same signature, bytes, errors and nonthrowing guarantee as `encode`, but without publishing conversion state. Exact size queries through `over` use this optional intermediate write, including nested compositions. Secret arithmetic follows the corresponding secret overload. Existing value codecs need no change.

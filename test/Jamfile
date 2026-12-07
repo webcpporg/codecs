@@ -291,3 +291,6 @@ build-project constant_time ;
 # The own lane fuzz: libFuzzer on Linux over every decoder and over, and each
 # target replayed here on every lane, over its corpus and a fixed stream.
 build-project fuzz ;
+
+# Public operation entry and side-effect-free composed exact sizing.
+codecs-run operation_entry : operation_entry_test.cpp ;

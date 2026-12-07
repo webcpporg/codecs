@@ -736,6 +736,7 @@ template <format F, class Input>
 [[nodiscard]] auto encode(F const& format_value, Input const& input_value) noexcept(
     detail::is_fixed_result<detail::default_encode_result<F, Input>> &&
     detail::encode_calls_are_noexcept<F, Input, detail::secret_operation_v<F, Input, void>>()) {
+    detail::enter_operation(format_value);
     using result_type = detail::default_encode_result<F, Input>;
     if constexpr (!encodable<Input, F>) {
         detail::refuse_conversion<direction::encode, Input, F>();
@@ -797,6 +798,7 @@ template <format F, class Input>
 [[nodiscard]] result<std::size_t> encode(
     F const& format_value, Input const& input_value,
     std::span<std::uint8_t> output_buffer) noexcept(detail::encode_form_is_noexcept<F, Input>()) {
+    detail::enter_operation(format_value);
     if constexpr (detail::declaration_refuses<direction::encode, Input, F>) {
         detail::refuse_conversion<direction::encode, Input, F>();
         // Unreachable once the refusal stops the build: an error, never a size written.
@@ -837,6 +839,7 @@ template <format F, class Input>
 [[nodiscard]] result<std::size_t> encode(
     F const& format_value, Input const& input_value,
     std::span<char> output_buffer) noexcept(detail::encode_form_is_noexcept<F, Input>()) {
+    detail::enter_operation(format_value);
     if constexpr (detail::declaration_refuses<direction::encode, Input, F>) {
         detail::refuse_conversion<direction::encode, Input, F>();
         // Unreachable once the refusal stops the build: an error, never a size written.
@@ -872,6 +875,7 @@ template <format F, detail::text_input Text>
 [[nodiscard]] auto decode(F const& format_value, Text const& text_value) noexcept(
     detail::is_fixed_result<detail::default_decode_result<F, Text>> &&
     detail::decode_calls_are_noexcept<F, Text, false>()) {
+    detail::enter_operation(format_value);
     if constexpr (detail::has_codec<F>) {
         return detail::decode_as<detail::default_decode_result<F, Text>, false>(format_value,
                                                                                 text_value);
@@ -929,6 +933,9 @@ template <format F, class Input, class Token>
              !detail::declaration_refuses<direction::encode, Input, F>)
 [[nodiscard]] auto encode(F const& format_value, Input const& input_value, Token&& token) noexcept(
     detail::encode_token_is_noexcept<F, Input, Token>()) {
+    if constexpr (!std::same_as<std::remove_cvref_t<Token>, tokens::automatic>) {
+        detail::enter_operation(format_value);
+    }
     using tag_type = std::remove_cvref_t<Token>;
     if constexpr (std::same_as<tag_type, tokens::automatic>) {
         return encode(format_value, input_value);
@@ -1017,6 +1024,9 @@ template <format F, detail::text_input Text, class Token>
     requires detail::token_argument<Token>
 [[nodiscard]] auto decode(F const& format_value, Text const& text_value, Token&& token) noexcept(
     detail::decode_token_is_noexcept<F, Text, Token>()) {
+    if constexpr (!std::same_as<std::remove_cvref_t<Token>, tokens::automatic>) {
+        detail::enter_operation(format_value);
+    }
     using tag_type = std::remove_cvref_t<Token>;
     if constexpr (!detail::has_codec<F>) {
         detail::refuse<detail::decoded_bytes, F>();
@@ -1083,6 +1093,7 @@ template <format F, detail::text_input Text, class Token>
 template <class Value, class F, class Input>
 [[nodiscard]] result<Value> decode(F const& format_value, Input const& input_value) noexcept(
     detail::typed_decode_is_noexcept<Value, F, Input>()) {
+    detail::enter_operation(format_value);
     constexpr bool secret = detail::secret_operation_v<F, Value, void>;
     if constexpr (detail::value_decodable<Value, F> &&
                   !detail::declaration_refuses<direction::decode, Value, F>) {
@@ -1159,6 +1170,7 @@ template <class Value, class F, class Input>
 template <class Value, class F, class Input, class Allocator>
 [[nodiscard]] result<Value> decode(F const& format_value, Input const& input_value,
                                    Allocator const& allocator_value) {
+    detail::enter_operation(format_value);
     if constexpr (!detail::has_codec<F>) {
         detail::refuse<detail::decoded_bytes, F>();
         return make_error_code(error::invalid_length);

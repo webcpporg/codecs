@@ -161,6 +161,14 @@ struct codec;
  bounds with `max_decode_input_size` below `max_encoded_size` stops the build: its decode would
  refuse its own longest encoding.
 
+ A value codec that publishes conversion diagnostics may additionally provide
+ `encode_for_size` with the same parameters, result and nonthrowing contract as `encode`.
+ It writes identical bytes/errors into explicit intermediate storage without publishing
+ conversion state. Exact size calculations through `over` use this optional operation and
+ propagate it through nested compositions; absent it, existing codecs retain their `encode`.
+ Secret encoders may provide the corresponding `secret_tag` overload, preserving their
+ secret arithmetic. Public operation entry is independent of this internal size-only write.
+
  A value codec whose `output` is @ref output_kind::text writes a `std::span<char>` and reads a
  `std::string_view`. The errors it returns, of any category, reach the caller unchanged. Its
  `decode` takes `std::span<std::uint8_t const>` or `std::string_view`, not a deduced parameter, as
@@ -174,6 +182,33 @@ struct codec;
 */
 template <class Format, class Value>
 struct value_codec;
+
+/**
+ Observes the start of one public encode/decode operation without reading its input.
+
+ A specialization supplies static void begin(Format const&) noexcept. The public operation
+ invokes it once before configuration checks, capacity checks, token preparation or allocation.
+ Internal counting/writing phases and standalone size queries never invoke it.
+
+ @tparam Format The concrete configured format.
+*/
+template <class Format>
+struct operation_entry {
+    /** Starts an operation; the default format has no operation-local collector.
+     @param format_value The selected configured format.
+    */
+    static void begin(Format const& format_value) noexcept { static_cast<void>(format_value); }
+};
+
+namespace detail {
+/** Invokes the public hook only when its declared nonthrowing contract is satisfied. */
+template <class Format>
+void enter_operation(Format const& format_value) noexcept {
+    static_assert(noexcept(operation_entry<Format>::begin(format_value)),
+                  "webcpp::codecs: operation_entry::begin must be noexcept");
+    operation_entry<Format>::begin(format_value);
+}
+}  // namespace detail
 
 /**
  A list of formats, by type: what a @ref value_formats declaration states, and what a refusal of a
