@@ -248,6 +248,22 @@ over(Outer, Inner) -> over<Outer, Inner>;
 template <class Outer, class Inner, class Allocator>
 over(Outer, Inner, Allocator) -> over<Outer, Inner, Allocator>;
 
+/** Forwards operation entry once to each link before any composed preflight.
+ @tparam Outer The outer representation.
+ @tparam Inner The inner value representation.
+ @tparam Allocator The intermediate allocator.
+*/
+template <format Outer, format Inner, class Allocator>
+struct operation_entry<over<Outer, Inner, Allocator>> {
+    /** Enters both links without running their conversions or size calculations.
+     @param chain The configured format composition.
+    */
+    static void begin(over<Outer, Inner, Allocator> const& chain) noexcept {
+        detail::enter_operation(chain.outer);
+        detail::enter_operation(chain.inner);
+    }
+};
+
 namespace detail {
 
 /**
@@ -899,18 +915,63 @@ template <bool Secret, class Outer, class Inner, class Value, class View>
            value_decode_is_noexcept<Secret, Inner, Value, middle_view>();
 }
 
+/** Runs an optional side-effect-free intermediate write during an exact size query. */
+template <bool Sizing, bool Secret, class Format, class Value>
+[[nodiscard]] result<std::size_t> value_encode_phase(
+    Format const& format_value, Value const& held_value,
+    value_output_span<Format, Value>
+        output_span) noexcept(value_encode_is_noexcept<Secret, Format, Value>()) {
+    if constexpr (Sizing && Secret && has_secret_value_encode<Format, Value> && requires {
+                      value_codec<Format, Value>::encode_for_size(format_value, held_value,
+                                                                  output_span);
+                  }) {
+        static_assert(
+            requires {
+                value_codec<Format, Value>::encode_for_size(secret_tag{}, format_value, held_value,
+                                                            output_span);
+            },
+            "webcpp::codecs: encode_for_size requires a secret_tag overload when encode has "
+            "distinct "
+            "secret arithmetic");
+    }
+    if constexpr (Sizing && Secret && requires {
+                      value_codec<Format, Value>::encode_for_size(secret_tag{}, format_value,
+                                                                  held_value, output_span);
+                  }) {
+        static_assert(!value_encode_is_noexcept<Secret, Format, Value>() ||
+                          noexcept(value_codec<Format, Value>::encode_for_size(
+                              secret_tag{}, format_value, held_value, output_span)),
+                      "webcpp::codecs: encode_for_size must preserve encode's noexcept");
+        return value_codec<Format, Value>::encode_for_size(secret_tag{}, format_value, held_value,
+                                                           output_span);
+    } else if constexpr (Sizing && (!Secret || !has_secret_value_encode<Format, Value>) &&
+                         requires {
+                             value_codec<Format, Value>::encode_for_size(format_value, held_value,
+                                                                         output_span);
+                         }) {
+        static_assert(!value_encode_is_noexcept<Secret, Format, Value>() ||
+                          noexcept(value_codec<Format, Value>::encode_for_size(
+                              format_value, held_value, output_span)),
+                      "webcpp::codecs: encode_for_size must preserve encode's noexcept");
+        return value_codec<Format, Value>::encode_for_size(format_value, held_value, output_span);
+    } else {
+        return value_encode<Secret>(format_value, held_value, output_span);
+    }
+}
+
 /**
  Runs the value codec of `Inner` into `middle`, as the span its output kind writes: its secret
  overload when `Secret` and it has one (R7).
 */
-template <bool Secret, class Inner, class Value, class Intermediate>
+template <bool Secret, bool Sizing = false, class Inner, class Value, class Intermediate>
 [[nodiscard]] result<std::size_t> encode_value_into(
     Inner const& inner_format, Value const& held_value,
     Intermediate& middle) noexcept(value_encode_is_noexcept<Secret, Inner, Value>()) {
     if constexpr (value_codec<Inner, Value>::output == output_kind::bytes) {
-        return value_encode<Secret>(inner_format, held_value, middle.bytes());
+        return value_encode_phase<Sizing, Secret>(inner_format, held_value, middle.bytes());
     } else {
-        return value_encode<Secret>(inner_format, held_value, intermediate_characters(middle));
+        return value_encode_phase<Sizing, Secret>(inner_format, held_value,
+                                                  intermediate_characters(middle));
     }
 }
 
@@ -933,7 +994,8 @@ template <bool Secret, class Outer, class Inner, class Allocator, class Value>
         return detail::size_maximum;
     }
     over_intermediate<middle_bound, Secret, Allocator> middle{middle_size, chain.allocator};
-    result<std::size_t> const written = encode_value_into<Secret>(chain.inner, held_value, middle);
+    result<std::size_t> const written =
+        encode_value_into<Secret, true>(chain.inner, held_value, middle);
     if (!written) {
         return refused_link_size(written.error());
     }
@@ -943,7 +1005,7 @@ template <bool Secret, class Outer, class Inner, class Allocator, class Value>
 }
 
 /** Writes the text of `held_value` into `output_characters`. */
-template <bool Secret, class Outer, class Inner, class Allocator, class Value>
+template <bool Secret, bool Sizing = false, class Outer, class Inner, class Allocator, class Value>
 [[nodiscard]] result<std::size_t> over_value_encode(
     over<Outer, Inner, Allocator> const& chain, Value const& held_value,
     std::span<char>
@@ -954,7 +1016,8 @@ template <bool Secret, class Outer, class Inner, class Allocator, class Value>
         return error::input_too_long;
     }
     over_intermediate<middle_bound, Secret, Allocator> middle{middle_size, chain.allocator};
-    result<std::size_t> const written = encode_value_into<Secret>(chain.inner, held_value, middle);
+    result<std::size_t> const written =
+        encode_value_into<Secret, Sizing>(chain.inner, held_value, middle);
     if (!written) {
         return written;
     }
@@ -1069,6 +1132,25 @@ struct over_value_encoding<Outer, Inner, Allocator, Value> {
         std::span<char> output_characters) noexcept(over_value_encode_is_noexcept<true, Outer,
                                                                                   Inner, Value>()) {
         return over_value_encode<true>(chain, held_value, output_characters);
+    }
+
+    /** Writes an intermediate for an exact size query without publishing conversion diagnostics. */
+    [[nodiscard]] static result<std::size_t> encode_for_size(
+        over<Outer, Inner, Allocator> const& chain, Value const& held_value,
+        std::span<char>
+            output_characters) noexcept(over_value_encode_is_noexcept<over_value_is_secret<Inner,
+                                                                                           Value>,
+                                                                      Outer, Inner, Value>()) {
+        return over_value_encode<over_value_is_secret<Inner, Value>, true>(chain, held_value,
+                                                                           output_characters);
+    }
+
+    /** Preserves secret arithmetic and intermediate wiping during a size-only write. */
+    [[nodiscard]] static result<std::size_t> encode_for_size(
+        secret_tag /*unused*/, over<Outer, Inner, Allocator> const& chain, Value const& held_value,
+        std::span<char> output_characters) noexcept(over_value_encode_is_noexcept<true, Outer,
+                                                                                  Inner, Value>()) {
+        return over_value_encode<true, true>(chain, held_value, output_characters);
     }
 };
 
@@ -1206,7 +1288,7 @@ struct encode_probe<over<Outer, Inner, Allocator>> {
                 using intermediate_type = over_intermediate<middle_bound, Secret, Allocator>;
                 intermediate_type middle{middle_size, chain.allocator};
                 result<std::size_t> const written =
-                    encode_value_into<Secret>(chain.inner, held_value, middle);
+                    encode_value_into<Secret, true>(chain.inner, held_value, middle);
                 if (!written) {
                     return std::nullopt;
                 }

@@ -339,6 +339,7 @@ template <format F, detail::byte_input Input>
 [[nodiscard]] result<std::size_t>
 encode(F const& format_value, Input const& input_value, std::span<char> output_buffer) noexcept(
     detail::encode_calls_are_noexcept<F, Input, detail::secret_operation_v<F, Input, void>>()) {
+    detail::enter_operation(format_value);
     if constexpr (!detail::has_codec<F>) {
         detail::refuse<Input, F>();
         return std::size_t{0};
@@ -377,6 +378,7 @@ template <format F, detail::text_input Text>
     F const& format_value, Text const& text_value,
     std::span<std::uint8_t>
         output_buffer) noexcept(detail::decode_calls_are_noexcept<F, Text, false>()) {
+    detail::enter_operation(format_value);
     if constexpr (detail::has_codec<F>) {
         return detail::decode_into_buffer<false>(format_value, text_value, output_buffer);
     } else {

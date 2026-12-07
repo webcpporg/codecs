@@ -66,3 +66,4 @@ build-project declared_byte_input ;
 build-project declared_byte_input_reason ;
 build-project declared_byte_result ;
 build-project armor_label_invalid ;
+build-project secret_sizing_overload ;
