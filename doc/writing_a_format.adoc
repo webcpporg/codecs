@@ -293,3 +293,8 @@ include::{examples}/own_format.cpp[tag=stream_codec,indent=0]
 Specialize `operation_entry<Format>` with `static void begin(Format const&) noexcept` to reset caller-owned operation state. Every public `encode` and `decode` overload invokes it once before configuration checks, capacity checks, token preparation or allocation. Size queries and internal conversion phases never invoke it. A composition forwards entry once to each link.
 
 A value codec that reports native diagnostics can provide `encode_for_size` with the same signature, bytes, errors and nonthrowing guarantee as `encode`, but without publishing conversion state. Exact size queries through `over` use this optional intermediate write, including nested compositions. Secret arithmetic follows the corresponding secret overload. Existing value codecs need no change.
+
+When a codec supplies ordinary `encode_for_size` and a distinct `detail::secret_tag`
+encoder, it must also supply tagged `encode_for_size` for secret sizing. Otherwise
+the build stops by name; it cannot silently publish diagnostics or use ordinary
+arithmetic. A codec that provides no sizing hook retains its existing behavior.

@@ -921,6 +921,19 @@ template <bool Sizing, bool Secret, class Format, class Value>
     Format const& format_value, Value const& held_value,
     value_output_span<Format, Value>
         output_span) noexcept(value_encode_is_noexcept<Secret, Format, Value>()) {
+    if constexpr (Sizing && Secret && has_secret_value_encode<Format, Value> && requires {
+                      value_codec<Format, Value>::encode_for_size(format_value, held_value,
+                                                                  output_span);
+                  }) {
+        static_assert(
+            requires {
+                value_codec<Format, Value>::encode_for_size(secret_tag{}, format_value, held_value,
+                                                            output_span);
+            },
+            "webcpp::codecs: encode_for_size requires a secret_tag overload when encode has "
+            "distinct "
+            "secret arithmetic");
+    }
     if constexpr (Sizing && Secret && requires {
                       value_codec<Format, Value>::encode_for_size(secret_tag{}, format_value,
                                                                   held_value, output_span);
@@ -1275,7 +1288,7 @@ struct encode_probe<over<Outer, Inner, Allocator>> {
                 using intermediate_type = over_intermediate<middle_bound, Secret, Allocator>;
                 intermediate_type middle{middle_size, chain.allocator};
                 result<std::size_t> const written =
-                    encode_value_into<Secret>(chain.inner, held_value, middle);
+                    encode_value_into<Secret, true>(chain.inner, held_value, middle);
                 if (!written) {
                     return std::nullopt;
                 }

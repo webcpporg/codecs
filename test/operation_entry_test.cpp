@@ -15,17 +15,21 @@ namespace codecs = webcpp::codecs;
 
 namespace {
 struct observed_format : codecs::formats::hex_t {
-    unsigned* entries;
+    std::size_t* entries;
     bool invalid{};
 
-    explicit observed_format(unsigned& calls)
+    explicit observed_format(std::size_t& calls)
         : codecs::formats::hex_t(codecs::formats::hex), entries(&calls) {}
 };
 
 struct observed_value {
-    unsigned* published;
-    bool invalid;
+    std::size_t* published{};
+    bool invalid{};
 };
+
+struct bounded_observed_value : observed_value {};
+
+struct secret_observed_value : observed_value {};
 
 }  // namespace
 
@@ -53,29 +57,57 @@ struct value_codec<observed_format, observed_value> {
 
     static result<std::size_t> encode(observed_format const& /*unused*/,
                                       observed_value const& value,
-                                      std::span<std::uint8_t> output) noexcept {
+                                      std::span<std::uint8_t> output_bytes) noexcept {
         ++*value.published;
         if (value.invalid) {
             return error::invalid_length;
         }
-        if (output.empty()) {
+        if (output_bytes.empty()) {
             return error::output_too_small;
         }
-        output[0] = 0xab;
+        output_bytes[0] = 0xab;
         return 1;
     }
 
     static result<std::size_t> encode_for_size(observed_format const& /*unused*/,
                                                observed_value const& value,
-                                               std::span<std::uint8_t> output) noexcept {
+                                               std::span<std::uint8_t> output_bytes) noexcept {
         if (value.invalid) {
             return error::invalid_length;
         }
-        if (output.empty()) {
+        if (output_bytes.empty()) {
             return error::output_too_small;
         }
-        output[0] = 0xab;
+        output_bytes[0] = 0xab;
         return 1;
+    }
+};
+
+template <>
+struct value_codec<observed_format, bounded_observed_value>
+    : value_codec<observed_format, observed_value> {
+    static constexpr std::size_t max_encoded_size = 1;
+};
+
+template <>
+struct value_codec<observed_format, secret_observed_value>
+    : value_codec<observed_format, observed_value> {
+    using base = value_codec<observed_format, observed_value>;
+    using base::encode;
+    using base::encode_for_size;
+    static constexpr bool secret = true;
+    static constexpr std::size_t max_encoded_size = 1;
+
+    static result<std::size_t> encode(detail::secret_tag, observed_format const& format,
+                                      secret_observed_value const& value,
+                                      std::span<std::uint8_t> output_bytes) noexcept {
+        return base::encode(format, value, output_bytes);
+    }
+
+    static result<std::size_t> encode_for_size(detail::secret_tag, observed_format const& format,
+                                               secret_observed_value const& value,
+                                               std::span<std::uint8_t> output_bytes) noexcept {
+        return base::encode_for_size(format, value, output_bytes);
     }
 };
 }  // namespace webcpp::codecs
@@ -83,7 +115,7 @@ struct value_codec<observed_format, observed_value> {
 namespace {
 // Given an observer, every public byte conversion enters once before any rejection.
 void public_forms() {
-    unsigned entries = 0;
+    std::size_t entries = 0;
     observed_format format(entries);
     const std::array<std::uint8_t, 1> bytes{0xab};
     std::array<char, 2> text{};
@@ -112,17 +144,33 @@ void public_forms() {
 }
 
 // Given exact sizing through nested compositions, intermediate writes cannot publish diagnostics.
+template <class Value>
 void quiet_composition() {
-    unsigned entries = 0;
-    unsigned published = 0;
+    std::size_t entries = 0;
+    std::size_t published = 0;
     auto const chain = codecs::over{codecs::formats::base64, observed_format(entries)};
     auto const nested = codecs::over{codecs::formats::base64, chain};
-    BOOST_TEST_EQ(codecs::encoded_size(chain, observed_value{&published, true}), 0U);
-    BOOST_TEST_EQ(codecs::encoded_size(nested, observed_value{&published, true}), 0U);
+    Value value{};
+    value.published = &published;
+    value.invalid = true;
+    BOOST_TEST_EQ(codecs::encoded_size(chain, value), 0U);
+    BOOST_TEST_EQ(codecs::encoded_size(nested, value), 0U);
     BOOST_TEST_EQ(entries, 0U);
     BOOST_TEST_EQ(published, 0U);
-    BOOST_TEST(codecs::encode(nested, observed_value{&published, false}).has_value());
+    value.invalid = false;
+    BOOST_TEST_EQ(codecs::encoded_size(nested, value), 8U);
+    BOOST_TEST_EQ(entries, 0U);
+    BOOST_TEST_EQ(published, 0U);
+    std::array<char, 1> short_output{};
+    auto const rejected = codecs::encode(nested, value, std::span<char>(short_output));
+    BOOST_TEST(rejected.has_error());
+    if (rejected.has_error()) {
+        BOOST_TEST(rejected.error() == codecs::error::output_too_small);
+    }
     BOOST_TEST_EQ(entries, 1U);
+    BOOST_TEST_EQ(published, 0U);
+    BOOST_TEST(codecs::encode(nested, value).has_value());
+    BOOST_TEST_EQ(entries, 2U);
     BOOST_TEST_EQ(published, 1U);
 }
 
@@ -130,6 +178,8 @@ void quiet_composition() {
 
 int main() {
     public_forms();
-    quiet_composition();
+    quiet_composition<observed_value>();
+    quiet_composition<bounded_observed_value>();
+    quiet_composition<secret_observed_value>();
     return boost::report_errors();
 }

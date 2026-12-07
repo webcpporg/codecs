@@ -166,8 +166,10 @@ struct codec;
  It writes identical bytes/errors into explicit intermediate storage without publishing
  conversion state. Exact size calculations through `over` use this optional operation and
  propagate it through nested compositions; absent it, existing codecs retain their `encode`.
- Secret encoders may provide the corresponding `secret_tag` overload, preserving their
- secret arithmetic. Public operation entry is independent of this internal size-only write.
+ A codec providing both an ordinary `encode_for_size` and a distinct `secret_tag` encoder must
+ provide the corresponding tagged `encode_for_size` when secret sizing is instantiated.
+ This preserves secret arithmetic without publishing diagnostics. Codecs with no sizing hook
+ retain their existing behavior. Public operation entry is independent of this size-only write.
 
  A value codec whose `output` is @ref output_kind::text writes a `std::span<char>` and reads a
  `std::string_view`. The errors it returns, of any category, reach the caller unchanged. Its
