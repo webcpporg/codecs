@@ -98,13 +98,15 @@ struct value_codec<observed_format, secret_observed_value>
     static constexpr bool secret = true;
     static constexpr std::size_t max_encoded_size = 1;
 
-    static result<std::size_t> encode(detail::secret_tag, observed_format const& format,
+    static result<std::size_t> encode(detail::secret_tag /* secret */,
+                                      observed_format const& format,
                                       secret_observed_value const& value,
                                       std::span<std::uint8_t> output_bytes) noexcept {
         return base::encode(format, value, output_bytes);
     }
 
-    static result<std::size_t> encode_for_size(detail::secret_tag, observed_format const& format,
+    static result<std::size_t> encode_for_size(detail::secret_tag /* secret */,
+                                               observed_format const& format,
                                                secret_observed_value const& value,
                                                std::span<std::uint8_t> output_bytes) noexcept {
         return base::encode_for_size(format, value, output_bytes);
