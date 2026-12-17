@@ -98,7 +98,7 @@ inline std::vector<std::uint8_t> reference_base64_bytes(std::vector<unsigned> co
 inline reference_reading reference_base64_decode(std::string_view text, bool url, bool padded) {
     std::string_view const symbols = base64_symbols(url);
     for (char const character : text) {
-        if (character != '=' && symbols.find(character) == std::string_view::npos) {
+        if (character != '=' && !symbols.contains(character)) {
             return {.fault = error::invalid_character, .bytes = {}};
         }
     }

@@ -37,7 +37,7 @@ int main() {
     std::pmr::polymorphic_allocator<char> const allocator{&arena};
 
     std::vector<std::uint8_t> input(100);
-    std::iota(input.begin(), input.end(), std::uint8_t{0});
+    std::ranges::iota(input, std::uint8_t{0});
 
     // return_string with an allocator gives a std::string over it; the heap is not touched.
     auto const text = codecs::encode(formats::hex, input, tokens::return_string(allocator));

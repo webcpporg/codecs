@@ -556,7 +556,7 @@ void expect_text_verdict(std::string_view text, bool valid) {
 void every_byte_value_as_a_character() {
     for (unsigned value = 0; value < 256; ++value) {
         auto const character = static_cast<char>(static_cast<unsigned char>(value));
-        bool const valid = bitcoin_characters.find(character) != std::string_view::npos;
+        bool const valid = bitcoin_characters.contains(character);
         for (std::string text : {
                  std::string{"X"},
                  std::string{"11X"},
@@ -573,14 +573,12 @@ void every_byte_value_as_a_character() {
     std::size_t valid_count = 0;
     for (unsigned value = 0; value < 256; ++value) {
         valid_count +=
-            bitcoin_characters.find(static_cast<char>(static_cast<unsigned char>(value))) !=
-                    std::string_view::npos
-                ? 1
-                : 0;
+            bitcoin_characters.contains(static_cast<char>(static_cast<unsigned char>(value))) ? 1
+                                                                                              : 0;
     }
     BOOST_TEST_EQ(valid_count, 58U);
     for (char const left_out : {'0', 'O', 'I', 'l', '/', ':', '@', '[', '`', '{'}) {
-        BOOST_TEST(bitcoin_characters.find(left_out) == std::string_view::npos);
+        BOOST_TEST(!bitcoin_characters.contains(left_out));
     }
 }
 

@@ -108,7 +108,7 @@ inline armor_reference_reading reference_armor_decode(std::string_view text,
     }
     // A text with no line feed after its first line has no END line: its one line is the BEGIN
     // line, whose line feed is missing.
-    if (lines.size() < 2 || text.find('\n') == std::string_view::npos) {
+    if (lines.size() < 2 || !text.contains('\n')) {
         return prefix_fault();
     }
     std::string const& begin = lines.front();

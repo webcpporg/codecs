@@ -36,7 +36,7 @@
 
 #ifdef WEBCPP_SECURE_CT_VALGRIND
 #include <valgrind/memcheck.h>
-#elif defined(WEBCPP_SECURE_CT_MSAN)
+#elifdef WEBCPP_SECURE_CT_MSAN
 #include <sanitizer/msan_interface.h>
 #endif
 
@@ -89,7 +89,7 @@ struct memcheck {
     }
 };
 
-#elif defined(WEBCPP_SECURE_CT_MSAN)
+#elifdef WEBCPP_SECURE_CT_MSAN
 
 /** MemorySanitizer's primitives. */
 struct memory_sanitizer {

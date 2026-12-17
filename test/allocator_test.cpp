@@ -457,7 +457,7 @@ template <class Adapter>
 std::size_t frames_through(Adapter& adapter, std::span<test::frame const> frames,
                            std::span<std::uint8_t> output) {
     std::size_t total = 0;
-    auto const receive_all = [&]() -> bool {
+    auto const receive_all = [&] -> bool {
         for (;;) {
             auto const received = adapter.receive(output);
             if (!received.has_value()) {

@@ -31,7 +31,7 @@ namespace secure = webcpp::secure;
 
 int main() {
     std::array<std::uint8_t, 16> bytes{};
-    std::iota(bytes.begin(), bytes.end(), std::uint8_t{0});
+    std::ranges::iota(bytes, std::uint8_t{0});
 
     // The hex of the base64 of the bytes. The chain's name says which: the outer link first.
     auto const chain = codecs::over{formats::hex, formats::base64};

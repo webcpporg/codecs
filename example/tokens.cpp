@@ -57,7 +57,7 @@ private:
 
 int main() {
     std::array<std::uint8_t, 16> identifier{};
-    std::iota(identifier.begin(), identifier.end(), std::uint8_t{0});
+    std::ranges::iota(identifier, std::uint8_t{0});
     std::vector<std::uint8_t> const runtime(identifier.begin(), identifier.end());
 
     // The default token: a text<32> for an input of a static size, a std::string otherwise.

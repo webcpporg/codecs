@@ -326,7 +326,7 @@ void packets_to_images() {
 template <class Pipe>
 std::optional<std::size_t> stream_packets_into(Pipe& piped, std::span<char> text) {
     std::size_t written = 0;
-    auto const receive_all = [&]() -> std::optional<codecs::flow> {
+    auto const receive_all = [&] -> std::optional<codecs::flow> {
         for (;;) {
             std::span<char> const span =
                 text.subspan(written, std::min<std::size_t>(5, text.size() - written));
