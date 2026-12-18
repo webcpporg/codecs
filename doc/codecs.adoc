@@ -13,7 +13,7 @@
 :attribute-missing: warn
 
 codecs is the conversion library of
-https://github.com/webcpporg/webcpp[webcpp], for a {cpp}20 program on every
+https://github.com/webcpporg/webcpp[webcpp], for a {cpp}23 program on every
 target webcpp has: one contract for converting bytes and typed values to text
 and back, and any data through one-shot and stream transformers, with hex,
 base32, z-base-32, base58, base64, bech32, percent-encoding and RFC 7468's
