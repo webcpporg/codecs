@@ -24,6 +24,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -41,9 +42,34 @@ struct encode_only_number {
     std::uint16_t value;
 };
 
+// Model a size refusal without constructing a large input.
+template <class Element>
+struct sized_value {
+    std::size_t size;
+    unsigned& writes;
+};
+
 }  // namespace
 
 namespace webcpp::codecs {
+
+template <class Element>
+struct value_codec<test::be16_t, sized_value<Element>> {
+    static constexpr output_kind output =
+        std::is_same_v<Element, char> ? output_kind::text : output_kind::bytes;
+
+    static std::size_t encoded_size(test::be16_t const&,
+                                    sized_value<Element> const& value) noexcept {
+        return value.size;
+    }
+
+    static result<std::size_t> encode(test::be16_t const&, sized_value<Element> const& value,
+                                      std::span<Element> buffer) noexcept {
+        ++value.writes;
+        std::ranges::fill(buffer, Element{42});
+        return buffer.size();
+    }
+};
 
 /** A value codec that encodes only. */
 template <>
@@ -135,6 +161,30 @@ void the_size_is_the_value_codecs() {
     BOOST_TEST_EQ(codecs::encoded_size(test::be16, test::hex_number{}), 4U);
 }
 
+template <class Element>
+void the_size_refusal_precedes_the_buffer_check() {
+    unsigned writes{};
+    std::array<Element, 4> storage{};
+    storage.fill(Element{17});
+    auto const original = storage;
+    auto const buffer = std::span<Element>(storage).subspan(1, 2);
+    auto const refused = [&](std::size_t size, codecs::error expected) {
+        auto const result = codecs::encode(test::be16, sized_value<Element>{size, writes}, buffer);
+        BOOST_TEST(!result && result.error() == expected);
+        BOOST_TEST_EQ(writes, 0U);
+        BOOST_TEST(storage == original);
+    };
+    refused((std::numeric_limits<std::size_t>::max)(), codecs::error::input_too_long);
+    refused(buffer.size() + 1, codecs::error::output_too_small);
+
+    sized_value<Element> const exact{buffer.size(), writes};
+    auto const written = codecs::encode(test::be16, exact, buffer);
+    BOOST_TEST(written && *written == buffer.size());
+    BOOST_TEST_EQ(writes, 1U);
+    BOOST_TEST(storage.front() == original.front() && storage.back() == original.back());
+    BOOST_TEST(buffer.front() == Element{42} && buffer.back() == Element{42});
+}
+
 void the_buffer_form_of_bytes() {
     std::array<std::uint8_t, 4> output_bytes{0xee, 0xee, 0xee, 0xee};
     auto const written = codecs::encode(test::be16, test::number{0x1234}, output_bytes);
@@ -213,6 +263,8 @@ void a_record_decoded_encodes_back() {
 
 int main() {
     the_size_is_the_value_codecs();
+    the_size_refusal_precedes_the_buffer_check<std::uint8_t>();
+    the_size_refusal_precedes_the_buffer_check<char>();
     the_buffer_form_of_bytes();
     the_buffer_form_of_text();
     the_default_results();

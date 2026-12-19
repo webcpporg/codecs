@@ -683,6 +683,9 @@ template <bool Secret, class F, class Input, class Element>
         return *encode_error;
     }
     std::size_t const output_size = value_encoded_size<Secret>(format_value, input_value);
+    if (output_size == size_maximum) {
+        return error::input_too_long;
+    }
     if (output_buffer.size() < output_size) {
         return error::output_too_small;
     }
@@ -795,9 +798,10 @@ template <format F, class Input>
  Encodes `input_value`, a value of a value codec of bytes, in `format_value` into the caller's
  buffer, allocating nothing.
 
- The checks come first, and on every error nothing is written: a fault of the format's
- configuration is returned first (its codec's `configuration_fault`); an `output_buffer` shorter
- than the exact size is @ref error::output_too_small. The bytes are then written at the start of
+ The format's configuration and encoding checks run first. A size of `SIZE_MAX` reports
+ @ref error::input_too_long before checking the capacity of `output_buffer`. A smaller size
+ that exceeds the capacity reports @ref error::output_too_small. Neither refusal calls the
+ value codec's writer or changes the buffer. The bytes are then written at the start of
  `output_buffer`, whose other bytes are unchanged. The errors the value codec returns reach the
  caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds secure's
  timing guard while the value codec runs, which runs its overloads that take `detail::secret_tag`
@@ -836,9 +840,10 @@ template <format F, class Input>
  Encodes `input_value`, a value of a value codec of text, in `format_value` into the caller's
  buffer, allocating nothing.
 
- The checks come first, and on every error nothing is written: a fault of the format's
- configuration is returned first (its codec's `configuration_fault`); an `output_buffer` shorter
- than the exact size is @ref error::output_too_small. The text is then written at the start of
+ The format's configuration and encoding checks run first. A size of `SIZE_MAX` reports
+ @ref error::input_too_long before checking the capacity of `output_buffer`. A smaller size
+ that exceeds the capacity reports @ref error::output_too_small. Neither refusal calls the
+ value codec's writer or changes the buffer. The text is then written at the start of
  `output_buffer`, whose other characters are unchanged. The errors the value codec returns reach
  the caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds
  secure's timing guard while the value codec runs, which runs its overloads that take
