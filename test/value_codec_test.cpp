@@ -58,12 +58,13 @@ struct value_codec<test::be16_t, sized_value<Element>> {
     static constexpr output_kind output =
         std::is_same_v<Element, char> ? output_kind::text : output_kind::bytes;
 
-    static std::size_t encoded_size(test::be16_t const&,
+    static std::size_t encoded_size(test::be16_t const& /*format*/,
                                     sized_value<Element> const& value) noexcept {
         return value.size;
     }
 
-    static result<std::size_t> encode(test::be16_t const&, sized_value<Element> const& value,
+    static result<std::size_t> encode(test::be16_t const& /*format*/,
+                                      sized_value<Element> const& value,
                                       std::span<Element> buffer) noexcept {
         ++value.writes;
         std::ranges::fill(buffer, Element{42});
@@ -174,7 +175,7 @@ void the_size_refusal_precedes_the_buffer_check() {
         BOOST_TEST_EQ(writes, 0U);
         BOOST_TEST(storage == original);
     };
-    refused((std::numeric_limits<std::size_t>::max)(), codecs::error::input_too_long);
+    refused(std::numeric_limits<std::size_t>::max(), codecs::error::input_too_long);
     refused(buffer.size() + 1, codecs::error::output_too_small);
 
     sized_value<Element> const exact{buffer.size(), writes};
