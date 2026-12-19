@@ -94,7 +94,7 @@ inline std::vector<bitcoin_base58_vector> read_bitcoin_base58_vectors() {
         }
         std::string_view const content =
             std::string_view{contents}.substr(position + 1, end - position - 1);
-        if (content.find('\\') != std::string_view::npos) {
+        if (content.contains('\\')) {
             return {};
         }
         strings.emplace_back(content);

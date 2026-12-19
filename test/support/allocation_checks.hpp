@@ -23,9 +23,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <memory>
 #include <new>
+#include <print>
 #include <random>
 #include <span>
 
@@ -41,7 +41,7 @@ void expect_counted(char const* form, Body body) {
     body();
     std::size_t const counted = counted_new.load() - before;
     if (counted != 1) {
-        std::printf("not counted once: %s\n", form);
+        std::println("not counted once: {}", form);
     }
     BOOST_TEST_EQ(counted, 1U);
 }

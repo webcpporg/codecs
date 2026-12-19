@@ -43,10 +43,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <optional>
+#include <print>
 #include <random>
 #include <span>
 #include <string>
@@ -362,7 +362,7 @@ void expect_refusal_by(Format const& format, std::string_view text, codecs::erro
     if (!configured_fault) {
         auto const reference = test::reference_armor_decode(text, test::label_of_format(format));
         if (!BOOST_TEST(reference.fault == std::optional{expected})) {
-            std::printf("refused text: [%.*s]\n", static_cast<int>(text.size()), text.data());
+            std::println("refused text: [{}]", text);
         }
     }
 }
@@ -378,8 +378,7 @@ void with_its_basic_armor(formats::armor_t const& format, Check const& check) {
     }
     bool const known = test::with_basic_armor(format.label(), check);
     if (!BOOST_TEST(known)) {
-        std::printf("no label type for [%.*s]\n", static_cast<int>(format.label().size()),
-                    format.label().data());
+        std::println("no label type for [{}]", format.label());
     }
 }
 
@@ -404,7 +403,7 @@ void expect_decodes_by(Format const& format, std::string_view text,
                        std::span<std::uint8_t const> expected, std::string_view label) {
     auto const defaulted = codecs::decode(format, text);
     if (!BOOST_TEST(defaulted.has_value() && std::ranges::equal(defaulted.value(), expected))) {
-        std::printf("not decoded: [%.*s]\n", static_cast<int>(text.size()), text.data());
+        std::println("not decoded: [{}]", text);
         return;
     }
     auto const size = codecs::codec<Format>::decoded_size(format, text);
@@ -492,7 +491,7 @@ test::armor_vector const& named_vector(std::vector<test::armor_vector> const& ve
     auto const found = std::ranges::find_if(
         vectors, [&](test::armor_vector const& vector) { return vector.file.name == name; });
     if (found == vectors.end()) {
-        std::printf("no armor vector named %.*s\n", static_cast<int>(name.size()), name.data());
+        std::println("no armor vector named {}", name);
         std::abort();
     }
     return *found;
@@ -720,8 +719,7 @@ void expect_the_reference_reading_by(Format const& format, std::string_view text
         bool const same = !size.has_value() && size.error() == *reference.fault &&
                           !written.has_value() && written.error() == *reference.fault;
         if (!BOOST_TEST(same)) {
-            std::printf("reference %d: [%.*s]\n", static_cast<int>(*reference.fault),
-                        static_cast<int>(text.size()), text.data());
+            std::println("reference {}: [{}]", static_cast<int>(*reference.fault), text);
         }
         return;
     }

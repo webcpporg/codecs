@@ -37,9 +37,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <limits>
 #include <optional>
+#include <print>
 #include <random>
 #include <span>
 #include <string>
@@ -236,7 +236,7 @@ void expect_refusal(Format const& format, std::string_view text, codecs::error e
         test::reference_bech32_decode(text, format.human_readable_part(), is_bech32m<Format>,
                                       is_words<Format>, Format::maximum_length);
     if (!BOOST_TEST(reference.fault == std::optional{expected})) {
-        std::printf("refused text: %.*s\n", static_cast<int>(text.size()), text.data());
+        std::println("refused text: {}", text);
     }
 }
 

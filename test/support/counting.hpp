@@ -5,10 +5,10 @@
 // https://www.boost.org/LICENSE_1_0.txt)
 
 // Copied from webcpp::secure's test/support/counting.hpp at 951401a, with its namespace
-// webcpp::secure::test renamed webcpp::codecs::test and its include guard renamed; nothing else
-// differs (the <mm_malloc.h> include before the C library's replacements came later, to both),
-// and the references below (spec section 8.5, N1) are secure's. codecs keeps its own
-// test support, as secure does, until webcpp::core holds it (the design's O5).
+// webcpp::secure::test renamed webcpp::codecs::test, its include guard renamed and the
+// diagnostics and platform checks updated for C++23. The references below (spec section 8.5,
+// N1) are secure's. Until webcpp::core holds the test support, codecs and secure each keep
+// a copy (the design's O5).
 //
 // Counts every allocation of the program that includes this header once (spec section 8.5):
 // every form of the global operator new (plain, array, aligned, nothrow, aligned nothrow), and
@@ -39,16 +39,16 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <print>
 
 #include <boost/config.hpp>
 #include <boost/core/lightweight_test.hpp>
 
 #ifdef __APPLE__
 #include <malloc/malloc.h>
-#elif defined(__EMSCRIPTEN__)
+#elifdef __EMSCRIPTEN__
 #include <emscripten/heap.h>
 #endif
 
@@ -73,7 +73,7 @@ void expect_no_allocation(char const* what, Body body) {
     body();
     std::size_t const allocated = allocations() - before;
     if (allocated != 0) {
-        std::printf("allocated: %s\n", what);
+        std::println("allocated: {}", what);
     }
     BOOST_TEST_EQ(allocated, 0U);
 }
@@ -315,7 +315,7 @@ void free(void* p) WEBCPP_TEST_C_NOEXCEPT {
 }
 // NOLINTEND(readability-inconsistent-declaration-parameter-name,cert-dcl58-cpp)
 // NOLINTEND(misc-definitions-in-headers)
-#elif defined(__APPLE__)
+#elifdef __APPLE__
 // libsystem_malloc's hook, called on every allocation and release of the process.
 using webcpp_test_malloc_logger = void(std::uint32_t, std::uintptr_t, std::uintptr_t,
                                        std::uintptr_t, std::uintptr_t, std::uint32_t);

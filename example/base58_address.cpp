@@ -83,7 +83,7 @@ int main() {
     // formats::base58 holds 100 bytes; its scratch is on the stack, sized by the bound, and the
     // conversion is quadratic in the length. A larger instance names its bound.
     std::vector<std::uint8_t> big(101);
-    std::iota(big.begin(), big.end(), std::uint8_t{1});
+    std::ranges::iota(big, std::uint8_t{1});
     auto const refused = codecs::encode(formats::base58, big);
     std::cout << "101 bytes with formats::base58: " << refused.error().message() << '\n';
     auto const larger =

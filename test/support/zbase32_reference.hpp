@@ -60,7 +60,7 @@ struct zbase32_reading {
 /** The plain reading of `text`, by the rules of the header's comment. */
 inline zbase32_reading reference_zbase32_decode(std::string_view text) {
     for (char const character : text) {
-        if (zbase32_symbols.find(character) == std::string_view::npos) {
+        if (!zbase32_symbols.contains(character)) {
             return {.fault = error::invalid_character, .bytes = {}};
         }
     }

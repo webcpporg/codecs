@@ -29,9 +29,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <memory>
 #include <optional>
+#include <print>
 #include <span>
 #include <string>
 #include <string_view>
@@ -193,8 +193,8 @@ void expect_openssls_pem(std::string const& label, std::span<std::uint8_t const>
     BOOST_TEST(!expected.empty());
     auto const encoded = codecs::encode(formats::armor(label), der);
     if (!BOOST_TEST(encoded.has_value() && encoded.value() == expected)) {
-        std::printf("OpenSSL:\n%s\ncodecs:\n%s\n", expected.c_str(),
-                    encoded.has_value() ? encoded->c_str() : "(error)");
+        std::println("OpenSSL:\n{}\ncodecs:\n{}", expected,
+                     encoded.has_value() ? encoded->c_str() : "(error)");
     }
     std::vector<std::uint8_t> const der_bytes(der.begin(), der.end());
     auto const decoded = codecs::decode(formats::armor(label), expected);

@@ -75,7 +75,7 @@ inline char base32_folded(char character) {
 inline base32_reading reference_base32_decode(std::string_view text, bool hex, bool padded) {
     std::string_view const symbols = base32_symbols(hex);
     for (char const character : text) {
-        if (character != '=' && symbols.find(base32_folded(character)) == std::string_view::npos) {
+        if (character != '=' && !symbols.contains(base32_folded(character))) {
             return {.fault = error::invalid_character, .bytes = {}};
         }
     }

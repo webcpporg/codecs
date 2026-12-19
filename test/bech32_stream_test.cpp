@@ -35,8 +35,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <optional>
+#include <print>
 #include <random>
 #include <span>
 #include <string>
@@ -109,7 +109,7 @@ void expect_every_chunking_of(Format const& format, std::string_view text,
                               bool with_secret = true) {
     auto const data = codecs::decode(format, text);
     if (!BOOST_TEST(data.has_value())) {
-        std::printf("not decoded: %.*s\n", static_cast<int>(text.size()), text.data());
+        std::println("not decoded: {}", text);
         return;
     }
     auto const parts = codecs::decode<typename Format::parts_type>(format, text);

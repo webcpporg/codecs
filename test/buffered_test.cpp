@@ -32,9 +32,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <memory>
 #include <memory_resource>
+#include <print>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -240,7 +240,7 @@ void accumulating() {
     }
     std::size_t const allocated = test::allocations() - before;
     if (allocated != 0) {
-        std::printf("allocated: buffered(letters_one_shot, capacity<64>)\n");
+        std::println("allocated: buffered(letters_one_shot, capacity<64>)");
     }
     BOOST_TEST_EQ(allocated, 0U);
     BOOST_TEST_EQ(first_size, expected.size());

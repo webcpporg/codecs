@@ -26,10 +26,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <print>
 #include <span>
 #include <system_error>
 #include <utility>
@@ -65,7 +65,7 @@ std::vector<std::vector<std::uint8_t>> corpus_inputs() {
     }
     if (error) {
         BOOST_ERROR("the corpus directory is unread");
-        std::printf("%s: %s\n", WEBCPP_TEST_CODECS_FUZZ_CORPUS, error.message().c_str());
+        std::println("{}: {}", WEBCPP_TEST_CODECS_FUZZ_CORPUS, error.message());
         return {};
     }
     std::ranges::sort(paths);
@@ -73,7 +73,7 @@ std::vector<std::vector<std::uint8_t>> corpus_inputs() {
     for (std::filesystem::path const& path : paths) {
         std::ifstream file{path, std::ios::binary};
         if (!BOOST_TEST(file.is_open())) {
-            std::printf("%s: not opened\n", path.string().c_str());
+            std::println("{}: not opened", path.string());
             continue;
         }
         std::vector<std::uint8_t> input{std::istreambuf_iterator<char>{file},
@@ -82,7 +82,7 @@ std::vector<std::vector<std::uint8_t>> corpus_inputs() {
         inputs.push_back(std::move(input));
     }
     if (!BOOST_TEST(!inputs.empty())) {
-        std::printf("no corpus file in %s\n", WEBCPP_TEST_CODECS_FUZZ_CORPUS);
+        std::println("no corpus file in {}", WEBCPP_TEST_CODECS_FUZZ_CORPUS);
     }
     return inputs;
 }
@@ -156,6 +156,6 @@ int main() {
     for (int drawn = 0; drawn < drawn_inputs; ++drawn) {
         replay(drawn_input(corpus, stream));
     }
-    std::printf("replayed %zu inputs of the corpus and %d drawn\n", corpus.size(), drawn_inputs);
+    std::println("replayed {} inputs of the corpus and {} drawn", corpus.size(), drawn_inputs);
     return boost::report_errors();
 }
