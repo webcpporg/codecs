@@ -600,8 +600,9 @@ template <class F, class V, class View>
     if constexpr (has_decode_input_bound<value_codec<F, V>> &&
                   view_bound_v<View> > value_decode_bound<F, V>()) {
         return input_view.size() > value_decode_bound<F, V>();
+    } else {
+        return false;
     }
-    return false;
 }
 
 /**
