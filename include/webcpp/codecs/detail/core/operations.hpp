@@ -43,6 +43,20 @@ namespace webcpp::codecs {
 
 namespace detail {
 
+/** Whether the value codec accepts the input and an existing mutable public value. */
+template <class F, class Input, class Value>
+concept accepts_destination =
+    std::same_as<Value, std::remove_cvref_t<Value>> &&
+    requires { sizeof(value_codec<F, Value>); } &&
+    ((value_codec<F, Value>::output == output_kind::bytes && byte_input<Input>) ||
+     (value_codec<F, Value>::output == output_kind::text && text_input<Input>)) &&
+    (!declaration_refuses<direction::decode, Value, F>) && (!secret_operation_v<F, Value, void>) &&
+    requires(F const& format_value, value_input_view<F, Value> view, Value& destination) {
+        {
+            value_codec<F, Value>::decode_into(format_value, view, destination)
+        } -> std::same_as<result<void>>;
+    };
+
 /**
  Whether `T` holds its elements in place: `text<N>`, `bytes<N>`, `secret_text<N>` or
  `secret_bytes<N>`.
@@ -1189,6 +1203,47 @@ template <class Value, class F, class Input, class Allocator>
         detail::refuse_allocator<Value, Allocator>();
         return make_error_code(error::invalid_length);
     }
+}
+
+/**
+ Decode a complete input directly into an existing value.
+
+ The value codec opts in with a matching `decode_into` operation. The destination
+ need not be default constructible, assignable or movable. No intermediate value
+ is constructed by Codecs. A configuration fault or input bound refusal leaves
+ the destination unchanged. Once the value codec starts, a failure can leave
+ partial output. The destination remains valid for destruction or reuse. There
+ is no rollback. Allocator exceptions propagate as declared by the value codec.
+
+ @tparam F The format's type.
+ @tparam Input The type of the bytes or text.
+ @tparam Value The mutable application type.
+ @param format_value The format and its options.
+ @param input_value One complete encoded value, disjoint from the destination.
+ @param destination The object to populate, keeping its allocator.
+ @return Success or the first error.
+*/
+template <class F, class Input, class Value>
+    requires detail::accepts_destination<F, Input, Value>
+[[nodiscard]] result<void>
+decode_into(F const& format_value, Input const& input_value, Value& destination) noexcept(
+    noexcept(value_codec<F, Value>::decode_into(format_value, detail::value_input_view<F, Value>{},
+                                                destination))) {
+    detail::enter_operation(format_value);
+    if (auto const fault = detail::configuration_fault_of(format_value)) {
+        return make_error_code(*fault);
+    }
+    auto const view = [&] {
+        if constexpr (value_codec<F, Value>::output == output_kind::bytes) {
+            return detail::bounded_input_bytes(input_value);
+        } else {
+            return detail::bounded_text_view(input_value);
+        }
+    }();
+    if (detail::exceeds_decode_bound<F, Value>(view)) {
+        return make_error_code(error::input_too_long);
+    }
+    return value_codec<F, Value>::decode_into(format_value, view, destination);
 }
 
 }  // namespace webcpp::codecs

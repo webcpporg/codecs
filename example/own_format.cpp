@@ -419,12 +419,23 @@ struct value_codec<big_endian_t, temperature> {
         return std::size_t{2};
     }
 
-    static result<temperature> decode(big_endian_t const& /*format*/,
-                                      std::span<std::uint8_t const> input) noexcept {
+    static result<void> decode_into(big_endian_t const& /*format*/,
+                                    std::span<std::uint8_t const> input,
+                                    temperature& destination) noexcept {
         if (input.size() != 2) {
             return error::invalid_length;
         }
-        return temperature{static_cast<std::uint16_t>((unsigned{input[0]} << 8U) | input[1])};
+        destination.tenths = static_cast<std::uint16_t>((unsigned{input[0]} << 8U) | input[1]);
+        return {};
+    }
+
+    static result<temperature> decode(big_endian_t const& format,
+                                      std::span<std::uint8_t const> input) noexcept {
+        temperature value{};
+        if (auto const status = decode_into(format, input, value); !status) {
+            return status.error();
+        }
+        return value;
     }
 };
 
@@ -524,6 +535,11 @@ int main() {
         return 1;
     }
     std::cout << "a temperature: " << raw->size() << " bytes -> " << value->tenths << " tenths\n";
+    temperature reading{};
+    if (!codecs::decode_into(big_endian, *raw, reading)) {
+        return 1;
+    }
+    std::cout << "existing destination holds " << reading.tenths << " tenths\n";
     auto const chained = codecs::encode(codecs::over{nibbles, big_endian}, temperature{215});
     if (!chained) {
         return 1;

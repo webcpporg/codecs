@@ -127,6 +127,25 @@ category.
 include::{examples}/own_format.cpp[tag=value_codec,indent=0]
 ----
 
+*Reusing a value.* A public value codec can implement a static
+`decode_into(format, view, destination)` returning `result<void>`. It reads the
+same byte span or string view as `decode`. Codecs passes a mutable reference to
+the original object. The object can keep reserved storage and its allocator.
+The input must remain valid throughout the call and may not overlap the
+storage being updated. Codecs does not construct a temporary value or invoke
+assignment as a fallback. A codec can support this operation alone, even for
+a destination that cannot be moved. Secret operations are excluded.
+
+A call to `codecs::decode_into` enters the operation once. A configuration
+fault or a refusal by `max_decode_input_size` leaves the destination untouched.
+Once the hook starts, it can update individual members or append elements
+before detecting an error, including trailing data. On failure the object
+remains valid for reuse or destruction and may contain partial output.
+Use the result before reading the object. The error category is preserved.
+Allocation can still be needed for growth. Allocator exceptions propagate
+where the hook permits them. Use `decode<Value>` to receive a value only
+when conversion succeeds.
+
 A value codec's format works with `over` as an inner link: `over{nibbles, big_endian}`
 encodes a `temperature` to bytes and then to letters.
 
@@ -148,7 +167,7 @@ and states 16.
 
 === Declaring a value type's formats
 
-codecs' verbs, `encode`, `encoded_size` and `decode<Value>`, are every library's: a
+Codecs provides `encode`, `encoded_size`, `decode<Value>` and `decode_into`. A
 library that owns a value type adds no verb of its own, and declares what its type has;
 a member it keeps (`key.encode`, `Key::decode`) calls codecs' verbs, or
 `codecs::check_conversion` when it is an entry point of its own. `codecs::value_formats<Value>` is
