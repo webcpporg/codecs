@@ -161,6 +161,11 @@ struct codec;
  bounds with `max_decode_input_size` below `max_encoded_size` stops the build: its decode would
  refuse its own longest encoding.
 
+ A value codec may set `static constexpr bool requires_counted_input = true` to exclude
+ built-in character arrays from typed `decode` and `decode_into`. Such an array would otherwise
+ stop at the first zero byte. Pass an explicitly sized string view or span to preserve all bytes.
+ The default follows the usual string literal rule.
+
  A value codec that publishes conversion diagnostics may additionally provide
  `encode_for_size` with the same parameters, result and nonthrowing contract as `encode`.
  It writes identical bytes/errors into explicit intermediate storage without publishing

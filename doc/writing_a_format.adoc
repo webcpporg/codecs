@@ -149,6 +149,12 @@ when conversion succeeds.
 A value codec's format works with `over` as an inner link: `over{nibbles, big_endian}`
 encodes a `temperature` to bytes and then to letters.
 
+*Counted input.* If a built-in character array would lose binary data at its
+first zero, set `static constexpr bool requires_counted_input = true` in the
+value codec. Both `decode<Value>` and `decode_into` then reject such arrays.
+Pass a byte span or a string view with an explicit length to retain every
+byte. This rule leaves other codecs' literal calls unchanged.
+
 *The decode bound.* A value codec may state `max_decode_input_size`, the
 longest input its `decode` accepts, in the elements it reads (bytes, or
 characters for a value codec of text). It is the value codec's acceptance

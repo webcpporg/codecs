@@ -61,9 +61,10 @@ struct codec<packet> {
 template <>
 struct value_codec<packet, target> {
     static constexpr output_kind output = output_kind::bytes;
+    static constexpr bool requires_counted_input = true;
     static constexpr std::size_t max_decode_input_size = 3;
 
-    static result<void> decode_into(packet const&, std::span<std::uint8_t const> input,
+    static result<void> decode_into(packet const& /*format*/, std::span<std::uint8_t const> input,
                                     target& dest) {
         dest.bytes.clear();
         for (auto const octet : input) {
@@ -80,7 +81,8 @@ template <>
 struct value_codec<packet, line> {
     static constexpr output_kind output = output_kind::text;
 
-    static result<void> decode_into(packet const&, std::string_view input, line& dest) noexcept {
+    static result<void> decode_into(packet const& /*format*/, std::string_view input,
+                                    line& dest) noexcept {
         if (input.empty()) {
             return error::invalid_length;
         }
@@ -106,7 +108,8 @@ template <>
 struct value_codec<packet, owning_only> {
     static constexpr output_kind output = output_kind::bytes;
 
-    static result<owning_only> decode(packet const&, std::span<std::uint8_t const>) {
+    static result<owning_only> decode(packet const& /*format*/,
+                                      std::span<std::uint8_t const> /*input*/) {
         return owning_only{};
     }
 };
@@ -120,6 +123,9 @@ concept accepts = requires(packet const& fmt, Input const& input, Value& dest) {
 
 using octets = std::array<std::uint8_t, 2>;
 static_assert(accepts<octets, target>);
+static_assert(accepts<std::string_view, target>);
+static_assert(!accepts<decltype("a"), target>);
+static_assert(accepts<decltype("a"), line>);
 static_assert(!accepts<octets, target const>);
 static_assert(!accepts<octets, owning_only>);
 static_assert(!accepts<octets, line>);
@@ -129,7 +135,7 @@ static_assert(!accepts<std::string_view, restricted_line>);
 
 void reuse() {
     std::size_t entries = 0;
-    packet fmt{&entries};
+    packet fmt{.entries = &entries};
     std::array<std::byte, 512> arena{};
     std::pmr::monotonic_buffer_resource pool(arena.data(), arena.size(),
                                              std::pmr::null_memory_resource());

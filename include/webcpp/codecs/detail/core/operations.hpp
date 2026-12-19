@@ -43,11 +43,18 @@ namespace webcpp::codecs {
 
 namespace detail {
 
+/** A value codec can require a counted view for character arrays with interior zeroes. */
+template <class F, class Input, class Value>
+concept accepts_input_extent =
+    !std::is_array_v<Input> || !std::same_as<std::remove_cv_t<std::remove_extent_t<Input>>, char> ||
+    (!requires { value_codec<F, Value>::requires_counted_input; }) ||
+    (!value_codec<F, Value>::requires_counted_input);
+
 /** Whether the value codec accepts the input and an existing mutable public value. */
 template <class F, class Input, class Value>
 concept accepts_destination =
     std::same_as<Value, std::remove_cvref_t<Value>> &&
-    requires { sizeof(value_codec<F, Value>); } &&
+    requires { sizeof(value_codec<F, Value>); } && accepts_input_extent<F, Input, Value> &&
     ((value_codec<F, Value>::output == output_kind::bytes && byte_input<Input>) ||
      (value_codec<F, Value>::output == output_kind::text && text_input<Input>)) &&
     (!declaration_refuses<direction::decode, Value, F>) && (!secret_operation_v<F, Value, void>) &&
@@ -1105,6 +1112,7 @@ template <format F, detail::text_input Text, class Token>
  @return The value, or the error.
 */
 template <class Value, class F, class Input>
+    requires detail::accepts_input_extent<F, Input, Value>
 [[nodiscard]] result<Value> decode(F const& format_value, Input const& input_value) noexcept(
     detail::typed_decode_is_noexcept<Value, F, Input>()) {
     detail::enter_operation(format_value);
