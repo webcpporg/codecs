@@ -272,8 +272,8 @@ enum class direction : unsigned char {
  `over<Outer, Inner, Allocator>` and the pair of `Inner` and `Value` converts in that direction
  (a declared type composes under any outer codec, unless a reason refuses the composition); and a
  value codec of the pair converts in that direction. @ref encodable and @ref decodable are true
- exactly then. Every operation that converts a value (`encode` in every form, `encoded_size`, the
- typed `decode<Value>`) and @ref check_conversion refuse any other pair with one error, the first
+ exactly then for encoding and owning decoding. The operations `encode`, `encoded_size`, the typed
+ `decode<Value>` and @ref check_conversion refuse any other pair with one error, the first
  that applies: the declaration's `refuse<Format, Direction>()`; for a format the type does not
  have, codecs' assertion whose requirement,
  `webcpp::codecs::detail::format_listed<Format, Value, List>`, prints the declaration's `formats`
@@ -281,6 +281,9 @@ enum class direction : unsigned char {
  that the type lists the format and no value codec of the pair encodes it (or decodes it). A
  composition the type does not have is refused as its inner link is, after any reason given for
  the composition itself.
+
+ A direct `decode_into` applies the same declaration in the decode direction to its own hook.
+ It requires no owning decode and leaves overload resolution when the declaration refuses it.
 
  The members' shapes are fixed: `has_format` takes the format alone, and `has_reason` and
  `refuse` take the format and then the direction, as above; a member of another shape is not
@@ -849,22 +852,19 @@ template <direction Direction, class Format, class Value>
     }
 }
 
-/**
- Whether the pair of `Format` and `Value` converts in `Direction` (design D9): for a declared
- `Value`, no reason of its own, the type has the format or the format is a composition whose inner
- link's pair converts, and a value codec of the pair converts; for a type with no declaration, a
- value codec of the pair converts (the genesis' rule).
-*/
+/** Declaration policy for the unqualified value type. Owning and direct operations
+    each check their own hook after consulting the same declaration. */
+template <direction Direction, class Format, class Value>
+concept declaration_allows =
+    !declared_v<Value> || (!declared_reason<Direction, Format, Value>() &&
+                           declared_or_composed<Direction, Format, Value>());
+
+/** Whether a value codec can encode or perform an owning decode (design D9). */
 template <direction Direction, class Format, class Value>
 [[nodiscard]] consteval bool pair_converts() noexcept {
     using value_type = std::remove_cvref_t<Value>;
-    if constexpr (declared_v<value_type>) {
-        return !declared_reason<Direction, Format, value_type>() &&
-               declared_or_composed<Direction, Format, value_type>() &&
-               value_converts<Direction, value_type, Format>();
-    } else {
-        return value_converts<Direction, value_type, Format>();
-    }
+    return declaration_allows<Direction, Format, value_type> &&
+           value_converts<Direction, value_type, Format>();
 }
 
 }  // namespace detail

@@ -199,18 +199,24 @@ found, and the type is read as not stating it. `refuse` must stop the build for
 every pair whose `has_reason` is true: codecs calls it instead of converting, and an
 operation it does not stop returns an error, never a value.
 
-For a declared type, a pair converts in a direction exactly when it has no reason in
-that direction, the type has the format, and a value codec of the pair converts in that
-direction: `codecs::encodable<Value, Format>` and `codecs::decodable<Value, Format>`
-are true exactly then, and every verb that converts a value builds exactly then. Any
-other pair is refused with one error, the first that applies: the declaration's
-reason, then, for a format the type does not have, codecs' assertion that prints the
-list (`webcpp::codecs::detail::format_listed<Format, Value, List>`, with the list as
-`+webcpp::codecs::format_list<...>+`), then, for a format the type has and no value
-codec of the pair converts, codecs' assertion that the type lists the format and no
-value codec of the pair encodes it, or decodes it. A value codec of a format the list
-does not name is thus no conversion: the program below asks `encodable` of `der_t`, which
-the point has a value codec for and does not list.
+A declaration permits a direction when the type has the format and gives no
+reason to refuse that direction. A direct read checks permission to decode
+and looks for its own hook. A non-movable value can therefore support
+`decode_into` while `codecs::decodable<Value, Format>` is false. A refusal
+removes the direct read from overload resolution, even for a destination
+with `fixed_byte_storage`.
+
+For encoding and owning decoding, `codecs::encodable<Value, Format>` and
+`codecs::decodable<Value, Format>` also require the corresponding value codec
+operations. A refusal of one of these operations gives one diagnostic.
+The declaration's reason comes first. For a format the type does not
+have, the diagnostic prints the list through
+`webcpp::codecs::detail::format_listed<Format, Value, List>` with
+`List` shown as `+webcpp::codecs::format_list<...>+`. For a listed
+format with no matching operation, the diagnostic identifies the missing
+direction. The program below asks `encodable` about `der_t`. The point
+has a value codec for this format but omits it from its declaration,
+so the answer is false.
 
 A declared type composes under any outer codec: `over<Outer, Inner>` converts when the
 pair of `Inner` and the value converts in that direction, and a composition is refused
