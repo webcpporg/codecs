@@ -863,8 +863,12 @@ concept declaration_allows =
 template <direction Direction, class Format, class Value>
 [[nodiscard]] consteval bool pair_converts() noexcept {
     using value_type = std::remove_cvref_t<Value>;
-    return declaration_allows<Direction, Format, value_type> &&
-           value_converts<Direction, value_type, Format>();
+    // A denied inner link must not instantiate its codec or deduce a hook's return type.
+    if constexpr (declaration_allows<Direction, Format, value_type>) {
+        return value_converts<Direction, value_type, Format>();
+    } else {
+        return false;
+    }
 }
 
 }  // namespace detail
@@ -890,7 +894,7 @@ template <class V, class F>
 concept encodable =
     format<F> &&
     ((detail::byte_input<V> && detail::has_codec<F> && !detail::value_encodable<V, F>) ||
-     (detail::value_encodable<V, F> && detail::pair_converts<direction::encode, F, V>()));
+     detail::pair_converts<direction::encode, F, V>());
 
 /**
  Whether a value of type `V` decodes from the format `F`: `V` is a byte result the core builds
@@ -910,7 +914,7 @@ template <class V, class F>
 concept decodable =
     format<F> &&
     ((detail::byte_result<V> && detail::has_codec<F> && !detail::value_decodable<V, F>) ||
-     (detail::value_decodable<V, F> && detail::pair_converts<direction::decode, F, V>()));
+     detail::pair_converts<direction::decode, F, V>());
 
 namespace detail {
 

@@ -200,8 +200,8 @@ every pair whose `has_reason` is true: codecs calls it instead of converting, an
 operation it does not stop returns an error, never a value.
 
 A declaration permits a direction when the type has the format and gives no
-reason to refuse that direction. A direct read checks permission to decode
-and looks for its own hook. A non-movable value can therefore support
+reason to refuse that direction. A direct read checks `codecs::format<Format>`
+and permission to decode before looking for its own hook. A non-movable value can support
 `decode_into` while `codecs::decodable<Value, Format>` is false. A refusal
 removes the direct read from overload resolution, even for a destination
 with `fixed_byte_storage`.
@@ -240,10 +240,11 @@ codecs' verbs, as a decode that takes a memory resource, calls
 `codecs::check_conversion<Direction, Value, Format>()` first: it does nothing for a
 pair that converts, and stops the build for any other with the one error the verbs
 give. A type with no declaration is converted and refused as before: the declaration
-governs a value codec's pairs only, never the bytes a `codec` encodes or decodes. A
-pair that has a value codec is a value codec's pair even when the type is also a byte
-input or a byte result: its declaration governs it, and the pair is never converted as
-bytes instead.
+governs a value codec's pairs only, never the bytes a `codec` encodes or decodes.
+When the value is also a byte input or byte result, the core checks for the
+corresponding value operation before using the byte path. A declaration can
+refuse an existing value operation. A direct hook alone leaves the byte
+path available for owning decoding.
 
 === is_secret and fixed_byte_storage
 

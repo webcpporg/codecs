@@ -53,11 +53,12 @@ concept accepts_input_extent =
 /** Whether the value codec accepts the input and an existing mutable public value. */
 template <class F, class Input, class Value>
 concept accepts_destination =
-    std::same_as<Value, std::remove_cvref_t<Value>> &&
+    format<F> && std::same_as<Value, std::remove_cvref_t<Value>> &&
+    declaration_allows<direction::decode, F, Value> &&
     requires { sizeof(value_codec<F, Value>); } && accepts_input_extent<F, Input, Value> &&
     ((value_codec<F, Value>::output == output_kind::bytes && byte_input<Input>) ||
      (value_codec<F, Value>::output == output_kind::text && text_input<Input>)) &&
-    declaration_allows<direction::decode, F, Value> && (!secret_operation_v<F, Value, void>) &&
+    (!secret_operation_v<F, Value, void>) &&
     requires(F const& format_value, value_input_view<F, Value> view, Value& destination) {
         {
             value_codec<F, Value>::decode_into(format_value, view, destination)
@@ -1221,7 +1222,8 @@ template <class Value, class F, class Input, class Allocator>
 /**
  Decode a complete input directly into an existing value.
 
- The value codec opts in with a matching `decode_into` operation. An owning `decode` is optional.
+ The format must satisfy @ref format. The value codec opts in with a matching `decode_into`
+ operation. An owning `decode` is optional.
  A format excluded by @ref value_formats in the decode direction is ineligible, even for a byte
  result. The destination need not be default constructible, assignable or movable. Codecs does
  not construct an intermediate value. A configuration fault or input bound refusal leaves

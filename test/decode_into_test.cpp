@@ -53,6 +53,29 @@ struct tagged_line : line {};
 
 template <codecs::direction Refusal>
 struct limited_line : line {};
+
+struct unnamed {};
+
+using composed = codecs::over<packet, packet>;
+
+// A declaration excludes packet. Probing the excluded pair must stop before
+// instantiating the value codec or deducing the return type of owning decode.
+enum class forbidden { codec_body, owning_decode };
+
+template <forbidden Operation>
+struct guarded_line : line {};
+
+using guarded = guarded_line<forbidden::owning_decode>;
+
+template <class Format>
+struct guarded_codec {
+    static constexpr codecs::output_kind output = codecs::output_kind::text;
+
+    static codecs::result<void> decode_into(Format const& /*format*/, std::string_view /*input*/,
+                                            guarded& /*destination*/) noexcept {
+        return {};
+    }
+};
 }  // namespace
 
 namespace webcpp::codecs {
@@ -119,6 +142,29 @@ struct value_formats<restricted_line> {
     using formats = format_list<>;
 };
 
+template <forbidden Operation>
+struct value_formats<guarded_line<Operation>> {
+    using formats = format_list<unnamed>;
+};
+
+template <forbidden Operation>
+struct value_codec<packet, guarded_line<Operation>> : value_codec<packet, line> {
+    static_assert(Operation != forbidden::codec_body, "excluded codec instantiated");
+
+    static auto decode(packet const& /*format*/, std::string_view /*input*/) {
+        static_assert(Operation != forbidden::owning_decode, "excluded decode instantiated");
+        return result<guarded_line<Operation>>{guarded_line<Operation>{}};
+    }
+};
+
+// Both pairs have a direct hook. One lacks a valid format, the other has
+// an inner link that the value's declaration excludes.
+template <>
+struct value_codec<unnamed, guarded> : guarded_codec<unnamed> {};
+
+template <>
+struct value_codec<composed, guarded> : guarded_codec<composed> {};
+
 template <>
 struct value_codec<packet, tagged_line> : value_codec<packet, line> {};
 
@@ -168,8 +214,8 @@ struct value_codec<packet, owning_only> {
 }  // namespace webcpp::codecs
 
 namespace {
-template <class Input, class Value>
-concept accepts = requires(packet const& fmt, Input const& input, Value& dest) {
+template <class Input, class Value, class Format = packet>
+concept accepts = requires(Format const& fmt, Input const& input, Value& dest) {
     codecs::decode_into(fmt, input, dest);
 };
 
@@ -190,6 +236,27 @@ static_assert(!accepts<std::string_view, tagged_line>);
 static_assert(accepts<std::string_view, limited_line<codecs::direction::encode>>);
 static_assert(!accepts<std::string_view, limited_line<codecs::direction::decode>>);
 static_assert(!accepts<octets, codecs::test::declared_byte_result>);
+// The owning operation can still decode bytes when there is no owning value hook.
+static_assert(codecs::decodable<codecs::test::declared_byte_result, packet>);
+static_assert(!codecs::format<unnamed>);
+
+template <class Format>
+concept has_guarded_hook = requires(Format const& fmt, std::string_view input, guarded& dest) {
+    {
+        codecs::value_codec<Format, guarded>::decode_into(fmt, input, dest)
+    } -> std::same_as<codecs::result<void>>;
+};
+
+static_assert(codecs::value_codec<unnamed, guarded>::output == codecs::output_kind::text);
+static_assert(has_guarded_hook<unnamed>);
+static_assert(!accepts<std::string_view, guarded, unnamed>);
+static_assert(!accepts<std::string_view, guarded>);
+static_assert(codecs::format<composed>);
+static_assert(has_guarded_hook<composed>);
+static_assert(!accepts<std::string_view, guarded, composed>);
+static_assert(!accepts<std::string_view, guarded_line<forbidden::codec_body>>);
+static_assert(!codecs::decodable<guarded, packet>);
+static_assert(!codecs::encodable<guarded_line<forbidden::codec_body>, packet>);
 
 void reuse() {
     std::size_t entries = 0;
