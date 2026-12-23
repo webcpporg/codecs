@@ -16,6 +16,12 @@ of every version are on webcpp's index page.
 === Unreleased
 
 // tag::unreleased[]
+// end::unreleased[]
+
+[#codecs-changelog-0-1-0]
+=== webcpp 0.1.0
+
+// tag::0.1.0[]
 * Added encode, decode and decode_into with storage reuse, independent direct read permissions, format declarations, input bounds, operation entry hooks, diagnostic-free sizing and input_too_long for saturated sizes.
 * Added the stream contract: one-shot and stream transformers, pipe, drain, each, buffered, encoder and decoder.
 * Added hex.hpp: hex, constant time, streaming natively and decoding in place.
@@ -26,4 +32,4 @@ of every version are on webcpp's index page.
 * Added percent.hpp: percent-encoding over Boost.URL with any CharSet, and the target percent, streaming natively.
 * Added armor.hpp: RFC 7468's strict armor, composing over any bytes format, its payload constant time, streaming natively, with basic_armor for a label in the type.
 * Added the guide, with its examples built and run on every target.
-// end::unreleased[]
+// end::0.1.0[]
