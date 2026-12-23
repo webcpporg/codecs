@@ -19,10 +19,10 @@
 
 #include <array>
 #include <cstdint>
-#include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <print>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,7 +66,7 @@ inline std::optional<std::string> read_armor_data(std::string const& name) {
     std::string const path = std::string{WEBCPP_TEST_CODECS_ARMOR_DATA} + "/" + name;
     std::ifstream file{path, std::ios::binary};
     if (!file) {
-        std::printf("cannot read %s\n", path.c_str());
+        std::println("cannot read {}", path);
         return std::nullopt;
     }
     return std::string{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};

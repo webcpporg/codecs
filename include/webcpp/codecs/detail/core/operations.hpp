@@ -43,6 +43,28 @@ namespace webcpp::codecs {
 
 namespace detail {
 
+/** A value codec can require a counted view for character arrays with interior zeroes. */
+template <class F, class Input, class Value>
+concept accepts_input_extent =
+    !std::is_array_v<Input> || !std::same_as<std::remove_cv_t<std::remove_extent_t<Input>>, char> ||
+    (!requires { value_codec<F, Value>::requires_counted_input; }) ||
+    (!value_codec<F, Value>::requires_counted_input);
+
+/** Whether the value codec accepts the input and an existing mutable public value. */
+template <class F, class Input, class Value>
+concept accepts_destination =
+    format<F> && std::same_as<Value, std::remove_cvref_t<Value>> &&
+    declaration_allows<direction::decode, F, Value> &&
+    requires { sizeof(value_codec<F, Value>); } && accepts_input_extent<F, Input, Value> &&
+    ((value_codec<F, Value>::output == output_kind::bytes && byte_input<Input>) ||
+     (value_codec<F, Value>::output == output_kind::text && text_input<Input>)) &&
+    (!secret_operation_v<F, Value, void>) &&
+    requires(F const& format_value, value_input_view<F, Value> view, Value& destination) {
+        {
+            value_codec<F, Value>::decode_into(format_value, view, destination)
+        } -> std::same_as<result<void>>;
+    };
+
 /**
  Whether `T` holds its elements in place: `text<N>`, `bytes<N>`, `secret_text<N>` or
  `secret_bytes<N>`.
@@ -662,6 +684,9 @@ template <bool Secret, class F, class Input, class Element>
         return *encode_error;
     }
     std::size_t const output_size = value_encoded_size<Secret>(format_value, input_value);
+    if (output_size == size_maximum) {
+        return error::input_too_long;
+    }
     if (output_buffer.size() < output_size) {
         return error::output_too_small;
     }
@@ -774,9 +799,10 @@ template <format F, class Input>
  Encodes `input_value`, a value of a value codec of bytes, in `format_value` into the caller's
  buffer, allocating nothing.
 
- The checks come first, and on every error nothing is written: a fault of the format's
- configuration is returned first (its codec's `configuration_fault`); an `output_buffer` shorter
- than the exact size is @ref error::output_too_small. The bytes are then written at the start of
+ The format's configuration and encoding checks run first. A size of `SIZE_MAX` reports
+ @ref error::input_too_long before checking the capacity of `output_buffer`. A smaller size
+ that exceeds the capacity reports @ref error::output_too_small. Neither refusal calls the
+ value codec's writer or changes the buffer. The bytes are then written at the start of
  `output_buffer`, whose other bytes are unchanged. The errors the value codec returns reach the
  caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds secure's
  timing guard while the value codec runs, which runs its overloads that take `detail::secret_tag`
@@ -815,9 +841,10 @@ template <format F, class Input>
  Encodes `input_value`, a value of a value codec of text, in `format_value` into the caller's
  buffer, allocating nothing.
 
- The checks come first, and on every error nothing is written: a fault of the format's
- configuration is returned first (its codec's `configuration_fault`); an `output_buffer` shorter
- than the exact size is @ref error::output_too_small. The text is then written at the start of
+ The format's configuration and encoding checks run first. A size of `SIZE_MAX` reports
+ @ref error::input_too_long before checking the capacity of `output_buffer`. A smaller size
+ that exceeds the capacity reports @ref error::output_too_small. Neither refusal calls the
+ value codec's writer or changes the buffer. The text is then written at the start of
  `output_buffer`, whose other characters are unchanged. The errors the value codec returns reach
  the caller unchanged. A secret value (`is_secret_v`, or the value codec's `secret`) holds
  secure's timing guard while the value codec runs, which runs its overloads that take
@@ -1091,6 +1118,7 @@ template <format F, detail::text_input Text, class Token>
  @return The value, or the error.
 */
 template <class Value, class F, class Input>
+    requires detail::accepts_input_extent<F, Input, Value>
 [[nodiscard]] result<Value> decode(F const& format_value, Input const& input_value) noexcept(
     detail::typed_decode_is_noexcept<Value, F, Input>()) {
     detail::enter_operation(format_value);
@@ -1189,6 +1217,49 @@ template <class Value, class F, class Input, class Allocator>
         detail::refuse_allocator<Value, Allocator>();
         return make_error_code(error::invalid_length);
     }
+}
+
+/**
+ Decode a complete input directly into an existing value.
+
+ The format must satisfy @ref format. The value codec opts in with a matching `decode_into`
+ operation. An owning `decode` is optional.
+ A format excluded by @ref value_formats in the decode direction is ineligible, even for a byte
+ result. The destination need not be default constructible, assignable or movable. Codecs does
+ not construct an intermediate value. A configuration fault or input bound refusal leaves
+ the destination unchanged. Once the value codec starts, a failure can leave
+ partial output. The destination remains valid for destruction or reuse. There
+ is no rollback. Allocator exceptions propagate as declared by the value codec.
+
+ @tparam F The format's type.
+ @tparam Input The type of the bytes or text.
+ @tparam Value The mutable application type.
+ @param format_value The format and its options.
+ @param input_value One complete encoded value, disjoint from the destination.
+ @param destination The object to populate, keeping its allocator.
+ @return Success or the first error.
+*/
+template <class F, class Input, class Value>
+    requires detail::accepts_destination<F, Input, Value>
+[[nodiscard]] result<void>
+decode_into(F const& format_value, Input const& input_value, Value& destination) noexcept(
+    noexcept(value_codec<F, Value>::decode_into(format_value, detail::value_input_view<F, Value>{},
+                                                destination))) {
+    detail::enter_operation(format_value);
+    if (auto const fault = detail::configuration_fault_of(format_value)) {
+        return make_error_code(*fault);
+    }
+    auto const view = [&] {
+        if constexpr (value_codec<F, Value>::output == output_kind::bytes) {
+            return detail::bounded_input_bytes(input_value);
+        } else {
+            return detail::bounded_text_view(input_value);
+        }
+    }();
+    if (detail::exceeds_decode_bound<F, Value>(view)) {
+        return make_error_code(error::input_too_long);
+    }
+    return value_codec<F, Value>::decode_into(format_value, view, destination);
 }
 
 }  // namespace webcpp::codecs

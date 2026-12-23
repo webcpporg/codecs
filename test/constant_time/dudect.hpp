@@ -7,9 +7,9 @@
 // Copied from webcpp::secure's test/constant_time/dudect.hpp at 951401a (pre-flight F27, the
 // design's O5: codecs keeps its own constant-time support, as secure does, until webcpp::core holds
 // it), with its namespace webcpp::secure::test renamed webcpp::codecs::test and its include guard
-// renamed; nothing else differs. Its comments are secure's: "the blocks" and dudect_blocks are
-// secure's, whose cases codecs' dudect_formats follows with hex's secret operations, each holding
-// its own guard as constant_time_equal does.
+// renamed and diagnostics updated for C++23. The blocks and dudect_blocks belong to secure.
+// The dudect_formats tests in codecs follow those cases with the secret operations of hex.
+// Each operation holds its own guard as constant_time_equal does.
 //
 // Welch's t-test over two classes of timings, with dudect's cropping. Copied from crypto's
 // test/constant_time/dudect.hpp, which keeps its own (secure's tests keep their own support): the
@@ -31,6 +31,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <optional>
+#include <print>
 #include <random>
 #include <string>
 #include <string_view>
@@ -86,7 +87,7 @@ inline void serialise() noexcept {
 inline bool report_data_independent_timing() noexcept {
 #ifdef WEBCPP_SECURE_TIMING_COVERED
     if (!secure::cpu_has_dit()) {
-        std::printf("DIT (data-independent timing): not on this CPU\n");
+        std::puts("DIT (data-independent timing): not on this CPU");
         return true;
     }
     bool const set_before = secure::dit_is_set();
@@ -97,6 +98,7 @@ inline bool report_data_independent_timing() noexcept {
     }
     bool const set_after = secure::dit_is_set();
     bool const outside_set = set_before || set_after;
+    // NOLINTNEXTLINE(modernize-use-std-print): report the guard state without exceptions.
     std::printf(
         "DIT (data-independent timing): the CPU has it; secure's guard sets it in each measured "
         "call, the harness does not (%s inside a guard; %s)\n",
@@ -105,9 +107,9 @@ inline bool report_data_independent_timing() noexcept {
                     : "clear on this thread outside the calls");
     return set_inside && !outside_set;
 #else
-    std::printf(
+    std::puts(
         "DIT (data-independent timing): not applicable here (not arm64 under macOS, Linux or "
-        "Windows)\n");
+        "Windows)");
     return true;
 #endif
 }
@@ -388,7 +390,7 @@ inline std::string case_lines(char const* name, t_statistic const& result, bool 
  * @param result Its statistic.
  * @param judged_case Whether its |t| counts in the program's verdict.
  * @param buffers The buffers it measures: its input, its output and its object.
- * @param out Where: `std::cout`, the program's stdout, whose other lines (`std::printf`) it keeps
+ * @param out Where: `std::cout`, the program's stdout, whose other lines it keeps
  * in order, since the standard streams are synchronised with C's; a test's string stream.
  */
 inline void report_case(char const* name, t_statistic const& result, bool judged_case,
@@ -551,8 +553,8 @@ inline void report_machine() {
     } else {
         static_cast<void>(std::snprintf(written.data(), written.size(), "below_resolution"));
     }
-    std::printf("dudect machine cpu=\"%s\" microcode=%s clock_resolution_ns=%s\n",
-                identity.cpu.c_str(), identity.microcode.c_str(), written.data());
+    std::println("dudect machine cpu=\"{}\" microcode={} clock_resolution_ns={}", identity.cpu,
+                 identity.microcode, written.data());
     static_cast<void>(std::fflush(stdout));
 }
 
@@ -632,7 +634,7 @@ public:
     }
 
     /** Prints the human line: `|t| <label> <value>, ... (threshold 10)`. */
-    void print() const { std::printf("|t| %s (threshold 10)\n", human_.c_str()); }
+    void print() const { std::println("|t| {} (threshold 10)", human_); }
 
     /**
      * Whether every judged case's |t| is below the threshold.
@@ -693,9 +695,9 @@ inline constexpr bool judged = true;
  */
 inline int verdict(bool passes) noexcept {
     if (!judged) {
-        std::printf(
+        std::puts(
             "printed here; the CI's judge (dudect_judge.py) measures a case over 10 again on a "
-            "hosted runner\n");
+            "hosted runner");
         return 0;
     }
     return passes ? 0 : 1;

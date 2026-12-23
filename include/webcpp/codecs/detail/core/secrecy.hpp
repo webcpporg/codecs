@@ -593,12 +593,24 @@ template <bool Secret, class F, class V>
     }
 }
 
+/** Check the same input budget for owning, in-place and composed value decoding. */
+template <class F, class V, class View>
+[[nodiscard]] constexpr bool exceeds_decode_bound(View const& input_view) noexcept {
+    check_value_bounds<F, V>();
+    if constexpr (has_decode_input_bound<value_codec<F, V>> &&
+                  view_bound_v<View> > value_decode_bound<F, V>()) {
+        return input_view.size() > value_decode_bound<F, V>();
+    } else {
+        return false;
+    }
+}
+
 /**
  The value `input_view` decodes to: the value codec's secret overload in a secret operation when it
  has one (R7), its `decode` otherwise. `input_view` is the bytes or the characters as the core
  gives them, a @ref bounded_bytes or a @ref bounded_text when their type states a bound.
 
- It is the one funnel of every value decode, the typed decode of bytes and of text and `over`'s
+ It handles the owning typed decode of bytes and of text and `over`'s
  call of its inner value codec, so that the value codec's decode bound is enforced on every path
  (owner decision 29): an input longer than the value codec's `max_decode_input_size` is
  @ref error::input_too_long, the value codec not called; a view whose bound is known at compile
@@ -609,12 +621,8 @@ template <bool Secret, class V, class F, class View>
 [[nodiscard]] constexpr result<V> value_decode(F const& format_value, View input_view) noexcept(
     value_decode_is_noexcept<Secret, F, V, View>()) {
     check_secret_value_overloads<F, V>();
-    check_value_bounds<F, V>();
-    if constexpr (has_decode_input_bound<value_codec<F, V>> &&
-                  view_bound_v<View> > value_decode_bound<F, V>()) {
-        if (input_view.size() > value_decode_bound<F, V>()) {
-            return make_error_code(error::input_too_long);
-        }
+    if (exceeds_decode_bound<F, V>(input_view)) {
+        return make_error_code(error::input_too_long);
     }
     if constexpr (Secret && has_secret_value_decode<F, V>) {
         return value_codec<F, V>::decode(secret_tag{}, format_value, input_view);

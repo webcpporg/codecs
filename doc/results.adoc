@@ -103,6 +103,12 @@ and 0 for one refused for a fault of the format's configuration or of the
 encode (bech32 with no human-readable part, the armor with no label), the rule a
 transformer's `output_size` keeps too.
 
+For a typed value, `codecs::encode` checks the size reported by its value
+codec before checking the caller's byte or character span. A size of
+`SIZE_MAX` gives `input_too_long`. Any smaller size that exceeds the span
+gives `output_too_small`. Both checks leave the span unchanged and skip
+the value codec's `encode` function.
+
 `codecs::encode(format, input, std::span<char> output)` and
 `codecs::decode(format, text, std::span<std::uint8_t> output)` write into the
 caller's buffer and return the number of elements written; an output shorter

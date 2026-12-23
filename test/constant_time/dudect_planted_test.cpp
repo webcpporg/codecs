@@ -26,7 +26,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
+#include <print>
 
 namespace {
 
@@ -101,8 +101,8 @@ int main(int argc, char** argv) {
     static_cast<void>(sink);
     test::report_case("planted_hex_validation", planted, true,
                       {{"valid", valid.data()}, {"text", text.data()}});
-    std::printf("|t| early-exit hex validation %.2f (threshold 10)\n", test::printed(planted.t));
+    std::println("|t| early-exit hex validation {:.2f} (threshold 10)", test::printed(planted.t));
     bool const found = test::printed(planted.t) >= 10;
-    std::printf("planted leak %s\n", found ? "found" : "not found");
+    std::println("planted leak {}", found ? "found" : "not found");
     return found ? 0 : 1;
 }

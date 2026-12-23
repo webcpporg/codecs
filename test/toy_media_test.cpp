@@ -28,8 +28,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <optional>
+#include <print>
 #include <span>
 #include <string>
 #include <string_view>
@@ -299,7 +299,7 @@ void packets_to_images() {
         protocol_kept && finished.has_value() && finished->flow == codecs::flow::finished;
     std::size_t const allocated = test::allocations() - before;
     if (allocated != 0) {
-        std::printf("allocated: pipe(packets_to_frames, each(frame_to_image, capacity<1>))\n");
+        std::println("allocated: pipe(packets_to_frames, each(frame_to_image, capacity<1>))");
     }
     BOOST_TEST_EQ(allocated, 0U);
     BOOST_TEST(protocol_kept);
@@ -398,9 +398,9 @@ void packets_to_hex() {
     std::optional<std::size_t> const in_place = stream_packets_into(bounded_pipeline, text);
     std::size_t const allocated = test::allocations() - before;
     if (allocated != 0) {
-        std::printf(
+        std::println(
             "allocated: pipe(pipe(packets_to_frames, each(frame_to_bytes_bounded, "
-            "capacity<16>)), encoder(hex))\n");
+            "capacity<16>)), encoder(hex))");
     }
     BOOST_TEST_EQ(allocated, 0U);
     BOOST_TEST(in_place.has_value() &&

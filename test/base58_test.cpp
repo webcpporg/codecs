@@ -572,9 +572,8 @@ void every_byte_value_as_a_character() {
     // The table holds 58 characters and none of the four Bitcoin leaves out.
     std::size_t valid_count = 0;
     for (unsigned value = 0; value < 256; ++value) {
-        valid_count +=
-            bitcoin_characters.contains(static_cast<char>(static_cast<unsigned char>(value))) ? 1
-                                                                                              : 0;
+        auto const character = static_cast<char>(static_cast<unsigned char>(value));
+        valid_count += bitcoin_characters.contains(character) ? 1 : 0;
     }
     BOOST_TEST_EQ(valid_count, 58U);
     for (char const left_out : {'0', 'O', 'I', 'l', '/', ':', '@', '[', '`', '{'}) {

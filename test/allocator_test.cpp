@@ -36,9 +36,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <memory_resource>
 #include <optional>
+#include <print>
 #include <span>
 #include <string>
 #include <string_view>
@@ -64,7 +64,7 @@ void expect_no_global_allocation(char const* what, Body body) {
     body();
     std::size_t const after = global_allocations();
     if (after != before) {
-        std::printf("allocated globally: %s\n", what);
+        std::println("allocated globally: {}", what);
     }
     BOOST_TEST_EQ(after - before, 0U);
 }

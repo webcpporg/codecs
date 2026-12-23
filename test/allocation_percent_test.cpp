@@ -30,7 +30,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
+#include <print>
 #include <random>
 #include <span>
 #include <string>
@@ -215,7 +215,7 @@ void check_small_streams() {
 }  // namespace
 
 int main() {
-    std::printf("c_allocations_counted=%d\n", test::c_allocations_counted ? 1 : 0);
+    std::println("c_allocations_counted={}", test::c_allocations_counted ? 1 : 0);
     test::control_counts_every_form();
     check_one_shot_forms();
     check_mebibyte();

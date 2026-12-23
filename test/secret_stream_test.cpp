@@ -39,9 +39,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <initializer_list>
 #include <optional>
+#include <print>
 #include <span>
 #include <string>
 #include <string_view>
@@ -483,8 +483,8 @@ void dit_is_set_in_every_call_of_a_secret_composition() {
     BOOST_TEST(bytes_of(heap_buffered, input, 64) == expected);
 
     // Printed, so that a lane's log shows whether the DIT checks ran on its target.
-    std::printf("secret_stream: DIT %s; dit_probe calls %zu, with DIT set %zu\n",
-                applies ? "applies" : "does not apply", dit_seen.calls, dit_seen.calls_with_dit);
+    std::println("secret_stream: DIT {}; dit_probe calls {}, with DIT set {}",
+                 applies ? "applies" : "does not apply", dit_seen.calls, dit_seen.calls_with_dit);
     BOOST_TEST_GT(dit_seen.calls, 40U);
     BOOST_TEST_EQ(dit_seen.calls_with_dit, applies ? dit_seen.calls : 0U);
     BOOST_TEST(!secure::dit_is_set());
