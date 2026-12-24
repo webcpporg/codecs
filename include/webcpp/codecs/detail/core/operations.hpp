@@ -26,6 +26,8 @@
 #include <webcpp/codecs/detail/core/tokens.hpp>
 #include <webcpp/secure/timing_guard.hpp>
 
+#include <boost/scope/scope_exit.hpp>
+
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -693,6 +695,42 @@ template <bool Secret, class F, class Input, class Element>
     return value_encode<Secret>(format_value, input_value, output_buffer.first(output_size));
 }
 
+/** Whether an ordinary value codec can append directly to this vector. */
+template <class F, class Input, class Allocator>
+concept supports_append =
+    declaration_allows<direction::encode, F, Input> && value_encodable<Input, F> &&
+    (value_codec<F, Input>::output == output_kind::bytes) &&
+    (!secret_operation_v<F, Input, void>) &&
+    requires(F const& format_value, Input const& input_value,
+             std::vector<std::uint8_t, Allocator>& output) {
+        {
+            value_codec<F, Input>::encode_append(format_value, input_value, output)
+        } -> std::same_as<result<std::size_t>>;
+    };
+
+/** Check the format before invoking the one-pass writer. */
+template <class F, class Input, class Allocator>
+[[nodiscard]] result<void> append_value(F const& format_value, Input const& input_value,
+                                        std::vector<std::uint8_t, Allocator>& output) {
+    check_secret_value_overloads<F, Input>();
+    check_value_bounds<F, Input>();
+    if (auto const fault = configuration_fault_of(format_value)) {
+        return *fault;
+    }
+    if (auto const fault = encode_fault_of<false>(format_value, input_value)) {
+        return *fault;
+    }
+    auto const prefix = output.size();
+    auto const written = value_codec<F, Input>::encode_append(format_value, input_value, output);
+    if (!written) {
+        return written.error();
+    }
+    if (output.size() - prefix != *written) {
+        return error::invalid_length;
+    }
+    return {};
+}
+
 /** Whether an encode of `Input` in `F` into `Token`, as it was passed, cannot throw. */
 template <class F, class Input, class Token>
 constexpr bool encode_token_is_noexcept() {
@@ -728,6 +766,40 @@ constexpr bool decode_token_is_noexcept() {
 }
 
 }  // namespace detail
+
+/**
+ Appends one value directly to the vector borrowed by `policy`.
+
+ The prefix is preserved on errors and exceptions. The vector may reallocate, even
+ on failure. Secret operations cannot use this overload.
+
+ @tparam F The format's type.
+ @tparam Input The value type whose byte codec provides `encode_append`.
+ @tparam Allocator The vector's allocator.
+ @param format_value The format.
+ @param input_value The value to encode, disjoint from the vector.
+ @param policy The destination chosen by `tokens::reuse`.
+ @return The vector by reference or the encoding error.
+*/
+template <format F, class Input, class Allocator>
+    requires detail::supports_append<F, Input, Allocator>
+[[nodiscard]] result<std::vector<std::uint8_t, Allocator>&> encode(
+    F const& format_value, Input const& input_value, tokens::reuse_t<Allocator> policy) {
+    detail::enter_operation(format_value);
+    auto& target = policy.target;
+    auto const previous_size = target.size();
+    boost::scope::scope_exit rollback([&] noexcept {
+        while (target.size() > previous_size) {
+            target.pop_back();
+        }
+    });
+    auto const appended = detail::append_value(format_value, input_value, target);
+    if (!appended) {
+        return appended.error();
+    }
+    rollback.set_active(false);
+    return target;
+}
 
 /**
  Encodes `input_value` in `format_value` and returns the encoding, with the default result (D9):
@@ -943,7 +1015,7 @@ template <format F, detail::text_input Text>
  `secure::erase_secret`, what the caller does not get (what it wrote when the conversion fails,
  the tail it cuts, its own copy, `assign_to`'s scratch). A pair that is not @ref encodable stops
  the build with a message that the format does not convert this type, and a token that does not
- take the pair's encoding (`append_to` of a vector, which is for decode) with one that names the
+ take the pair's encoding (`append_to` of a vector for a text output) with one that names the
  token's type. A pair of a type that declares its formats (@ref value_formats) and does not
  convert by that declaration is taken by the overload that refuses it by its declaration.
 

@@ -122,6 +122,16 @@ returns `result<Value>` from `std::span<std::uint8_t const>` (or a
 `std::string_view`). Its errors reach the caller unchanged, whatever their
 category.
 
+A value codec of bytes can define a static
+`encode_append(format, value, target)` for one-pass output, taking the
+usual format and value and a mutable `std::vector<std::uint8_t, A>&`.
+Append only to the end, leaving the existing prefix intact even on
+failure. Return a `result<std::size_t>` with the number of appended bytes
+or the same error as the checked operation, including
+`error::input_too_long` when the size would be refused. The core restores
+the original size on failure. No sizing call precedes the write. Only
+ordinary operations using an explicit one-pass policy can select it.
+
 A value codec can optionally define `encode_preflighted` with the same
 arguments, result, error behavior and nonthrowing guarantee as `encode`.
 For an ordinary operation, the core may use it after the exact size check,

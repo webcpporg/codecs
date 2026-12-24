@@ -27,7 +27,7 @@ decode the bytes arrive as characters, or into a `std::vector<std::uint8_t>`.
 | `std::basic_string<char, std::char_traits<char>, A>`
 
 | `tokens::append_to(target)`
-| appends to a `std::basic_string` of any traits and allocator, and for a decode to a `std::vector<std::uint8_t>` of any allocator, using the container's allocator
+| appends to a `std::basic_string` of any traits and allocator, and for byte results to a `std::vector<std::uint8_t>` of any allocator, using the container's allocator
 | a reference to `target`
 
 | `tokens::assign_to(target)`
@@ -53,9 +53,21 @@ include::{examples}/tokens.cpp[tag=main,indent=0]
 include::{examples}/tokens.expected[]
 ----
 
+=== Appending bytes in one pass
+
+For an ordinary byte value codec that supports `encode_append`,
+`encode(format, value, tokens::reuse(target))` writes directly to a
+`std::vector<std::uint8_t, A>` and returns that vector by reference.
+The call uses the vector's allocator and skips the initial size pass.
+It appends to the current contents. Clear the vector before a call to
+reuse its capacity for a new result. The source must be disjoint from
+the destination. A conversion error or exception restores the previous
+contents and size. Capacity can grow and previous pointers can become
+invalid, even on failure. Secret operations cannot use this policy.
+
 === The order of the checks
 
-A call checks in a fixed order, which every token shares: a fault of the
+For exact-size tokens, a call checks for a fault of the
 format's configuration first, then a fault the format's encode has (bech32 with
 no human-readable part, a text past its longest or a word above 31, the armor
 with no label), whatever the input's size, then every other check of the input
@@ -97,8 +109,8 @@ Boost.URL's own functions use. An invalid decode leaves the string unchanged.
 === Pitfalls
 
 * A token of codecs' that the pair does not take stops the build with a message
-  that names the token's type: `append_to` of a `std::vector` is for decode, not
-  encode.
+  that names the token's type: `append_to` of a `std::vector` needs a decode
+  or a value codec of bytes.
 * `append_to` and `assign_to` take the container by reference and give it back
   by reference: the result is valid as long as the container is. The input must
   not be a part of the container for `append_to`.

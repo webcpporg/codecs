@@ -17,6 +17,7 @@ of every version are on webcpp's index page.
 
 // tag::unreleased[]
 * Added an optional preflighted write for nonempty ordinary value encodings after the exact size check.
+* Added one-pass encoding into reusable byte vectors for supporting value codecs.
 // end::unreleased[]
 
 [#codecs-changelog-0-1-0]

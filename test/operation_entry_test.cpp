@@ -6,8 +6,13 @@
 
 #include <webcpp/codecs/config.hpp>
 
+#include "support/allocators.hpp"
+
 #include <array>
 #include <boost/core/lightweight_test.hpp>
+#include <memory>
+#include <new>
+#include <vector>
 #include <webcpp/codecs/base64.hpp>
 #include <webcpp/codecs/hex.hpp>
 
@@ -23,6 +28,9 @@ struct observed_format : codecs::formats::hex_t {
 };
 
 struct observed_value {
+    mutable std::size_t counts{};
+    mutable std::size_t appends{};
+
     std::size_t* published{};
     bool invalid{};
 };
@@ -52,6 +60,7 @@ struct value_codec<observed_format, observed_value> {
 
     static std::size_t encoded_size(observed_format const& /*unused*/,
                                     observed_value const& value) noexcept {
+        ++value.counts;
         return value.invalid ? 0 : 1;
     }
 
@@ -66,6 +75,21 @@ struct value_codec<observed_format, observed_value> {
             return error::output_too_small;
         }
         output_bytes[0] = 0xab;
+        return 1;
+    }
+
+    template <class A>
+    static result<std::size_t> encode_append(observed_format const& /*unused*/,
+                                             observed_value const& value,
+                                             std::vector<std::uint8_t, A>& out) {
+        ++value.appends;
+        out.push_back(0xab);
+        if (value.invalid) {
+            // Fail after writing part of the output. A failing allocator can also
+            // interrupt the write while growing the vector.
+            out.reserve(out.capacity() + 1);
+            return error::invalid_length;
+        }
         return 1;
     }
 
@@ -115,6 +139,73 @@ struct value_codec<observed_format, secret_observed_value>
 }  // namespace webcpp::codecs
 
 namespace {
+template <class Value, class Policy>
+concept accepts_policy = requires(observed_format format, Value value, Policy policy) {
+    codecs::encode(format, value, policy);
+};
+
+using reuse_policy = decltype(codecs::tokens::reuse(std::declval<std::vector<std::uint8_t>&>()));
+static_assert(!accepts_policy<secret_observed_value, reuse_policy>);
+static_assert(!accepts_policy<std::uint8_t, reuse_policy>);
+
+void reuse_preserves_the_prefix() {
+    std::size_t entries{};
+    observed_format format(entries);
+    observed_value value{};
+    std::vector<std::uint8_t> bytes{0x11};
+    bytes.reserve(16);
+    auto const* const storage = bytes.data();
+    auto const policy = codecs::tokens::reuse(bytes);
+    auto const appended = codecs::encode(format, value, policy);
+    BOOST_TEST(appended && std::addressof(*appended) == std::addressof(bytes));
+    BOOST_TEST(storage == bytes.data());
+    BOOST_TEST((bytes == std::vector<std::uint8_t>{0x11, 0xab}));
+    BOOST_TEST_EQ(entries, 1U);
+    BOOST_TEST_EQ(value.counts, 0U);
+    BOOST_TEST_EQ(value.appends, 1U);
+
+    value.invalid = true;
+    auto const failed = codecs::encode(format, value, policy);
+    BOOST_TEST(!failed && failed.error() == codecs::error::invalid_length);
+    BOOST_TEST((bytes == std::vector<std::uint8_t>{0x11, 0xab}));
+    BOOST_TEST_EQ(entries, 2U);
+    BOOST_TEST_EQ(value.appends, 2U);
+
+    format.invalid = true;
+    auto const refused = codecs::encode(format, value, policy);
+    BOOST_TEST(!refused && refused.error() == codecs::error::invalid_prefix);
+    BOOST_TEST_EQ(entries, 3U);
+    BOOST_TEST_EQ(value.appends, 2U);
+
+    format.invalid = false;
+    value.invalid = false;
+    bytes.clear();
+    BOOST_TEST(codecs::encode(format, value, policy).has_value());
+    BOOST_TEST((bytes == std::vector<std::uint8_t>{0xab}));
+    BOOST_TEST_EQ(value.counts, 0U);
+}
+
+#ifndef WEBCPP_CODECS_NO_EXCEPTIONS
+void reuse_propagates_allocation_failure() {
+    std::size_t entries{};
+    observed_value value{};
+    value.invalid = true;
+    using allocator = codecs::test::throwing_allocator<std::uint8_t>;
+    std::vector<std::uint8_t, allocator> bytes(allocator{2});
+    bytes.reserve(16);
+    bytes.push_back(42);
+    try {
+        static_cast<void>(
+            codecs::encode(observed_format(entries), value, codecs::tokens::reuse(bytes)));
+        BOOST_ERROR("expected a failed allocation");
+    } catch (std::bad_alloc const&) {
+        BOOST_TEST_EQ(entries, 1U);
+        BOOST_TEST_EQ(value.appends, 1U);
+        BOOST_TEST(bytes.size() == 1 && bytes.front() == 42);
+    }
+}
+#endif
+
 // Given an observer, every public byte conversion enters once before any rejection.
 void public_forms() {
     std::size_t entries = 0;
@@ -180,6 +271,10 @@ void quiet_composition() {
 
 int main() {
     public_forms();
+    reuse_preserves_the_prefix();
+#ifndef WEBCPP_CODECS_NO_EXCEPTIONS
+    reuse_propagates_allocation_failure();
+#endif
     quiet_composition<observed_value>();
     quiet_composition<bounded_observed_value>();
     quiet_composition<secret_observed_value>();

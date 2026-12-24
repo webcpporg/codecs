@@ -35,7 +35,7 @@ codecs allocates through it and through nothing else.
 | the stream transformers of the native formats, `pipe`, `drain`, and `each` and `buffered` with `codecs::capacity<N>`
 | nothing, once constructed
 
-| the default result of a run-time size, `return_string`, `append_to`, `assign_to`, `tokens::secret` with a heap result
+| the default result of a run-time size, `return_string`, `reuse`, `append_to`, `assign_to`, `tokens::secret` with a heap result
 | the allocator of the result or the container
 
 | `each` and `buffered` with an allocator
@@ -53,10 +53,11 @@ are in place too, sized from `MaximumLength`.
 allocator, which is used through `std::allocator_traits` and rebound to `char`;
 `tokens::secret(allocator)` gives `basic_secret_string<A>` or
 `basic_secret_byte_vector<A>` when the size is not known at compile time, and
-the in-place result, ignoring the allocator, when it is; and `append_to` and
+the in-place result, ignoring the allocator, when it is. `append_to` and
 `assign_to` use the allocator of the container they are given, a
 `std::pmr::string` among them. The decode's bytes go to a `std::vector<std::uint8_t, A>`
-the same way.
+the same way. A one-pass `reuse` write grows its byte vector through that
+vector's own allocator.
 
 The `std::pmr` aliases, in `codecs::pmr`, are `codecs::pmr::secret_string` and
 `codecs::pmr::secret_byte_vector`, the secret heap types over

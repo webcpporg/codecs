@@ -94,6 +94,34 @@ namespace tokens {
 struct automatic {};
 
 /**
+ A one-pass append to a reusable byte vector.
+
+ @tparam Allocator The vector's allocator.
+*/
+template <class Allocator>
+struct reuse_t {
+    /** The destination, which outlives the call. */
+    std::vector<std::uint8_t, Allocator>& target;
+};
+
+/**
+ Appends a value encoding to a byte vector without sizing the value first.
+
+ The value codec must support `encode_append` and the operation must be public.
+ A failed call restores the vector's contents and size, though its capacity may grow.
+ Clear the vector before calling `encode` to reuse its storage for a new result.
+
+ @tparam Allocator The vector's allocator.
+ @param target A vector disjoint from the input.
+ @return A policy that borrows the vector.
+*/
+template <class Allocator>
+[[nodiscard]] constexpr reuse_t<Allocator> reuse(
+    std::vector<std::uint8_t, Allocator>& target) noexcept {
+    return {target};
+}
+
+/**
  The tag that gives the result as a `std::basic_string<char, std::char_traits<char>, A>`, both
  ways (the bytes of a decode as characters), `A` the allocator rebound to `char`; also callable
  with an allocator that it keeps (B40).

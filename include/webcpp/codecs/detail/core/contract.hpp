@@ -166,6 +166,12 @@ struct codec;
  stop at the first zero byte. Pass an explicitly sized string view or span to preserve all bytes.
  The default follows the usual string literal rule.
 
+ A value codec of bytes may provide `encode_append(format, value, target)` for an ordinary
+ one-pass write into a `std::vector<std::uint8_t, A>&`. It appends only, preserving the
+ prefix even on failure. It returns `result<std::size_t>` with the number of bytes appended
+ or the usual error, including @ref error::input_too_long on size refusal. The core restores the
+ previous size on failure or exception. This hook must not depend on a previous size query.
+
  A value codec may provide `encode_preflighted` with the same arguments, result, errors and
  nonthrowing guarantee as `encode`. For ordinary operations, after successfully checking the
  exact size of an unchanged value and format, the core can supply a nonempty span of exactly
