@@ -715,7 +715,7 @@ template <class F, class Input>
                                                 Input const& input_value) noexcept {
     check_secret_value_overloads<F, Input>();
     check_value_bounds<F, Input>();
-    enter_operation(format_value);
+    detail::enter_operation(format_value);
     if (auto const fault = configuration_fault_of(format_value)) {
         return fault;
     }
@@ -731,7 +731,7 @@ template <class F, class Input, class Allocator>
     if (!written) {
         return written.error();
     }
-    if (output.size() - prefix != *written) {
+    if (output.size() - prefix != written.unsafe_value()) {
         return error::invalid_length;
     }
     return {};
@@ -799,6 +799,9 @@ template <format F, class Input, class Allocator>
     }
     using byte_allocator = tokens::dynamic_t<Allocator>::byte_allocator;
     auto output = std::vector<std::uint8_t, byte_allocator>(byte_allocator(policy.allocator));
+    if (policy.initial_capacity > output.max_size()) {
+        return error::input_too_long;
+    }
     output.reserve(policy.initial_capacity);
     auto const appended = detail::append_value(format_value, input_value, output);
     if (!appended) {
@@ -1079,7 +1082,7 @@ template <format F, class Input, class Token>
     }
     using tag_type = std::remove_cvref_t<Token>;
     if constexpr (std::same_as<tag_type, tokens::automatic>) {
-        return encode(format_value, input_value);
+        return webcpp::codecs::encode(format_value, input_value);
     } else if constexpr (!encodable<Input, F>) {
         detail::refuse_conversion<direction::encode, Input, F>();
         return result<std::string>{std::string{}};

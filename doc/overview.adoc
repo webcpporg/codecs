@@ -155,11 +155,13 @@ changes nothing in what a function returns. What can throw is an allocator.
 When a program gives codecs an allocator, an exception the allocator throws
 reaches the caller unchanged, out of the functions that allocate, which are not
 `noexcept`: the forms that return a `std::string` or a `std::vector`, the
-tokens `return_string`, `append_to`, `assign_to` and `secret` with a heap
-result, `each` and `buffered` with an allocator, and `over` with a heap
+tokens `return_string`, `dynamic`, `reserve`, `reuse`, `append_to`, `assign_to`
+and `secret` with a heap result, `each` and `buffered` with an allocator,
+and `over` with a heap
 intermediate. Every other function is `noexcept`, the buffer forms, the in-place results and
-the stream calls of the native formats among them. A token is untouched, and every secret buffer
-wiped, when an allocation throws (<<codecs-allocators>>).
+the stream calls of the native formats among them. When an allocation throws,
+the target keeps its original contents and every secret buffer is wiped
+(<<codecs-allocators>>). A `reuse` target's capacity may have grown.
 
 Without exceptions the allocator's failure follows the build's handler, and
 codecs adds no handling of its own. codecs' own headers read a result with

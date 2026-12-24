@@ -64,7 +64,9 @@ For non-secret byte value codecs that support `encode_append`,
 write. `tokens::reserve(n)` first reserves space for at least `n` bytes,
 then grows as needed. The hint is neither a bound nor a size check.
 Both modes check configuration and encode faults before making the
-vector. They skip the exact size pass, propagate allocation exceptions
+vector. After those checks, a hint above the vector's `max_size()`
+returns `error::input_too_long` before any reservation or write.
+Both modes skip the exact size pass, propagate allocation exceptions
 and discard partial output on failure. Supply an allocator with
 `tokens::dynamic(allocator)` or `tokens::reserve(n, allocator)`.
 

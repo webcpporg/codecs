@@ -10,6 +10,7 @@
 
 #include <array>
 #include <boost/core/lightweight_test.hpp>
+#include <limits>
 #include <memory>
 #include <new>
 #include <vector>
@@ -34,6 +35,10 @@ struct observed_value {
     std::size_t* published{};
     bool invalid{};
 };
+
+// Policy dispatch must never call unrelated functions in the application's namespace.
+void enter_operation(observed_format const&) = delete;
+void encode(observed_format const&, observed_value const&) = delete;
 
 struct bounded_observed_value : observed_value {};
 
@@ -177,6 +182,24 @@ void fresh_output_policies() {
     BOOST_TEST_EQ(value.appends, 3U);
     BOOST_TEST_EQ(entries, 4U);
     BOOST_TEST_EQ(value.counts, 1U);
+}
+
+void an_excessive_reservation_checks_faults_first() {
+    std::size_t entries{};
+    observed_format format(entries);
+    observed_value const value{};
+    codecs::test::wipe_checking_allocator<char> const allocator;
+    auto const policy = codecs::tokens::reserve(std::numeric_limits<std::size_t>::max(), allocator);
+    format.invalid = true;
+    auto const refused = codecs::encode(format, value, policy);
+    BOOST_TEST(!refused && refused.error() == codecs::error::invalid_prefix);
+    format.invalid = false;
+    auto const excessive = codecs::encode(format, value, policy);
+    BOOST_TEST(!excessive && excessive.error() == codecs::error::input_too_long);
+    BOOST_TEST_EQ(allocator.state()->allocations, 0U);
+    BOOST_TEST_EQ(entries, 2U);
+    BOOST_TEST_EQ(value.counts, 0U);
+    BOOST_TEST_EQ(value.appends, 0U);
 }
 
 void one_pass_allocators() {
@@ -326,6 +349,7 @@ int main() {
     public_forms();
     reuse_preserves_the_prefix();
     fresh_output_policies();
+    an_excessive_reservation_checks_faults_first();
     one_pass_allocators();
 #ifndef WEBCPP_CODECS_NO_EXCEPTIONS
     reuse_propagates_allocation_failure();

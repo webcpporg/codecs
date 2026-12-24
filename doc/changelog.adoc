@@ -19,6 +19,7 @@ of every version are on webcpp's index page.
 * Added an optional preflighted write for nonempty ordinary value encodings after the exact size check.
 * Added one-pass encoding into reusable byte vectors for supporting value codecs.
 * Added exact sizing and one-pass byte results with optional capacity hints.
+* Fixed oversized reservation errors, encoding name lookup and exception-free linking of one-pass encodes.
 // end::unreleased[]
 
 [#codecs-changelog-0-1-0]

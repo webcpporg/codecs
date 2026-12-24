@@ -132,7 +132,8 @@ inline constexpr dynamic_t<> dynamic{};
  Requests a fresh one-pass byte vector with an initial capacity hint.
 
  @tparam Allocator The allocator to rebind to bytes.
- @param initial_capacity Minimum capacity in bytes to request before writing.
+ @param initial_capacity Minimum capacity in bytes to request before writing. A value above
+ the vector's `max_size()` makes `encode` return @ref error::input_too_long.
  @param allocator The allocator of the returned vector, rebound to bytes.
  @return A policy that allows growth beyond the requested capacity.
 */
