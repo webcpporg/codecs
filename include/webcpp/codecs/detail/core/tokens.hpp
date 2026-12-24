@@ -93,6 +93,55 @@ namespace tokens {
 /** The default token (B7): the result of `encode` and `decode` is the default result (D9). */
 struct automatic {};
 
+/** Explicitly select the default checked result and its exact sizing pass. */
+inline constexpr automatic exact{};
+
+/**
+ A fresh one-pass byte vector with an optional initial capacity.
+
+ @tparam Allocator The allocator to rebind to bytes.
+*/
+template <class Allocator = std::allocator<std::uint8_t>>
+struct dynamic_t {
+    /** The allocator of the result, rebound to bytes. */
+    using byte_allocator = std::allocator_traits<Allocator>::template rebind_alloc<std::uint8_t>;
+
+    /** The requested initial capacity, in bytes. */
+    std::size_t initial_capacity{};
+
+    /** The allocator used to construct the byte allocator. */
+    Allocator allocator;
+
+    /**
+     Keeps the requested capacity and uses the given allocator.
+
+     @tparam Other The allocator's type.
+     @param other The allocator to rebind to bytes.
+     @return A policy with the new allocator.
+    */
+    template <class Other>
+    [[nodiscard]] constexpr dynamic_t<Other> operator()(Other const& other) const {
+        return {initial_capacity, other};
+    }
+};
+
+/** Request a fresh vector that grows while the value codec appends its bytes. */
+inline constexpr dynamic_t<> dynamic{};
+
+/**
+ Requests a fresh one-pass byte vector with an initial capacity hint.
+
+ @tparam Allocator The allocator to rebind to bytes.
+ @param initial_capacity Minimum capacity in bytes to request before writing.
+ @param allocator The allocator of the returned vector, rebound to bytes.
+ @return A policy that allows growth beyond the requested capacity.
+*/
+template <class Allocator = std::allocator<std::uint8_t>>
+[[nodiscard]] constexpr dynamic_t<Allocator> reserve(std::size_t initial_capacity,
+                                                     Allocator const& allocator = {}) {
+    return {initial_capacity, allocator};
+}
+
 /**
  A one-pass append to a reusable byte vector.
 

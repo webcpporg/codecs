@@ -53,6 +53,21 @@ include::{examples}/tokens.cpp[tag=main,indent=0]
 include::{examples}/tokens.expected[]
 ----
 
+=== Choosing how to allocate an encoding
+
+`tokens::exact` explicitly requests the usual default result. It retains
+the standard size checks, fixed bounds, secret handling and allocator
+behavior of the call without a token.
+
+For non-secret byte value codecs that support `encode_append`,
+`tokens::dynamic` returns a new byte vector and grows it during the
+write. `tokens::reserve(n)` first reserves space for at least `n` bytes,
+then grows as needed. The hint is neither a bound nor a size check.
+Both modes check configuration and encode faults before making the
+vector. They skip the exact size pass, propagate allocation exceptions
+and discard partial output on failure. Supply an allocator with
+`tokens::dynamic(allocator)` or `tokens::reserve(n, allocator)`.
+
 === Appending bytes in one pass
 
 For an ordinary byte value codec that supports `encode_append`,

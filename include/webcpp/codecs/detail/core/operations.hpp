@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -708,18 +709,23 @@ concept supports_append =
         } -> std::same_as<result<std::size_t>>;
     };
 
-/** Check the format before invoking the one-pass writer. */
+/** Enter once and check both faults before constructing or changing a vector. */
+template <class F, class Input>
+[[nodiscard]] std::optional<error> enter_append(F const& format_value,
+                                                Input const& input_value) noexcept {
+    check_secret_value_overloads<F, Input>();
+    check_value_bounds<F, Input>();
+    enter_operation(format_value);
+    if (auto const fault = configuration_fault_of(format_value)) {
+        return fault;
+    }
+    return encode_fault_of<false>(format_value, input_value);
+}
+
+/** Append the encoding and check the reported length against the vector's growth. */
 template <class F, class Input, class Allocator>
 [[nodiscard]] result<void> append_value(F const& format_value, Input const& input_value,
                                         std::vector<std::uint8_t, Allocator>& output) {
-    check_secret_value_overloads<F, Input>();
-    check_value_bounds<F, Input>();
-    if (auto const fault = configuration_fault_of(format_value)) {
-        return *fault;
-    }
-    if (auto const fault = encode_fault_of<false>(format_value, input_value)) {
-        return *fault;
-    }
     auto const prefix = output.size();
     auto const written = value_codec<F, Input>::encode_append(format_value, input_value, output);
     if (!written) {
@@ -768,6 +774,40 @@ constexpr bool decode_token_is_noexcept() {
 }  // namespace detail
 
 /**
+ Encodes a value into a new byte vector in one pass.
+
+ The call checks the format before reserving any space and skips the exact size pass.
+ The vector can grow beyond the initial capacity. Allocation exceptions propagate.
+ Secret operations cannot use this overload.
+
+ @tparam F The format's type.
+ @tparam Input The value whose byte codec provides `encode_append`.
+ @tparam Allocator The allocator to rebind to bytes.
+ @param format_value The format.
+ @param input_value The value to encode.
+ @param policy The allocation policy from `tokens::dynamic` or `tokens::reserve`.
+ @return A byte vector or the encoding error.
+*/
+template <format F, class Input, class Allocator>
+    requires detail::supports_append<F, Input,
+                                     typename tokens::dynamic_t<Allocator>::byte_allocator>
+[[nodiscard]] auto encode(F const& format_value, Input const& input_value,
+                          tokens::dynamic_t<Allocator> const& policy)
+    -> result<std::vector<std::uint8_t, typename tokens::dynamic_t<Allocator>::byte_allocator>> {
+    if (auto const fault = detail::enter_append(format_value, input_value)) {
+        return *fault;
+    }
+    using byte_allocator = tokens::dynamic_t<Allocator>::byte_allocator;
+    auto output = std::vector<std::uint8_t, byte_allocator>(byte_allocator(policy.allocator));
+    output.reserve(policy.initial_capacity);
+    auto const appended = detail::append_value(format_value, input_value, output);
+    if (!appended) {
+        return appended.error();
+    }
+    return output;
+}
+
+/**
  Appends one value directly to the vector borrowed by `policy`.
 
  The prefix is preserved on errors and exceptions. The vector may reallocate, even
@@ -785,7 +825,9 @@ template <format F, class Input, class Allocator>
     requires detail::supports_append<F, Input, Allocator>
 [[nodiscard]] result<std::vector<std::uint8_t, Allocator>&> encode(
     F const& format_value, Input const& input_value, tokens::reuse_t<Allocator> policy) {
-    detail::enter_operation(format_value);
+    if (auto const fault = detail::enter_append(format_value, input_value)) {
+        return *fault;
+    }
     auto& target = policy.target;
     auto const previous_size = target.size();
     boost::scope::scope_exit rollback([&] noexcept {

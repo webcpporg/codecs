@@ -148,6 +148,59 @@ using reuse_policy = decltype(codecs::tokens::reuse(std::declval<std::vector<std
 static_assert(!accepts_policy<secret_observed_value, reuse_policy>);
 static_assert(!accepts_policy<std::uint8_t, reuse_policy>);
 
+static_assert(!accepts_policy<secret_observed_value, decltype(codecs::tokens::dynamic)>);
+static_assert(!accepts_policy<secret_observed_value, decltype(codecs::tokens::reserve(16))>);
+
+void fresh_output_policies() {
+    std::size_t entries{};
+    std::size_t published{};
+    observed_format const format(entries);
+    observed_value value{};
+    value.published = &published;
+    auto const exact = codecs::encode(format, value, codecs::tokens::exact);
+    BOOST_TEST(exact && exact->size() == 1 && exact->front() == 0xab);
+    BOOST_TEST_EQ(entries, 1U);
+    BOOST_TEST_EQ(published, 1U);
+    BOOST_TEST_EQ(value.counts, 1U);
+
+    auto const grown = codecs::encode(format, value, codecs::tokens::dynamic);
+    BOOST_TEST(grown && exact && *grown == *exact);
+    auto const reserved = codecs::encode(format, value, codecs::tokens::reserve(1024));
+    BOOST_TEST(reserved && exact && *reserved == *exact && reserved->capacity() >= 1024);
+    BOOST_TEST_EQ(entries, 3U);
+    BOOST_TEST_EQ(value.counts, 1U);
+    BOOST_TEST_EQ(value.appends, 2U);
+
+    value.invalid = true;
+    auto const failed = codecs::encode(format, value, codecs::tokens::dynamic);
+    BOOST_TEST(!failed && failed.error() == codecs::error::invalid_length);
+    BOOST_TEST_EQ(value.appends, 3U);
+    BOOST_TEST_EQ(entries, 4U);
+    BOOST_TEST_EQ(value.counts, 1U);
+}
+
+void one_pass_allocators() {
+    std::size_t entries{};
+    observed_format format(entries);
+    observed_value const value{};
+    codecs::test::wipe_checking_allocator<char> const allocator;
+    auto const policy = codecs::tokens::reserve(1024, allocator);
+    format.invalid = true;
+    auto const refused = codecs::encode(format, value, policy);
+    BOOST_TEST(!refused && refused.error() == codecs::error::invalid_prefix);
+    BOOST_TEST_EQ(allocator.state()->allocations, 0U);
+    BOOST_TEST_EQ(value.appends, 0U);
+    format.invalid = false;
+    auto const reserved = codecs::encode(format, value, policy);
+    BOOST_TEST(reserved && reserved->capacity() >= 1024);
+    BOOST_TEST_EQ(allocator.state()->allocations, 1U);
+    auto const grown = codecs::encode(format, value, codecs::tokens::dynamic(allocator));
+    BOOST_TEST(grown && reserved && *grown == *reserved);
+    BOOST_TEST_EQ(allocator.state()->allocations, 2U);
+    BOOST_TEST_EQ(entries, 3U);
+    BOOST_TEST_EQ(value.counts, 0U);
+}
+
 void reuse_preserves_the_prefix() {
     std::size_t entries{};
     observed_format format(entries);
@@ -272,6 +325,8 @@ void quiet_composition() {
 int main() {
     public_forms();
     reuse_preserves_the_prefix();
+    fresh_output_policies();
+    one_pass_allocators();
 #ifndef WEBCPP_CODECS_NO_EXCEPTIONS
     reuse_propagates_allocation_failure();
 #endif
