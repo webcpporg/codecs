@@ -122,6 +122,14 @@ returns `result<Value>` from `std::span<std::uint8_t const>` (or a
 `std::string_view`). Its errors reach the caller unchanged, whatever their
 category.
 
+A value codec can optionally define `encode_preflighted` with the same
+arguments, result, error behavior and nonthrowing guarantee as `encode`.
+For an ordinary operation, the core may use it after the exact size check,
+with a nonempty span of exactly that size. This lets the codec avoid a
+second count of an unchanged source. Empty spans still use `encode` to
+distinguish empty output from a sizing error. Secret operations keep their
+existing dispatch. Callers of `encode` need no prior size check.
+
 [source,cpp]
 ----
 include::{examples}/own_format.cpp[tag=value_codec,indent=0]

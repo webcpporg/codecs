@@ -15,6 +15,7 @@
 #include "support/be16.hpp"
 #include "support/bounded_records.hpp"
 #include "support/letters.hpp"
+#include "support/secret_tokens.hpp"
 
 #include <webcpp/codecs.hpp>
 
@@ -45,8 +46,9 @@ struct encode_only_number {
 // Model a size refusal without constructing a large input.
 template <class Element>
 struct sized_value {
-    std::size_t size;
+    std::size_t size{};
     unsigned& writes;
+    unsigned* preflighted{};
 };
 
 }  // namespace
@@ -69,6 +71,15 @@ struct value_codec<test::be16_t, sized_value<Element>> {
         ++value.writes;
         std::ranges::fill(buffer, Element{42});
         return buffer.size();
+    }
+
+    static result<std::size_t> encode_preflighted(test::be16_t const& format,
+                                                  sized_value<Element> const& value,
+                                                  std::span<Element> buffer) noexcept {
+        if (value.preflighted) {
+            ++*value.preflighted;
+        }
+        return encode(format, value, buffer);
     }
 };
 
@@ -186,6 +197,45 @@ void the_size_refusal_precedes_the_buffer_check() {
     BOOST_TEST(buffer.front() == Element{42} && buffer.back() == Element{42});
 }
 
+template <class Element>
+void only_an_exact_nonempty_output_uses_the_checked_write() {
+    unsigned writes{};
+    unsigned checked{};
+    std::array<Element, 3> storage{};
+    auto const output = std::span<Element>(storage);
+    auto const value = [&](std::size_t n) { return sized_value<Element>{n, writes, &checked}; };
+
+    BOOST_TEST(!codecs::encode(test::be16, value(4), output));
+    BOOST_TEST(
+        !codecs::encode(test::be16, value((std::numeric_limits<std::size_t>::max)()), output));
+    BOOST_TEST_EQ(writes, 0U);
+    BOOST_TEST(codecs::encode(test::be16, value(0), output).has_value());
+    BOOST_TEST_EQ(writes, 1U);
+    BOOST_TEST_EQ(checked, 0U);
+    auto const exact = codecs::encode(test::be16, value(2), output);
+    BOOST_TEST(exact && *exact == 2 && storage.back() == Element{});
+    BOOST_TEST_EQ(checked, 1U);
+    auto const owned = codecs::encode(test::be16, value(3));
+    BOOST_TEST(owned && owned->size() == 3);
+    BOOST_TEST_EQ(checked, 2U);
+    BOOST_TEST_EQ(writes, 3U);
+    auto const fixed = codecs::encode(test::be16, value(2), codecs::tokens::fixed<4>{});
+    BOOST_TEST(fixed && fixed->size() == 2);
+    BOOST_TEST_EQ(checked, 3U);
+
+    using token = std::conditional_t<std::is_same_v<Element, char>, test::secret_text_token,
+                                     test::secret_byte_token>;
+    auto const secret = codecs::encode(test::be16, value(2), token{});
+    BOOST_TEST(secret && secret->size() == 2);
+    BOOST_TEST_EQ(writes, 5U);
+    BOOST_TEST_EQ(checked, 3U);
+
+    constexpr auto chain = codecs::over{test::letters, test::be16};
+    auto const composed = codecs::encode(chain, value(2));
+    BOOST_TEST(composed && composed->size() == 4);
+    BOOST_TEST_GT(checked, 3U);
+}
+
 void the_buffer_form_of_bytes() {
     std::array<std::uint8_t, 4> output_bytes{0xee, 0xee, 0xee, 0xee};
     auto const written = codecs::encode(test::be16, test::number{0x1234}, output_bytes);
@@ -266,6 +316,8 @@ int main() {
     the_size_is_the_value_codecs();
     the_size_refusal_precedes_the_buffer_check<std::uint8_t>();
     the_size_refusal_precedes_the_buffer_check<char>();
+    only_an_exact_nonempty_output_uses_the_checked_write<std::uint8_t>();
+    only_an_exact_nonempty_output_uses_the_checked_write<char>();
     the_buffer_form_of_bytes();
     the_buffer_form_of_text();
     the_default_results();

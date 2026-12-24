@@ -166,6 +166,12 @@ struct codec;
  stop at the first zero byte. Pass an explicitly sized string view or span to preserve all bytes.
  The default follows the usual string literal rule.
 
+ A value codec may provide `encode_preflighted` with the same arguments, result, errors and
+ nonthrowing guarantee as `encode`. For ordinary operations, after successfully checking the
+ exact size of an unchanged value and format, the core can supply a nonempty span of exactly
+ that size to this function. Empty output and secret operations retain the usual dispatch.
+ Direct calls to `encode` still require no prior sizing.
+
  A value codec that publishes conversion diagnostics may additionally provide
  `encode_for_size` with the same parameters, result and nonthrowing contract as `encode`.
  It writes identical bytes/errors into explicit intermediate storage without publishing

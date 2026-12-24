@@ -586,6 +586,20 @@ template <bool Secret, class F, class V>
     value_output_span<F, V> output_span) noexcept(value_encode_is_noexcept<Secret, F, V>()) {
     check_secret_value_overloads<F, V>();
     check_value_bounds<F, V>();
+    // Zero can mean a sizing error. Let the ordinary encoder report it.
+    if constexpr (!Secret && requires {
+                      {
+                          value_codec<F, V>::encode_preflighted(format_value, held_value,
+                                                                output_span)
+                      } -> std::same_as<result<std::size_t>>;
+                  }) {
+        static_assert(
+            !value_encode_is_noexcept<Secret, F, V>() ||
+            noexcept(value_codec<F, V>::encode_preflighted(format_value, held_value, output_span)));
+        if (!output_span.empty()) {
+            return value_codec<F, V>::encode_preflighted(format_value, held_value, output_span);
+        }
+    }
     if constexpr (Secret && has_secret_value_encode<F, V>) {
         return value_codec<F, V>::encode(secret_tag{}, format_value, held_value, output_span);
     } else {
