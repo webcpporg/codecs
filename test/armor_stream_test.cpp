@@ -491,7 +491,8 @@ void the_decoders_protocol() {
 
     decoder.reset();
     BOOST_TEST(decoder.label().empty());
-    BOOST_TEST(decoder.send(test::characters_of(text + "x")).has_value());
+    auto const extended = text + "x";
+    BOOST_TEST(decoder.send(test::characters_of(extended)).has_value());
     BOOST_TEST(test::is_flow(decoder.flush(), codecs::flow::output_pending));
     span.fill(0x5a);
     BOOST_TEST(test::failed_with(decoder.receive(span), codecs::error::invalid_prefix));
